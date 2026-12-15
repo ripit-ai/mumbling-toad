@@ -49,8 +49,6 @@ export class CrawlEngine {
       debugLevel?: DebugLevel;
     }
   ) {
-    Configuration.getGlobalConfig().set('persistStorage', false);
-    
     if (this.callbacks.debugLevel) {
       const crawleeLevel = debugLevelToCrawlee(this.callbacks.debugLevel);
       log.setLevel(crawleeLevel);
@@ -73,7 +71,8 @@ export class CrawlEngine {
     if (!this.isRunning || this._isPaused) return;
     this._isPaused = true;
     this.pausedAt = Date.now();
-    this.crawler?.autoscaledPool?.pause();
+    // Resolves once in-flight requests settle; run() stays pending until resume().
+    void this.crawler?.pause().catch(() => {});
   }
 
   resume(): void {
@@ -83,7 +82,7 @@ export class CrawlEngine {
       this.stats.pausedDurationMs += Date.now() - this.pausedAt;
       this.pausedAt = 0;
     }
-    this.crawler?.autoscaledPool?.resume();
+    this.crawler?.resume();
   }
 
   togglePause(): void {
@@ -104,6 +103,11 @@ export class CrawlEngine {
       maxRequestsPerCrawl: this.options.maxPages,
       requestHandlerTimeoutSecs: 30,
       additionalMimeTypes: ['application/xml', 'application/json'],
+      // Keep crawl state in memory only; nothing is written to ./storage.
+      configuration: new Configuration({ persistStorage: false }),
+      // Crawlee v4 verifies TLS by default; an SEO crawler should still report
+      // pages on sites with broken certificates, as v3 did.
+      ignoreTlsErrors: true,
 
       preNavigationHooks: [
         async ({ request }) => {
@@ -117,8 +121,8 @@ export class CrawlEngine {
 
       requestHandler: async ({ request, response, $, enqueueLinks }) => {
         const responseTimeMs = Date.now() - (request.userData.startTime as number);
-        const statusCode = response?.statusCode || 200;
-        const contentType = response?.headers?.['content-type'] || 'text/html';
+        const statusCode = response?.status || 200;
+        const contentType = response?.headers.get('content-type') || 'text/html';
 
         const isHtml = contentType.includes('text/html') || contentType.includes('application/xhtml');
 
@@ -174,8 +178,8 @@ export class CrawlEngine {
         this.callbacks.onPageCrawled(pageData);
       },
 
-      failedRequestHandler: async ({ request, error }) => {
-        const errorMessage = error instanceof Error ? error.message : String(error);
+      failedRequestHandler: async ({ request }, error) => {
+        const errorMessage = error.message;
         const mimeMatch = errorMessage.match(/served Content-Type (\S+),.*only .* are allowed/);
 
         if (mimeMatch) {
@@ -205,18 +209,18 @@ export class CrawlEngine {
         }
 
         this.stats.errors++;
-        this.callbacks.onCrawlError(error as Error, request.url);
+        this.callbacks.onCrawlError(error, request.url);
       },
     });
 
     this.statsInterval = setInterval(async () => {
       if (this.crawler) {
-        const crawlerStats = this.crawler.stats.state;
-        const requestQueue = await this.crawler.requestQueue;
-        const queueInfo = requestQueue ? await requestQueue.getInfo() : null;
+        const crawlerStats = this.crawler.statistics.state;
+        const requestQueue = await this.crawler.getRequestQueue();
+        const pending = await requestQueue.getPendingCount();
 
-        this.stats.pagesInQueue = queueInfo?.pendingRequestCount || 0;
-        this.stats.uniqueUrlsFound = crawlerStats.requestsFinished + crawlerStats.requestsFailed + (queueInfo?.pendingRequestCount || 0);
+        this.stats.pagesInQueue = pending;
+        this.stats.uniqueUrlsFound = crawlerStats.requestsSucceeded + crawlerStats.requestsFailed + pending;
 
         const activePausedMs = this.pausedAt > 0 ? Date.now() - this.pausedAt : 0;
         this.callbacks.onStatsUpdate({
@@ -244,11 +248,7 @@ export class CrawlEngine {
     }
 
     if (this.crawler) {
-      try {
-        this.crawler.autoscaledPool?.abort();
-      } catch {
-        /* empty */
-      }
+      this.crawler.teardown().catch(() => {});
       this.crawler = null;
     }
   }
@@ -275,10 +275,8 @@ export class CrawlEngine {
 
     if (this.crawler) {
       try {
-        const queue = await this.crawler.requestQueue;
-        if (queue) {
-          await this.crawler.teardown();
-        }
+        // run() already tore down the run; destroy() releases what outlives it.
+        await this.crawler.destroy();
       } catch (error) {
         if (this.callbacks.onLogMessage) {
           const message = error instanceof Error ? error.message : String(error);

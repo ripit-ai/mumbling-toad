@@ -4,9 +4,16 @@
 
 import { describe, it, expect } from 'vitest';
 import * as cheerio from 'cheerio';
-import type { IncomingMessage } from 'http';
 import type { Request } from 'crawlee';
 import { extractSeoData } from './extractor.js';
+
+const fakeResponse = (status: number, headers: Record<string, string | string[]> = {}): Response =>
+  new Response(null, {
+    status,
+    headers: Object.entries(headers).flatMap(([name, value]) =>
+      (Array.isArray(value) ? value : [value]).map((v): [string, string] => [name, v])
+    ),
+  });
 
 describe('extractSeoData', () => {
   describe('Basic extraction', () => {
@@ -26,10 +33,7 @@ describe('extractSeoData', () => {
       `;
       
       const $ = cheerio.load(html);
-      const response = {
-        headers: {},
-        statusCode: 200,
-      } as IncomingMessage;
+      const response = fakeResponse(200);
       const request = {
         url: 'https://example.com/test',
         loadedUrl: 'https://example.com/test',
@@ -54,7 +58,7 @@ describe('extractSeoData', () => {
       `;
       
       const $ = cheerio.load(html);
-      const response = { headers: {}, statusCode: 200 } as IncomingMessage;
+      const response = fakeResponse(200);
       const request = { url: 'https://example.com/', loadedUrl: 'https://example.com/' } as unknown as Request;
       
       const result = extractSeoData($ as any, response, request);
@@ -66,7 +70,7 @@ describe('extractSeoData', () => {
       const html = '<body><p>Content only</p></body>';
       
       const $ = cheerio.load(html);
-      const response = { headers: {}, statusCode: 200 } as IncomingMessage;
+      const response = fakeResponse(200);
       const request = { url: 'https://example.com/', loadedUrl: 'https://example.com/' } as unknown as Request;
       
       const result = extractSeoData($ as any, response, request);
@@ -89,7 +93,7 @@ describe('extractSeoData', () => {
       `;
       
       const $ = cheerio.load(html);
-      const response = { headers: {}, statusCode: 200 } as IncomingMessage;
+      const response = fakeResponse(200);
       const request = { url: 'https://example.com/', loadedUrl: 'https://example.com/' } as unknown as Request;
       
       const result = extractSeoData($ as any, response, request);
@@ -101,7 +105,7 @@ describe('extractSeoData', () => {
       const html = '<body>Content</body>';
       
       const $ = cheerio.load(html);
-      const response = { headers: {}, statusCode: 200 } as IncomingMessage;
+      const response = fakeResponse(200);
       const request = { url: 'https://example.com/', loadedUrl: 'https://example.com/' } as unknown as Request;
       
       const result = extractSeoData($ as any, response, request);
@@ -113,10 +117,7 @@ describe('extractSeoData', () => {
       const html = '<body>Content</body>';
       
       const $ = cheerio.load(html);
-      const response = {
-        headers: { 'content-type': 'text/html; charset=utf-8' },
-        statusCode: 200,
-      } as IncomingMessage;
+      const response = fakeResponse(200, { 'content-type': 'text/html; charset=utf-8' });
       const request = { url: 'https://example.com/', loadedUrl: 'https://example.com/' } as unknown as Request;
       
       const result = extractSeoData($ as any, response, request);
@@ -135,7 +136,7 @@ describe('extractSeoData', () => {
       `;
       
       const $ = cheerio.load(html);
-      const response = { headers: {}, statusCode: 200 } as IncomingMessage;
+      const response = fakeResponse(200);
       const request = { url: 'https://example.com/', loadedUrl: 'https://example.com/' } as unknown as Request;
       
       const result = extractSeoData($ as any, response, request);
@@ -153,7 +154,7 @@ describe('extractSeoData', () => {
       `;
       
       const $ = cheerio.load(html);
-      const response = { headers: {}, statusCode: 200 } as IncomingMessage;
+      const response = fakeResponse(200);
       const request = { url: 'https://example.com/', loadedUrl: 'https://example.com/' } as unknown as Request;
       
       const result = extractSeoData($ as any, response, request);
@@ -171,7 +172,7 @@ describe('extractSeoData', () => {
       `;
       
       const $ = cheerio.load(html);
-      const response = { headers: {}, statusCode: 200 } as IncomingMessage;
+      const response = fakeResponse(200);
       const request = { url: 'https://example.com/', loadedUrl: 'https://example.com/' } as unknown as Request;
       
       const result = extractSeoData($ as any, response, request);
@@ -186,10 +187,7 @@ describe('extractSeoData', () => {
       const html = '<body>Content</body>';
       
       const $ = cheerio.load(html);
-      const response = {
-        headers: { 'x-robots-tag': 'noindex' },
-        statusCode: 200,
-      } as unknown as IncomingMessage;
+      const response = fakeResponse(200, { 'x-robots-tag': 'noindex' });
       const request = { url: 'https://example.com/', loadedUrl: 'https://example.com/' } as unknown as Request;
       
       const result = extractSeoData($ as any, response, request);
@@ -202,10 +200,7 @@ describe('extractSeoData', () => {
       const html = '<body>Content</body>';
       
       const $ = cheerio.load(html);
-      const response = {
-        headers: { 'x-robots-tag': ['noindex', 'nofollow'] },
-        statusCode: 200,
-      } as unknown as IncomingMessage;
+      const response = fakeResponse(200, { 'x-robots-tag': ['noindex', 'nofollow'] });
       const request = { url: 'https://example.com/', loadedUrl: 'https://example.com/' } as unknown as Request;
       
       const result = extractSeoData($ as any, response, request);
@@ -218,10 +213,7 @@ describe('extractSeoData', () => {
       const html = '<body>Content</body>';
       
       const $ = cheerio.load(html);
-      const response = {
-        headers: { 'x-robots-tag': 'NoIndex' },
-        statusCode: 200,
-      } as unknown as IncomingMessage;
+      const response = fakeResponse(200, { 'x-robots-tag': 'NoIndex' });
       const request = { url: 'https://example.com/', loadedUrl: 'https://example.com/' } as unknown as Request;
       
       const result = extractSeoData($ as any, response, request);
@@ -241,7 +233,7 @@ describe('extractSeoData', () => {
       `;
       
       const $ = cheerio.load(html);
-      const response = { headers: {}, statusCode: 200 } as IncomingMessage;
+      const response = fakeResponse(200);
       const request = {
         url: 'https://example.com/this-page',
         loadedUrl: 'https://example.com/this-page',
@@ -262,7 +254,7 @@ describe('extractSeoData', () => {
       `;
       
       const $ = cheerio.load(html);
-      const response = { headers: {}, statusCode: 200 } as IncomingMessage;
+      const response = fakeResponse(200);
       const request = {
         url: 'https://example.com/page',
         loadedUrl: 'https://example.com/page',
@@ -283,7 +275,7 @@ describe('extractSeoData', () => {
       `;
       
       const $ = cheerio.load(html);
-      const response = { headers: {}, statusCode: 200 } as IncomingMessage;
+      const response = fakeResponse(200);
       const request = {
         url: 'https://example.com/page/',
         loadedUrl: 'https://example.com/page/',
@@ -304,7 +296,7 @@ describe('extractSeoData', () => {
       `;
       
       const $ = cheerio.load(html);
-      const response = { headers: {}, statusCode: 200 } as IncomingMessage;
+      const response = fakeResponse(200);
       const request = {
         url: 'https://example.com/page',
         loadedUrl: 'https://example.com/page',
@@ -322,7 +314,7 @@ describe('extractSeoData', () => {
       const html = '<body>Not Found</body>';
       
       const $ = cheerio.load(html);
-      const response = { headers: {}, statusCode: 404 } as IncomingMessage;
+      const response = fakeResponse(404);
       const request = { url: 'https://example.com/', loadedUrl: 'https://example.com/' } as unknown as Request;
       
       const result = extractSeoData($ as any, response, request);
@@ -336,7 +328,7 @@ describe('extractSeoData', () => {
       const html = '<body>Server Error</body>';
       
       const $ = cheerio.load(html);
-      const response = { headers: {}, statusCode: 500 } as IncomingMessage;
+      const response = fakeResponse(500);
       const request = { url: 'https://example.com/', loadedUrl: 'https://example.com/' } as unknown as Request;
       
       const result = extractSeoData($ as any, response, request);
@@ -350,7 +342,7 @@ describe('extractSeoData', () => {
       const html = '<body>Success</body>';
       
       const $ = cheerio.load(html);
-      const response = { headers: {}, statusCode: 200 } as IncomingMessage;
+      const response = fakeResponse(200);
       const request = { url: 'https://example.com/', loadedUrl: 'https://example.com/' } as unknown as Request;
       
       const result = extractSeoData($ as any, response, request);
@@ -364,7 +356,7 @@ describe('extractSeoData', () => {
       const html = '<body>Moved</body>';
       
       const $ = cheerio.load(html);
-      const response = { headers: {}, statusCode: 301 } as IncomingMessage;
+      const response = fakeResponse(301);
       const request = { url: 'https://example.com/', loadedUrl: 'https://example.com/new' } as unknown as Request;
       
       const result = extractSeoData($ as any, response, request);
@@ -386,7 +378,7 @@ describe('extractSeoData', () => {
       `;
       
       const $ = cheerio.load(html);
-      const response = { headers: {}, statusCode: 200 } as IncomingMessage;
+      const response = fakeResponse(200);
       const request = {
         url: 'https://example.com/this',
         loadedUrl: 'https://example.com/this',
@@ -402,10 +394,7 @@ describe('extractSeoData', () => {
       const html = '<body>Content</body>';
       
       const $ = cheerio.load(html);
-      const response = {
-        headers: { 'x-robots-tag': 'noindex' },
-        statusCode: 404,
-      } as unknown as IncomingMessage;
+      const response = fakeResponse(404, { 'x-robots-tag': 'noindex' });
       const request = { url: 'https://example.com/', loadedUrl: 'https://example.com/' } as unknown as Request;
       
       const result = extractSeoData($ as any, response, request);
@@ -423,7 +412,7 @@ describe('extractSeoData', () => {
       `;
       
       const $ = cheerio.load(html);
-      const response = { headers: {}, statusCode: 404 } as IncomingMessage;
+      const response = fakeResponse(404);
       const request = {
         url: 'https://example.com/this',
         loadedUrl: 'https://example.com/this',
@@ -444,7 +433,7 @@ describe('extractSeoData', () => {
       `;
       
       const $ = cheerio.load(html);
-      const response = { headers: {}, statusCode: 200 } as IncomingMessage;
+      const response = fakeResponse(200);
       const request = {
         url: 'https://example.com/same',
         loadedUrl: 'https://example.com/same',

@@ -14,29 +14,40 @@
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "packageManager": "pnpm@10.27.0",
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "^26.15.0",
+      "onFail": "download"
+    },
+    "packageManager": {
+      "name": "pnpm",
+      "version": "^12.29.0",
+      "onFail": "download"
+    }
+  },
   "dependencies": {
     "@inkjs/ui": "^2.0.0",
     "@types/react": "^19.0.0",
-    "crawlee": "^3.5.0",
-    "csv-stringify": "^6.4.0",
-    "ink": "^6.7.0",
-    "meow": "^13.0.0",
-    "react": "^19.0.0"
+    "crawlee": "^4.0.0",
+    "csv-stringify": "^6.9.0",
+    "ink": "^6.8.0",
+    "meow": "^13.2.0",
+    "react": "^19.3.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@sindresorhus/tsconfig": "^5.0.0",
-    "@types/node": "^20.10.0",
+    "@sindresorhus/tsconfig": "^5.1.1",
+    "@types/node": "^26.6.12",
     "cheerio": "^1.2.0",
-    "eslint": "^10.0.0",
+    "eslint": "^10.17.0",
     "eslint-plugin-react": "^7.37.5",
-    "globals": "^17.3.0",
-    "jiti": "^2.6.1",
-    "tsup": "^8.0.0",
-    "tsx": "^4.7.0",
-    "typescript": "^5.2.0",
+    "globals": "^17.15.0",
+    "jiti": "^2.7.0",
+    "tsup": "^9.0.0",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
     "typescript-eslint": "^8.55.0",
-    "vitest": "^4.0.18"
+    "vitest": "^5.1.2"
   }
 }

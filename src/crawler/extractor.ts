@@ -2,8 +2,8 @@
  * SEO data extraction logic for crawled pages.
  */
 
-import type { IncomingMessage } from 'http';
-import type { Request, CheerioAPI } from 'crawlee';
+import type { CheerioAPI } from 'cheerio';
+import type { Request } from 'crawlee';
 import type { PageData } from './types.js';
 
 /**
@@ -16,7 +16,7 @@ import type { PageData } from './types.js';
  */
 export function extractSeoData(
   cheerioApi: CheerioAPI,
-  response: IncomingMessage,
+  response: Response,
   request: Request
 ): Partial<PageData> {
   const $ = cheerioApi;
@@ -36,10 +36,10 @@ export function extractSeoData(
   const wordCount = words.length;
   
   // Extract content type from response headers
-  const contentType = response.headers['content-type'] || 'text/html';
+  const contentType = response.headers.get('content-type') || 'text/html';
   
   // Get HTTP status code
-  const statusCode = response.statusCode || 200;
+  const statusCode = response.status || 200;
   
   // Determine indexability
   let isIndexable = true;
@@ -54,8 +54,8 @@ export function extractSeoData(
   
   // Check 2: X-Robots-Tag header
   if (isIndexable) {
-    const xRobotsTag = response.headers['x-robots-tag'];
-    const xRobotsValue = Array.isArray(xRobotsTag) ? xRobotsTag.join(',') : (xRobotsTag || '');
+    // Headers.get() joins repeated headers with ", ".
+    const xRobotsValue = response.headers.get('x-robots-tag') || '';
     if (xRobotsValue.toLowerCase().includes('noindex')) {
       isIndexable = false;
       indexabilityReason = 'X-Robots-Tag noindex';
