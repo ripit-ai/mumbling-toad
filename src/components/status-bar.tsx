@@ -10,6 +10,13 @@ interface StatusBarProps {
   isPaused?: boolean;
 }
 
+/** Key hints shown in the status bar; also used for mouse hit-testing in app.tsx. */
+export function getHintsText(isPaused: boolean): string {
+  const pauseHint = isPaused ? 'p Resume' : 'p Pause';
+  // Keep this short: with the console badge it must fit in a 100-column terminal.
+  return `↑↓ Scroll  ←→ Cols  Tab Switch  ${pauseHint}  s Stats  c Console  o Options  e Export  q Quit`;
+}
+
 const BADGE_PADDING = 1;
 const ACTIVE_BADGE_PADDING = 0;
 
@@ -21,8 +28,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   hasErrorMessages = false,
   isPaused = false,
 }) => {
-  const pauseHint = isPaused ? 'p Resume' : 'p Pause';
-  const defaultHints = `↑↓ Scroll | ←→ Columns | Tab Switch | ${pauseHint} | c Console | o Options | e Export | q Quit`;
+  const defaultHints = getHintsText(isPaused);
   const displayMessage = errorMessage || exportMessage || (isPaused ? 'PAUSED — press p to resume' : defaultHints);
   const color = errorMessage ? 'red' : isPaused ? 'yellow' : undefined;
   const showBadge = messageCount > 0;
