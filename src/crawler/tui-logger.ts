@@ -17,19 +17,22 @@ const formatPayload = (data?: unknown): string => {
   }
 };
 
-const formatException = (exception?: Error): string => {
+const formatException = (exception?: unknown): string => {
   if (!exception) {
     return '';
   }
-  return exception.stack || exception.message;
+  if (exception instanceof Error) {
+    return exception.stack || exception.message;
+  }
+  return String(exception);
 };
 
 export class TuiLogger extends Logger {
   constructor(private callback: TuiLoggerCallback, private minLevel: LogLevel = LogLevel.WARNING) {
-    super();
+    super({});
   }
 
-  _log(level: LogLevel, message: string, data?: unknown, exception?: Error): void {
+  override _log(level: LogLevel, message: string, data?: unknown, exception?: unknown): void {
     if (level > this.minLevel) {
       return;
     }

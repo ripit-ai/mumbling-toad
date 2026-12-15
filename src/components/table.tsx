@@ -7,7 +7,8 @@ import { computeScrollbar } from '../scrollbar.js';
 export interface TableProps {
   pages: PageData[];
   isFocused: boolean;
-  terminalWidth: number;
+  /** Total width available to the table, in columns. */
+  width: number;
   availableHeight?: number;
   onSelect?: (page: PageData) => void;
 }
@@ -16,7 +17,7 @@ export interface TableHandle {
   adjustScroll: (delta: number) => void;
 }
 
-export const Table = forwardRef<TableHandle, TableProps>(({ pages, isFocused, terminalWidth, availableHeight, onSelect }, ref) => {
+export const Table = forwardRef<TableHandle, TableProps>(({ pages, isFocused, width, availableHeight, onSelect }, ref) => {
   const { stdout } = useStdout();
   const [selectedRowIndex, setSelectedRowIndex] = useState(0);
   const [columnOffset, setColumnOffset] = useState(0);
@@ -25,7 +26,7 @@ export const Table = forwardRef<TableHandle, TableProps>(({ pages, isFocused, te
 
   const TABLE_HEIGHT = availableHeight !== undefined ? availableHeight : (stdout ? stdout.rows - 6 : 20);
   const VISIBLE_ROWS = Math.max(1, TABLE_HEIGHT - 5);
-  const TABLE_WIDTH = Math.floor(terminalWidth * 0.7);
+  const TABLE_WIDTH = width;
   const SCROLLBAR_WIDTH = 1;
 
   const urlColDef = COLUMN_DEFINITIONS.find(c => c.priority === 1)!;

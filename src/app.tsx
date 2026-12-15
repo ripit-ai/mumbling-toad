@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Box, useApp, useInput, useStdout, Text as InkText } from 'ink';
 import { Prompt } from './components/prompt.js';
 import { Sidebar, type SidebarHandle } from './components/sidebar.js';
-import { StatusBar } from './components/status-bar.js';
+import { StatusBar, getHintsText } from './components/status-bar.js';
 import { Table, type TableHandle } from './components/table.js';
 import { Options } from './components/options.js';
 import { PageDetail } from './components/page-detail.js';
@@ -54,6 +54,7 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
    const [consoleOpen, setConsoleOpen] = useState(false);
    const [isPaused, setIsPaused] = useState(false);
    const [focusedPanel, setFocusedPanel] = useState<'table' | 'sidebar'>('table');
+   const [statsVisible, setStatsVisible] = useState(true);
    const [detailPage, setDetailPage] = useState<PageData | null>(null);
   
    const engineRef = useRef<CrawlEngine | null>(null);
@@ -266,8 +267,11 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
       if (input === 'q') {
         handleShutdown();
       }
-      if (key.tab) {
+      if (key.tab && statsVisible) {
         setFocusedPanel(prev => prev === 'table' ? 'sidebar' : 'table');
+      }
+      if (input === 's') {
+        toggleStats();
       }
       if (input === 'e' && pages.length > 0) {
        const { csvPath } = exportResults(pages, stats, targetUrl || 'crawl');
@@ -287,10 +291,16 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
      }
    }, { isActive: state !== 'prompting' && !optionsOpen && !detailPage });
 
+  const toggleStats = () => {
+    setStatsVisible(prev => !prev);
+    // A hidden sidebar can't hold focus.
+    setFocusedPanel('table');
+  };
+
   const handleMouse = (event: MouseEvent) => {
     if (event.type === 'wheel') {
       const delta = event.button === 64 ? -1 : 1;
-      if (focusedPanel === 'sidebar' && sidebarRef.current) {
+      if (statsVisible && focusedPanel === 'sidebar' && sidebarRef.current) {
         sidebarRef.current.adjustScroll(delta);
       } else if (tableRef.current) {
         tableRef.current.adjustScroll(delta);
@@ -303,7 +313,7 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
     if (event.type === 'press') {
       const statusBarY = (stdout?.rows || 24) - 2;
       if (event.y >= statusBarY) {
-        const hintsText = `↑↓ Scroll | ←→ Columns | Tab Switch | ${isPaused ? 'p Resume' : 'p Pause'} | c Console | o Options | e Export | q Quit`;
+        const hintsText = getHintsText(isPaused);
 
         const MOUSE_ORIGIN = 1;
         const STATUS_BAR_PADDING = 1;
@@ -326,6 +336,8 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
         if (hitLabel(pauseLabel) && engineRef.current) {
           engineRef.current.togglePause();
           setIsPaused(engineRef.current.isPaused);
+        } else if (hitLabel('s Stats')) {
+          toggleStats();
         } else if (hitLabel('c Console')) {
           setConsoleOpen(prev => !prev);
         } else if (hitLabel('o Options')) {
@@ -406,8 +418,10 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
   return (
     <Box flexDirection="column" width="100%" height={termHeight}>
       <Box flexDirection="row" flexGrow={1} overflowY="hidden">
-        <Table ref={tableRef} pages={pages} isFocused={!optionsOpen && focusedPanel === 'table'} terminalWidth={termWidth} availableHeight={tableAvailableHeight} onSelect={(page) => setDetailPage(page)} />
-        <Sidebar ref={sidebarRef} stats={stats} isFocused={focusedPanel === 'sidebar'} availableHeight={tableAvailableHeight} />
+        <Table ref={tableRef} pages={pages} isFocused={!optionsOpen && focusedPanel === 'table'} width={statsVisible ? Math.floor(termWidth * 0.7) : termWidth} availableHeight={tableAvailableHeight} onSelect={(page) => setDetailPage(page)} />
+        {statsVisible && (
+          <Sidebar ref={sidebarRef} stats={stats} isFocused={focusedPanel === 'sidebar'} availableHeight={tableAvailableHeight} />
+        )}
       </Box>
 
        {consoleOpen && (
