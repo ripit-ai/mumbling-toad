@@ -37,12 +37,12 @@ The recommendations, in order:
 
 | Area | Current capability |
 | --- | --- |
-| Crawling | Same-hostname crawl from one start URL with `CheerioCrawler`. Concurrency, request delay and max pages are configurable. Pause/resume. In-memory storage. |
+| Crawling | Same-hostname crawl from one start URL with `CheerioCrawler`. Concurrency, request delay and max pages are configurable. Pause/resume. Every crawl is a session in a SQLite database (`node:sqlite`): pages and the request queue are written as the crawl runs, so sessions can be resumed, restarted, reopened read-only or deleted (`--sessions`, `--resume`, `--restart`, `--open`, `--delete-session`). |
 | Per-page data | URL, final URL, status code, title, first H1, meta description, canonical href, word count, response time, content type. |
 | Indexability | Single reason: `noindex` meta, `X-Robots-Tag: noindex`, canonical mismatch, or 4xx/5xx status. |
 | Statistics | Pages crawled/queued, errors, rate, average response time, indexable counts, status code classes, content types. |
 | UI | Live table with horizontal column scrolling, follow mode, page detail view, stats sidebar (toggle with `s`), console panel, mouse support. |
-| Export | CSV (11 columns, no canonical) and JSON (all fields and stats). |
+| Export | CSV (14 columns, including canonical, fetch status and crawl depth) and JSON (`{ session, stats, pages }`), streamed from the database. |
 
 ### Known gaps that affect the recommendations
 
@@ -421,6 +421,8 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** L.
 
+**Status:** pages, URLs and the request queue are in SQLite (`node:sqlite`) as crawl sessions, with a custom crawlee request manager over the `queue` table so crawls resume. Edges and issues come with F4 and F6.
+
 ### F26. Hreflang checks
 
 **Screaming Frog checks:** non-200 hreflang URLs, missing return links, inconsistent language and region return links, non-canonical return links, noindex return links, incorrect language or region codes, multiple entries for one language, missing self-reference, missing `x-default`. Hreflang can come from HTML, HTTP headers or the XML sitemap.
@@ -497,7 +499,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Why:** Needed for repeatable crawls, headless mode, issue overrides and custom extractors.
 
-**How it fits:** A `mumbling-toad.config.json` (project) and `~/.config/mumbling-toad/config.json` (user), validated with zod (Crawlee 4 already depends on it). The Options screen reads and writes it. Fixing the "Options restart the crawl" bug fits here: settings that need a restart should say so and ask.
+**How it fits:** A `mumbling-toad.config.json` (project) and `~/.config/mumbling-toad/config.json` (user), validated with zod (Crawlee 4 already depends on it). The Options screen reads and writes it. (The old bug where closing Options restarted the crawl is fixed: during a crawl Options is read-only, and only Max Pages, Concurrency and Request Delay can change when a session is resumed or restarted.)
 
 **Effort:** S.
 
@@ -618,7 +620,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 Each phase is usable on its own.
 
 **Phase 1: Make what exists correct (Tier 0, about 1–2 weeks)**
-F1 options, F2 include/exclude, F33 config file (also fixes the options restart), F3 redirect hops, F31 timing fix. Add the canonical column to CSV.
+F1 options, F2 include/exclude, F33 config file, F3 redirect hops, F31 timing fix. (The canonical CSV column and the Options-restart fix are done.)
 
 **Phase 2: Link graph and issues (about 2–3 weeks)**
 F4 link graph, F5 analysis phase, F6 issues view, F16 filters and views, then the cheap checks: F7, F8, F9, F10, F11, F12, F13, F14, F15, F17.
