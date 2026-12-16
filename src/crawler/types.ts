@@ -62,6 +62,9 @@ export interface CrawlStats {
   /** Total number of crawl errors encountered */
   errors: number;
 
+  /** Number of URLs skipped because robots.txt disallowed them */
+  blockedByRobots: number;
+
   /** Timestamp when crawl started (milliseconds since epoch) */
   startTime: number;
 

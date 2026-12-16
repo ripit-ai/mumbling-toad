@@ -9,6 +9,7 @@ const createMockStats = (): CrawlStats => ({
   pagesCrawled: 0,
   pagesInQueue: 0,
   errors: 0,
+  blockedByRobots: 0,
   startTime: 0,
   uniqueUrlsFound: 0,
   indexableCount: 0,
