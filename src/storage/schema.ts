@@ -1,10 +1,22 @@
+/** `PRAGMA application_id` stamped on every MumblingToad database: 'MTOD' as a big-endian int32. */
+export const APPLICATION_ID = 0x4d544f44;
+
+/** Columns of the version 1 `sessions` table, used to recognise databases created before APPLICATION_ID. */
+export const V1_SESSION_COLUMNS: readonly string[] = [
+    'id', 'start_url', 'options_json', 'scope_host', 'status', 'created_at', 'started_at', 'ended_at',
+    'updated_at', 'app_version', 'crawlee_version', 'owner_pid', 'heartbeat_at', 'stats_json',
+    'paused_duration_ms', 'analysis_status', 'analysis_completed_at',
+];
+
 /**
  * Append-only list of migrations: index `i` upgrades the database to version `i + 1`.
  * Never edit an existing entry once released; add a new one instead.
  */
 export const MIGRATIONS: readonly string[] = [
-    // Version 1
+    // Version 1 (APPLICATION_ID was added before the first release)
     `
+PRAGMA application_id = ${APPLICATION_ID};
+
 CREATE TABLE sessions (
     id INTEGER PRIMARY KEY,
     start_url TEXT NOT NULL,

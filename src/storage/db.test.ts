@@ -2,7 +2,7 @@ import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
-import { MIGRATIONS, openDatabase, SchemaError } from './db.js';
+import { APPLICATION_ID, MIGRATIONS, openDatabase, SchemaError } from './db.js';
 import { tmpDir, tmpFile } from './test-helpers.js';
 
 describe('openDatabase', () => {
@@ -42,9 +42,13 @@ describe('openDatabase', () => {
     it('refuses newer schema version', () => {
         const p = tmpFile();
         const raw = new DatabaseSync(p);
+        raw.exec(`PRAGMA application_id = ${APPLICATION_ID}`);
         raw.exec('PRAGMA user_version = 99');
         raw.close();
+        const before = readFileSync(p);
         expect(() => openDatabase(p)).toThrow(SchemaError);
+        expect(() => openDatabase(p)).toThrow(/schema version 99.*Please upgrade/);
+        expect(readFileSync(p)).toEqual(before);
     });
 
     it('refuses foreign database and leaves it untouched', () => {
@@ -55,6 +59,65 @@ describe('openDatabase', () => {
         const before = readFileSync(p);
         expect(() => openDatabase(p)).toThrow(SchemaError);
         expect(readFileSync(p)).toEqual(before);
+    });
+
+    for (const version of [1, 2]) {
+        it(`refuses a foreign database at user_version ${version} and leaves it byte-identical`, () => {
+            const p = tmpFile();
+            const raw = new DatabaseSync(p);
+            raw.exec('create table other(x)');
+            raw.exec(`PRAGMA user_version = ${version}`);
+            raw.close();
+            const before = readFileSync(p);
+            expect(() => openDatabase(p)).toThrow(SchemaError);
+            expect(() => openDatabase(p)).toThrow(/is not a MumblingToad database/);
+            expect(readFileSync(p)).toEqual(before);
+            expect(existsSync(`${p}-wal`)).toBe(false);
+            expect(existsSync(`${p}-shm`)).toBe(false);
+        });
+    }
+
+    it('refuses a database with a sessions table of another shape', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        raw.exec('create table sessions(id integer primary key, token text)');
+        raw.exec('PRAGMA user_version = 2');
+        raw.close();
+        const before = readFileSync(p);
+        expect(() => openDatabase(p)).toThrow(SchemaError);
+        expect(readFileSync(p)).toEqual(before);
+        expect(existsSync(`${p}-wal`)).toBe(false);
+    });
+
+    it('refuses a database whose application_id belongs to another application', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        for (const m of MIGRATIONS) raw.exec(m);
+        raw.exec('PRAGMA application_id = 12345');
+        raw.exec(`PRAGMA user_version = ${MIGRATIONS.length}`);
+        raw.close();
+        const before = readFileSync(p);
+        expect(() => openDatabase(p)).toThrow(SchemaError);
+        expect(readFileSync(p)).toEqual(before);
+    });
+
+    it('stamps new databases with the MumblingToad application_id', () => {
+        const db = openDatabase(tmpFile());
+        expect(db.prepare('PRAGMA application_id').get()).toEqual({ application_id: APPLICATION_ID });
+        db.close();
+    });
+
+    it('accepts and stamps a pre-application_id MumblingToad database (sessions columns match)', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        raw.exec((MIGRATIONS[0] as string).replace(/PRAGMA application_id = \d+;/, ''));
+        raw.exec('PRAGMA application_id = 0');
+        raw.exec('PRAGMA user_version = 1');
+        raw.close();
+        const db = openDatabase(p);
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 2 });
+        expect(db.prepare('PRAGMA application_id').get()).toEqual({ application_id: APPLICATION_ID });
+        db.close();
     });
 
     it('refuses non-sqlite file', () => {

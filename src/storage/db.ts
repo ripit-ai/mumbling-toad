@@ -1,9 +1,9 @@
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { MIGRATIONS, SCHEMA_VERSION } from './schema.js';
+import { APPLICATION_ID, MIGRATIONS, SCHEMA_VERSION, V1_SESSION_COLUMNS } from './schema.js';
 
-export { MIGRATIONS, SCHEMA_VERSION };
+export { APPLICATION_ID, MIGRATIONS, SCHEMA_VERSION };
 
 export class SchemaError extends Error {
     constructor(message: string) {
@@ -21,28 +21,39 @@ export function openDatabase(path: string): DatabaseSync {
 
     const db = new DatabaseSync(path);
     try {
-        // Inspect before touching anything (pragmas such as WAL would modify the file).
+        // Inspect before touching anything: pragmas such as WAL, and migrations, modify the file.
+        const notOurs = (detail?: string) =>
+            new SchemaError(`${path} is not a MumblingToad database${detail ? ` (${detail})` : ''}`);
         let version: number;
+        let applicationId: number;
         let tableCount: number;
+        let sessionColumns: Set<string>;
         try {
             version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
+            applicationId = (db.prepare('PRAGMA application_id').get() as { application_id: number })
+                .application_id;
             tableCount = (
                 db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table'").get() as {
                     n: number;
                 }
             ).n;
-        } catch (err) {
-            throw new SchemaError(
-                `${path} is not a MumblingToad database (${err instanceof Error ? err.message : String(err)})`,
+            sessionColumns = new Set(
+                db.prepare("SELECT name FROM pragma_table_info('sessions')").all().map((r) => r['name'] as string),
             );
+        } catch (err) {
+            throw notOurs(err instanceof Error ? err.message : String(err));
+        }
+        if (applicationId !== 0 && applicationId !== APPLICATION_ID) throw notOurs();
+        if (version === 0) {
+            if (tableCount > 0) throw notOurs();
+        } else if (applicationId !== APPLICATION_ID) {
+            // Databases created before APPLICATION_ID existed: recognise them by the sessions table.
+            if (!V1_SESSION_COLUMNS.every((c) => sessionColumns.has(c))) throw notOurs();
         }
         if (version > SCHEMA_VERSION) {
             throw new SchemaError(
                 `${path} has schema version ${version}, but this version of MumblingToad only understands up to ${SCHEMA_VERSION}. Please upgrade MumblingToad.`,
             );
-        }
-        if (version === 0 && tableCount > 0) {
-            throw new SchemaError(`${path} is not a MumblingToad database`);
         }
 
         db.exec(`
@@ -53,6 +64,7 @@ export function openDatabase(path: string): DatabaseSync {
             PRAGMA temp_store = MEMORY;
         `);
         migrate(db);
+        if (applicationId !== APPLICATION_ID) db.exec(`PRAGMA application_id = ${APPLICATION_ID}`);
         return db;
     } catch (err) {
         db.close();
