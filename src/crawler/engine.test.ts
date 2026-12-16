@@ -189,4 +189,50 @@ describe('CrawlEngine (SQLite-backed)', () => {
         // The UI still leaves the crawling state.
         expect(completed).toHaveLength(1);
     }, 20_000);
+
+    it('stops writing when another process takes the session lock over', async () => {
+        const routes: Record<string, FixtureRoute> = {
+            '/': { body: '<a href="/slow1">1</a><a href="/slow2">2</a><a href="/later">3</a>' },
+            '/slow1': { body: '<a href="/x1">x</a>', delayMs: 800 },
+            '/slow2': { body: '<a href="/x2">x</a>', delayMs: 800 },
+            '/later': { body: 'later' },
+        };
+        site = await startFixtureSite(routes);
+        store = Store.open(tmpFile());
+        const sid = makeSession(store, `${site.url}/`, { ...FAST, maxConcurrency: 2 });
+        const { cb, errors, completed } = callbacks();
+        const engine = new CrawlEngine(store, sid, cb, { heartbeatIntervalMs: 50 });
+        const run = engine.start('new');
+
+        const deadline = Date.now() + 10_000;
+        while (site.requests.filter((r) => r.path.startsWith('/slow')).length < 2 && Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 10));
+        }
+        // Another process found our heartbeat stale and took the session over.
+        const takenAt = Date.now();
+        store.db
+            .prepare("UPDATE sessions SET owner_pid = 999999, heartbeat_at = ?, status = 'running' WHERE id = ?")
+            .run(takenAt, sid);
+        const snapshot = () => ({
+            session: store!.db.prepare('SELECT status, owner_pid, heartbeat_at, stats_json FROM sessions WHERE id = ?').get(sid),
+            queue: store!.db.prepare('SELECT id, state, locked_until FROM queue WHERE session_id = ? ORDER BY id').all(sid),
+            pages: store!.db.prepare('SELECT url_id, seq FROM pages WHERE session_id = ? ORDER BY seq').all(sid),
+        });
+        const before = snapshot();
+
+        while (!errors.some((e) => e.includes('lost session lock')) && Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 10));
+        }
+        expect(errors.some((e) => e.includes('lost session lock'))).toBe(true);
+        // Let the slow requests finish: their results must not be written.
+        await new Promise((r) => setTimeout(r, 1500));
+        await Promise.race([run.catch(() => {}), new Promise((r) => setTimeout(r, 2000))]);
+
+        expect(snapshot()).toEqual(before);
+        expect(store.buffer.pending).toBe(0);
+        expect(site.requests.some((r) => r.path === '/later')).toBe(false);
+        expect(completed).toHaveLength(1);
+        engine.abort(); // A later user quit must not write either.
+        expect(snapshot()).toEqual(before);
+    }, 20_000);
 });

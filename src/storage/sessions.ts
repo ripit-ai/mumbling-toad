@@ -173,8 +173,15 @@ export class SessionRepo {
         }
     }
 
-    heartbeat(id: number, now: number = Date.now()): void {
-        this.db.prepare('UPDATE sessions SET heartbeat_at = ? WHERE id = ?').run(now, id);
+    /**
+     * Refresh this process's lock. Returns false (and writes nothing) when this process no longer owns
+     * the session, e.g. another process took over a lock it found stale.
+     */
+    heartbeat(id: number, now: number = Date.now()): boolean {
+        const { changes } = this.db
+            .prepare('UPDATE sessions SET heartbeat_at = ? WHERE id = ? AND owner_pid = ?')
+            .run(now, id, this.pid);
+        return Number(changes) > 0;
     }
 
     releaseLock(id: number): void {

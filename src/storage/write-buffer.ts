@@ -45,6 +45,11 @@ export class WriteBuffer {
         if (this.ops.length >= this.maxOps) this.flush();
     }
 
+    /** Drop every queued op without running it (e.g. after the session's lock was lost). */
+    discard(): void {
+        this.ops = [];
+    }
+
     flush(): void {
         if (this.ops.length === 0) return;
         if (this.db.isTransaction) {

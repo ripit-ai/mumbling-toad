@@ -33,6 +33,8 @@ export interface EngineTuning {
   requestHandlerTimeoutSecs?: number;
   /** Default: crawlee's default. */
   maxRequestRetries?: number;
+  /** Default HEARTBEAT_INTERVAL_MS. */
+  heartbeatIntervalMs?: number;
 }
 
 const STATS_UI_INTERVAL_MS = 500;
@@ -61,6 +63,8 @@ export class CrawlEngine {
   private timers: NodeJS.Timeout[] = [];
   private unsubscribers: Array<() => void> = [];
   private isRunning = false;
+  /** Another process took the session over: from then on this engine writes nothing. */
+  private lockLost = false;
   private _isPaused = false;
   private pausedAt = 0;
   /** Set when a page op is buffered; the next flush reports onPagesWritten. */
@@ -322,12 +326,15 @@ export class CrawlEngine {
       setInterval(() => void this.emitStats(), STATS_UI_INTERVAL_MS),
       setInterval(() => {
         if (!this.isRunning) return;
+        let owned: boolean;
         try {
-          store.sessions.heartbeat(sessionId);
+          owned = store.sessions.heartbeat(sessionId);
         } catch (err) {
           this.logError('Failed to update session heartbeat', err);
+          return;
         }
-      }, HEARTBEAT_INTERVAL_MS),
+        if (!owned) this.loseLock();
+      }, this.tuning.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS),
       setInterval(() => this.persistStats(), STATS_PERSIST_INTERVAL_MS),
     );
   }
@@ -367,6 +374,29 @@ export class CrawlEngine {
       this.crawler.teardown().catch(() => {});
       this.crawler = null;
     }
+  }
+
+  /**
+   * The heartbeat found the session owned by another process. Stop without writing anything (no status,
+   * queue or lock change, buffered ops discarded): the session now belongs to the other process.
+   */
+  private loseLock(): void {
+    if (!this.isRunning) return;
+    this.isRunning = false;
+    this.lockLost = true;
+    this.clearTimers();
+    this.store.buffer.stop();
+    this.store.buffer.discard();
+    this.pagesDirty = false;
+    this.detach();
+    if (this.crawler) {
+      this.crawler.teardown().catch(() => {});
+      this.crawler = null;
+    }
+    const err = new Error('lost session lock: another process took this session over');
+    this.callbacks.onLogMessage?.('ERROR', err.message);
+    this.callbacks.onCrawlError(err);
+    this.callbacks.onCrawlComplete(this.currentStats());
   }
 
   /**
@@ -459,6 +489,7 @@ export class CrawlEngine {
 
   /** Buffer the page row (one op) and update the live counters. */
   private recordPage(page: NewPage): void {
+    if (this.lockLost) return;
     const { store, sessionId } = this;
     this.pagesDirty = true;
     store.buffer.enqueue(() => {

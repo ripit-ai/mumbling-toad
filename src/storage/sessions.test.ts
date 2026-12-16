@@ -85,6 +85,23 @@ describe('SessionRepo', () => {
         expect(repo.get(s.id)?.ownerPid).toBeNull();
     });
 
+    it('heartbeat only refreshes a lock this process owns, and reports whether it did', () => {
+        const owner = new SessionRepo(db, () => true, 111);
+        const other = new SessionRepo(db, () => true, 222);
+        const s = owner.create(input);
+        const t = Date.now();
+        owner.acquireLock(s.id, t);
+        expect(other.heartbeat(s.id, t + 1)).toBe(false);
+        const beat = () => db.prepare('SELECT owner_pid, heartbeat_at FROM sessions WHERE id = ?').get(s.id);
+        expect(beat()).toEqual({ owner_pid: 111, heartbeat_at: t });
+        expect(owner.heartbeat(s.id, t + 2)).toBe(true);
+        expect(beat()).toEqual({ owner_pid: 111, heartbeat_at: t + 2 });
+        // Another process took the (stale) lock over: the original owner's heartbeat no longer lands.
+        other.acquireLock(s.id, t + 2 + 31_000);
+        expect(owner.heartbeat(s.id, t + 2 + 31_001)).toBe(false);
+        expect(beat()).toEqual({ owner_pid: 222, heartbeat_at: t + 2 + 31_000 });
+    });
+
     it('releaseLock only clears a lock this process owns', () => {
         const owner = new SessionRepo(db, () => true, 111);
         const other = new SessionRepo(db, () => true, 222);

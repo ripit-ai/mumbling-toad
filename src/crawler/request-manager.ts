@@ -44,6 +44,8 @@ export class SqliteRequestManager implements IRequestManager {
     /** Lowest order_key in use (≤ 0); loaded once, then maintained in memory (this process owns the session). */
     private minOrder: number | undefined;
     private readonly offRollback: () => void;
+    /** Set by dispose(): afterwards nothing is served or written (in-flight crawlee calls become no-ops). */
+    private disposed = false;
     private readonly stmts: {
         maxId: StatementSync;
         minOrder: StatementSync;
@@ -129,8 +131,9 @@ export class SqliteRequestManager implements IRequestManager {
         });
     }
 
-    /** Unregister from the store's write buffer. */
+    /** Unregister from the store's write buffer and stop serving or writing anything. */
     dispose(): void {
+        this.disposed = true;
         this.offRollback();
     }
 
@@ -242,6 +245,7 @@ export class SqliteRequestManager implements IRequestManager {
 
     /** Inserts a batch in a single transaction (INSERT OR IGNORE by unique key). */
     private insertBatch(sources: Source[], forefront: boolean): ProcessedRequest[] {
+        if (this.disposed) throw new Error('The request manager has been disposed');
         const requests = sources.map((s) => this.toRequest(s));
         const db = this.store.db;
         const results: ProcessedRequest[] = [];
@@ -312,6 +316,7 @@ export class SqliteRequestManager implements IRequestManager {
     // --- consuming ----------------------------------------------------------------------------
 
     async fetchNextRequest<T extends Record<string, unknown> = Record<string, unknown>>(): Promise<Request<T> | null> {
+        if (this.disposed) return null;
         const now = Date.now();
         // Rows with a buffered handled mark are still 'in-progress' in the table; skip them.
         const row = this.nextWithinBudget(now);
@@ -326,6 +331,7 @@ export class SqliteRequestManager implements IRequestManager {
     }
 
     async markRequestAsHandled(request: Request): Promise<RequestQueueOperationInfo | null> {
+        if (this.disposed) return null;
         const id = this.idOf(request);
         if (id === undefined) return null;
         const handledAt = request.handledAt ?? new Date().toISOString();
@@ -352,6 +358,7 @@ export class SqliteRequestManager implements IRequestManager {
         request: Request,
         options: RequestQueueOperationOptions = {},
     ): Promise<RequestQueueOperationInfo | null> {
+        if (this.disposed) return null;
         const id = this.idOf(request);
         if (id === undefined) return null;
         const forefront = options.forefront ?? false;
@@ -400,6 +407,7 @@ export class SqliteRequestManager implements IRequestManager {
     }
 
     async checkReadiness(): Promise<RequestSourceStatus> {
+        if (this.disposed) return { status: 'finished' };
         if (this.hasFetchable()) return { status: 'ready' };
         // The answer now depends on handled marks, so commit the buffered ones first.
         this.store.buffer.flush();
@@ -435,6 +443,7 @@ export class SqliteRequestManager implements IRequestManager {
     }
 
     async extendRequestProcessingTime(request: Request, extensionSecs: number): Promise<boolean> {
+        if (this.disposed) return false;
         const id = this.idOf(request);
         if (id === undefined) return false;
         const { changes } = this.stmts.extend.run(Date.now(), extensionSecs * 1000, this.sessionId, id);
