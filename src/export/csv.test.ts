@@ -34,14 +34,14 @@ function exportAndRead(pages: Parameters<typeof exportToCsv>[0]): string {
 }
 
 describe('CSV_COLUMNS', () => {
-  it("is today's 11 columns (with indexabilityReasons) plus canonical, fetchStatus, crawlDepth and redirects", () => {
+  it("is today's 11 columns (with indexabilityReasons) plus canonical, fetchStatus, crawlDepth, redirects and outlinksCount", () => {
     expect(CSV_COLUMNS).toEqual([
       'url', 'finalUrl', 'statusCode', 'title',
       'isIndexable', 'indexabilityReasons',
       'metaDescription', 'h1', 'wordCount',
       'responseTimeMs', 'contentType',
       'canonical', 'fetchStatus', 'crawlDepth',
-      'redirectUrl', 'redirectType',
+      'redirectUrl', 'redirectType', 'outlinksCount',
     ]);
   });
 });
@@ -71,6 +71,14 @@ describe('exportToCsv', () => {
     expect(row!['canonical']).toBe('https://example.com/b');
     expect(row!['fetchStatus']).toBe('ok');
     expect(row!['crawlDepth']).toBe('2');
+  });
+
+  it('writes outlinksCount, empty when unknown', () => {
+    const rows = parse(exportAndRead([
+      makePage('https://example.com/a', { outlinksCount: 3 }),
+      makePage('https://example.com/b', { outlinksCount: null }),
+    ])) as Record<string, string>[];
+    expect(rows.map((r) => r['outlinksCount'])).toEqual(['3', '']);
   });
 
   it('writes redirectUrl and redirectType, empty when absent', () => {

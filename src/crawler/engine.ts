@@ -13,6 +13,7 @@ import type {
   OnStatsUpdate, OnCrawlComplete, OnCrawlError, CrawlOptions, CrawlStats, NewPage, RedirectType,
 } from './types.js';
 import { runExtractors } from './extractors/index.js';
+import { extractLinks } from './extractors/links.js';
 import { deriveIndexability } from './indexability.js';
 import { SqliteRequestManager } from './request-manager.js';
 import { addScopeHost, createScope, isInternal, passesPatterns, redirectFollow, type Scope } from './scope.js';
@@ -22,6 +23,7 @@ import { canonicalizeUrl, normalizeUrl } from '../utils.js';
 import { HEARTBEAT_INTERVAL_MS } from '../storage/sessions.js';
 import { rebuildStats } from '../storage/stats.js';
 import type { Store } from '../storage/store.js';
+import type { LinkInput } from '../storage/links.js';
 import type { DebugLevel } from '../debug-logger.js';
 
 export interface EngineCallbacks {
@@ -277,6 +279,8 @@ export class CrawlEngine {
       respectRobotsTxtFile: this.options.respectRobotsTxt ? { userAgent: this.options.robotsUserAgent } : false,
       onSkippedRequest: ({ request, reason }) => {
         if (reason !== 'robotsTxt') return;
+        // Only internal URLs are ever queued; anything else is not ours to record or release.
+        if (!isInternal(request.url, this.scope)) return;
         // A queued request skipped before its fetch (the start URL) gives its fetch-budget slot back.
         if (request.id) this.requestManager?.releaseFetch(request.id);
         this.recordPage(this.blockedByRobotsPage(request.url));
@@ -522,13 +526,16 @@ export class CrawlEngine {
     switch (decision.kind) {
       case 'redirect': {
         const type = String(decision.status);
+        const target = decision.target;
+        // Decide (and adopt a scope host) first, so the edge's isInternal reflects the adoption.
+        const follow = target ? this.admitRedirect(context, target) : false;
         this.recordPage(this.fieldlessPage({
           ...base,
-          redirectUrl: decision.target,
+          redirectUrl: target,
           redirectType: REDIRECT_TYPES.has(type) ? (type as RedirectType) : null,
           errorMessage: decision.error ?? null,
-        }, 'redirect'));
-        if (decision.target) await this.followRedirect(context, decision.target);
+        }, 'redirect'), target ? [this.redirectEdge(target, 'redirect', 0)] : []);
+        if (follow) await this.queueRedirect(context, target!);
         return;
       }
       case 'error-row':
@@ -538,26 +545,33 @@ export class CrawlEngine {
         this.recordPage(this.fieldlessPage(base, 'non-html'));
         return;
       case 'html': {
-        const { metaRefreshUrl, ...fields } = runExtractors({ $, response, url: request.url, finalUrl: url });
+        const ctx = { $, response, url: request.url, finalUrl: url };
+        const { metaRefreshUrl, ...fields } = runExtractors(ctx);
+        const extracted = extractLinks(ctx);
         const fetchStatus = decision.status >= 400 ? 'http-error' : 'ok';
         const { isIndexable, reasons } = deriveIndexability({ fields, statusCode: decision.status, fetchStatus, finalUrl: url });
+        const follow = metaRefreshUrl ? this.admitRedirect(context, metaRefreshUrl) : false;
+        const edges: LinkInput[] = extracted.map(({ url: toUrl, ...l }) => ({ ...l, toUrl, isInternal: isInternal(toUrl, this.scope) }));
+        if (metaRefreshUrl) edges.push(this.redirectEdge(metaRefreshUrl, 'meta-refresh', edges.length));
+        const hyperlinks = extracted.filter((l) => l.type === 'hyperlink');
         this.recordPage({
           ...base,
           ...fields,
           ...(metaRefreshUrl ? { redirectUrl: metaRefreshUrl, redirectType: 'meta-refresh' as const } : {}),
+          outlinksCount: hyperlinks.length,
           fetchStatus,
           isIndexable,
           indexabilityReasons: reasons,
-        });
-        if (metaRefreshUrl) await this.followRedirect(context, metaRefreshUrl);
-        await context.enqueueLinks({
-          strategy: 'all',
-          transformRequestFunction: (r) => {
-            const link = canonicalizeUrl(r.url);
-            if (!this.inScope(link)) return false;
-            return { ...r, uniqueKey: link };
-          },
-        });
+        }, edges);
+        if (follow) await this.queueRedirect(context, metaRefreshUrl!);
+        // Only internal, pattern-passing URLs reach crawlee, which checks robots.txt before the transform:
+        // an external host is never contacted, not even for its robots.txt. Nofollow links are followed.
+        const urls = [...new Set(hyperlinks.map((l) => l.url).filter((u) => this.inScope(u)))];
+        if (urls.length > 0) {
+          await context.addRequests(urls, {
+            transformRequestFunction: (r) => ({ ...r, uniqueKey: canonicalizeUrl(r.url) }),
+          });
+        }
         return;
       }
     }
@@ -568,20 +582,30 @@ export class CrawlEngine {
   }
 
   /**
-   * Queue a redirect or meta refresh target, one level deeper (crawlee applies depth and robots.txt).
-   * Only in-scope targets are fetched; the start URL's redirect chain may adopt a new host as scope
-   * (spec 5.5a; see redirectFollow for the limits). Other targets stay on the row only.
+   * Whether a redirect or meta refresh target is fetched. Only in-scope targets are; the start URL's
+   * redirect chain may adopt a new host as scope (spec 5.5a; see redirectFollow for the limits), which
+   * happens here. Other targets stay on the row (and its edge) only.
    */
-  private async followRedirect(context: Context, target: string): Promise<void> {
-    const { request } = context;
-    const startChain = request.userData.startChain === true;
+  private admitRedirect(context: Context, target: string): boolean {
+    const startChain = context.request.userData.startChain === true;
     const action = redirectFollow(target, this.scope, { startChain, startHost: new URL(this.startUrl).hostname });
-    if (action === 'skip') return;
     if (action === 'adopt') {
       const host = new URL(target).hostname.toLowerCase();
       addScopeHost(this.scope, host);
       if (!this.lockLost) this.store.sessions.update(this.sessionId, { scopeHost: host });
     }
+    return action !== 'skip';
+  }
+
+  /** The one edge of a redirect or meta refresh row, to its target. */
+  private redirectEdge(target: string, type: 'redirect' | 'meta-refresh', position: number): LinkInput {
+    return { toUrl: target, type, anchor: '', rel: '', nofollow: false, isInternal: isInternal(target, this.scope), position };
+  }
+
+  /** Queue an admitted redirect target, one level deeper (crawlee applies depth and robots.txt). */
+  private async queueRedirect(context: Context, target: string): Promise<void> {
+    const { request } = context;
+    const startChain = request.userData.startChain === true;
     await context.addRequests([{
       url: target,
       uniqueKey: target,
@@ -664,8 +688,11 @@ export class CrawlEngine {
     };
   }
 
-  /** Buffer the page row (one op) and update the live counters. */
-  private recordPage(page: NewPage): void {
+  /**
+   * Buffer the page row (one op) and update the live counters. A fetched row's outgoing edges are
+   * replaced in the same op (none given = none kept), so row and edges commit or roll back together.
+   */
+  private recordPage(page: NewPage, links: readonly LinkInput[] = []): void {
     if (this.lockLost) return;
     const { store, sessionId } = this;
     if (page.fetchStatus === 'blocked-robots') {
@@ -684,7 +711,9 @@ export class CrawlEngine {
     }
     this.pagesDirty = true;
     store.buffer.enqueue(() => {
-      if (store.pages.upsertPage(sessionId, page).inserted) this.uncommittedPages++;
+      const { inserted } = store.pages.upsertPage(sessionId, page);
+      store.links.replaceFrom(sessionId, page.url, links);
+      if (inserted) this.uncommittedPages++;
     });
 
     const s = this.stats;

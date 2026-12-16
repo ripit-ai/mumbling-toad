@@ -608,12 +608,16 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     );
   }
 
-  if (detailPage) {
+  if (detailPage && sessionId !== undefined) {
     return (
       <PageDetail
+        key={detailPage.url}
         page={detailPage}
         onClose={() => setDetailPage(null)}
         isActive={!!detailPage}
+        store={store}
+        sessionId={sessionId}
+        onOpen={setDetailPage}
       />
     );
   }
