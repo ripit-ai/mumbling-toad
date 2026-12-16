@@ -7,8 +7,19 @@ export interface Scope {
   exclude: RegExp[];
 }
 
-/** null when `src` is a valid regex source, else the RegExp error message. */
+/** Longest include/exclude regex source accepted (patterns live in a shared database: ReDoS hygiene). */
+export const MAX_PATTERN_LENGTH = 500;
+/** Most include (or exclude) patterns one crawl keeps. */
+export const MAX_PATTERNS = 50;
+/**
+ * Longest URL the patterns are run on. A longer URL never reaches a regex: it fails a non-empty include
+ * list and counts as excluded when there is any exclude pattern.
+ */
+export const MAX_PATTERN_URL_LENGTH = 2048;
+
+/** null when `src` is a valid regex source within MAX_PATTERN_LENGTH, else why it is refused. */
 export function validatePattern(src: string): string | null {
+  if (src.length > MAX_PATTERN_LENGTH) return `Pattern is longer than ${MAX_PATTERN_LENGTH} characters`;
   try {
     new RegExp(src, 'i');
     return null;
@@ -17,23 +28,40 @@ export function validatePattern(src: string): string | null {
   }
 }
 
-/** Compile regex sources case-insensitively. Invalid sources are skipped (the editor never stores them). */
-export function compilePatterns(srcs: readonly string[]): RegExp[] {
+/**
+ * Compile regex sources case-insensitively. The editor never stores a refused source, but a shared
+ * database might hold one: invalid or over-long sources, and those past MAX_PATTERNS, are skipped with a
+ * warning.
+ */
+export function compilePatterns(srcs: readonly string[], warn: (message: string) => void = () => {}): RegExp[] {
   const out: RegExp[] = [];
-  for (const src of srcs) {
-    try {
-      out.push(new RegExp(src, 'i'));
-    } catch {
-      // skipped
+  for (const src of srcs.slice(0, MAX_PATTERNS)) {
+    const error = validatePattern(src);
+    if (error) {
+      warn(`Ignoring stored pattern ${JSON.stringify(src.slice(0, 80))}: ${error}`);
+      continue;
     }
+    out.push(new RegExp(src, 'i'));
+  }
+  if (srcs.length > MAX_PATTERNS) {
+    warn(`Ignoring ${srcs.length - MAX_PATTERNS} stored patterns: at most ${MAX_PATTERNS} patterns are used`);
   }
   return out;
 }
 
-export function createScope(startUrl: string, options: CrawlOptions, scopeHost: string | null): Scope {
+export function createScope(
+  startUrl: string,
+  options: CrawlOptions,
+  scopeHost: string | null,
+  warn?: (message: string) => void,
+): Scope {
   const hosts = new Set<string>([new URL(startUrl).hostname.toLowerCase()]);
   if (scopeHost) hosts.add(scopeHost.toLowerCase());
-  return { hosts, include: compilePatterns(options.include ?? []), exclude: compilePatterns(options.exclude ?? []) };
+  return {
+    hosts,
+    include: compilePatterns(options.include ?? [], warn),
+    exclude: compilePatterns(options.exclude ?? [], warn),
+  };
 }
 
 /** True when the URL's host is one of the scope's hosts. */
@@ -45,10 +73,21 @@ export function isInternal(url: string, scope: Scope): boolean {
   }
 }
 
-/** True when the URL matches an include pattern (or there are none) and no exclude pattern. */
+/**
+ * True when the URL matches an include pattern (or there are none) and no exclude pattern. A URL longer
+ * than MAX_PATTERN_URL_LENGTH is not tested: it passes only when there are no patterns at all.
+ */
 export function passesPatterns(url: string, scope: Scope): boolean {
+  if (url.length > MAX_PATTERN_URL_LENGTH) return scope.include.length === 0 && scope.exclude.length === 0;
   if (scope.include.length > 0 && !scope.include.some((re) => re.test(url))) return false;
-  return !scope.exclude.some((re) => re.test(url));
+  return !isExcluded(url, scope);
+}
+
+/** True when the URL matches an exclude pattern (a URL too long to test counts as excluded if any exist). */
+function isExcluded(url: string, scope: Scope): boolean {
+  if (scope.exclude.length === 0) return false;
+  if (url.length > MAX_PATTERN_URL_LENGTH) return true;
+  return scope.exclude.some((re) => re.test(url));
 }
 
 export function addScopeHost(scope: Scope, host: string): void {
@@ -78,16 +117,17 @@ function isPrivateIpv4(addr: string): boolean {
   if (!m) return false;
   const [a, b] = [Number(m[1]), Number(m[2])];
   return a === 127 || a === 10 || a === 0 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
-    (a === 169 && b === 254);
+    (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
 }
 
 /**
  * True for hosts that name this machine or a private network: `localhost` (and `*.localhost`), IPv4
- * loopback, RFC 1918, link-local and 0/8, and IPv6 loopback/unspecified, unique-local (fc00::/7),
- * link-local (fe80::/10) and IPv4-mapped forms of those. Names are not resolved.
+ * loopback, RFC 1918, link-local, CGNAT (100.64/10) and 0/8, and IPv6 loopback/unspecified, unique-local (fc00::/7),
+ * link-local (fe80::/10) and IPv4-mapped forms of those. Trailing dots are ignored (`localhost.` is
+ * `localhost`). Names are not resolved.
  */
 export function isPrivateHost(host: string): boolean {
-  const h = host.toLowerCase().replace(/^\[|\]$/g, '');
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (h === 'localhost' || h.endsWith('.localhost')) return true;
   if (isPrivateIpv4(h)) return true;
   if (!h.includes(':')) return false;
@@ -103,7 +143,8 @@ export function isPrivateHost(host: string): boolean {
 
 /**
  * What to do with a redirect or meta refresh target (an http(s) URL):
- * - `follow`: in scope (internal host, passes the patterns); queue it.
+ * - `follow`: in scope (internal host, passes the patterns); queue it. In the start URL's chain only
+ *   exclude patterns apply: include patterns never apply to the start URL (or where it redirects).
  * - `adopt`: the start URL's redirect chain moves to a new host; add the host to the scope, then queue it.
  *   Never a private/loopback host unless the start URL host is one too (local and staging crawls).
  * - `skip`: record it on the row only.
@@ -113,7 +154,7 @@ export function redirectFollow(
   scope: Scope,
   chain: { startChain: boolean; startHost: string },
 ): 'follow' | 'adopt' | 'skip' {
-  if (!passesPatterns(target, scope)) return 'skip';
+  if (chain.startChain ? isExcluded(target, scope) : !passesPatterns(target, scope)) return 'skip';
   if (isInternal(target, scope)) return 'follow';
   if (!chain.startChain) return 'skip';
   let host: string;

@@ -29,6 +29,8 @@ export interface FixtureSite {
  */
 export function startFixtureSite(
     routes: Record<string, FixtureRoute | ((req: IncomingMessage) => FixtureRoute)>,
+    /** Loopback address to listen on, e.g. `127.0.0.2` for a second host. */
+    host = '127.0.0.1',
 ): Promise<FixtureSite> {
     const requests: FixtureSite['requests'] = [];
     const server = createServer((req, res) => {
@@ -58,10 +60,10 @@ export function startFixtureSite(
 
     return new Promise((resolve, reject) => {
         server.once('error', reject);
-        server.listen(0, '127.0.0.1', () => {
+        server.listen(0, host, () => {
             const { port } = server.address() as AddressInfo;
             resolve({
-                url: `http://127.0.0.1:${port}`,
+                url: `http://${host}:${port}`,
                 requests,
                 close: () =>
                     new Promise<void>((done, fail) => {

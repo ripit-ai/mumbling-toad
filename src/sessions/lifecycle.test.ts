@@ -6,6 +6,7 @@ import { makeSession, seedPages } from '../test-support/pages.js';
 import { SqliteRequestManager } from '../crawler/request-manager.js';
 import { CrawlEngine } from '../crawler/engine.js';
 import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
+import { startFixtureSite } from '../test-support/fixture-site.js';
 import {
     countPending,
     createSession,
@@ -112,6 +113,48 @@ describe('session lifecycle', () => {
         const row = store.db.prepare('SELECT url FROM queue WHERE session_id = ?').get(sid) as { url: string };
         expect(row.url).toBe('https://e.com/');
     });
+
+    it('prepareRestart seeds the start URL as the start of a redirect chain and clears the adopted scope host', () => {
+        const sid = makeSession(store, 'https://e.com/');
+        store.sessions.update(sid, { status: 'finished', scopeHost: 'www.e.com' });
+
+        const s = prepareRestart(store, sid);
+        expect(s.scopeHost).toBeNull();
+        const row = store.db.prepare('SELECT url, request_json FROM queue WHERE session_id = ?').get(sid) as {
+            url: string;
+            request_json: string;
+        };
+        expect(row.url).toBe('https://e.com/');
+        expect(JSON.parse(row.request_json).userData).toMatchObject({ startChain: true });
+    });
+
+    it('a restarted crawl adopts the start URL redirect host again (start chain marked, stale host gone)', async () => {
+        let port = '';
+        const site = await startFixtureSite({
+            '/': (req) =>
+                req.headers.host?.startsWith('localhost')
+                    ? { status: 301, headers: { location: `http://127.0.0.1:${port}/` } }
+                    : { body: '<html><body><a href="/linked">x</a></body></html>' },
+            '/linked': { body: '<html><body>linked</body></html>' },
+        });
+        try {
+            port = new URL(site.url).port;
+            const sid = makeSession(store, `http://localhost:${port}/`, { requestDelayMs: 0, respectRobotsTxt: false });
+            store.sessions.update(sid, { status: 'finished', scopeHost: 'stale.example' });
+
+            prepareRestart(store, sid);
+            const engine = new CrawlEngine(store, sid, {
+                onPagesWritten: () => {}, onStatsUpdate: () => {}, onCrawlComplete: () => {}, onCrawlError: () => {},
+            });
+            expect(engine.scope.hosts.has('stale.example')).toBe(false);
+            await engine.start('resume');
+
+            expect(store.sessions.get(sid)!.scopeHost).toBe('127.0.0.1');
+            expect(site.requests.filter((r) => r.path === '/linked')).toHaveLength(1);
+        } finally {
+            await site.close();
+        }
+    }, 20_000);
 
     it('prepareRestart is one transaction: a failed re-seed throws and leaves the session untouched', async () => {
         const sid = makeSession(store, 'https://e.com/');

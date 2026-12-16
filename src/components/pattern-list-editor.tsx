@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Box, Text, useInput } from 'ink';
-import { validatePattern } from '../crawler/scope.js';
+import { MAX_PATTERNS, validatePattern } from '../crawler/scope.js';
 import { sanitizeForTerminal } from '../utils.js';
 
 /**
@@ -13,11 +13,24 @@ export function applyPatternEdit(
   value: string,
 ): { list: string[]; error: string | null } {
   if (value === '') return { list: [...list], error: 'Pattern is empty' };
+  if (index >= list.length && list.length >= MAX_PATTERNS) {
+    return { list: [...list], error: `At most ${MAX_PATTERNS} patterns are allowed` };
+  }
   const error = validatePattern(value);
   if (error) return { list: [...list], error };
   const next = [...list];
   next[index] = value;
   return { list: next, error: null };
+}
+
+/**
+ * The text a keypress adds to the edit buffer: the whole input (a paste arrives as one multi-character
+ * input) minus control characters; nothing for ctrl/meta chords.
+ */
+export function typedText(input: string, key: { ctrl?: boolean; meta?: boolean }): string {
+  if (key.ctrl || key.meta) return '';
+  // eslint-disable-next-line no-control-regex
+  return input.replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
 }
 
 interface PatternListEditorProps {
@@ -57,8 +70,9 @@ export const PatternListEditor: React.FC<PatternListEditorProps> = ({ title, pat
         setError(null);
       } else if (key.backspace || key.delete) {
         setBuffer((b) => b.slice(0, -1));
-      } else if (input.length === 1 && !key.ctrl && !key.meta) {
-        setBuffer((b) => b + input);
+      } else {
+        const text = typedText(input, key);
+        if (text) setBuffer((b) => b + text);
       }
       return;
     }

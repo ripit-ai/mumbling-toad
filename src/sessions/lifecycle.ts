@@ -13,7 +13,7 @@ import type { CrawlOptions } from '../crawler/types.js';
 import { APP_VERSION } from '../constants.js';
 import type { SessionRecord } from '../storage/sessions.js';
 import type { Store } from '../storage/store.js';
-import { canonicalizeUrl } from '../utils.js';
+import { canonicalizeUrl, normalizeUrl } from '../utils.js';
 
 /** crawlee version recorded on new sessions. */
 export const CRAWLEE_VERSION = '4.0.0';
@@ -85,7 +85,8 @@ function releaseQuietly(store: Store, id: number): void {
 
 /**
  * Take the lock on a session to crawl it again from scratch under the same id: delete its pages,
- * links, urls and queue, re-seed the start URL and reset its stats and timestamps.
+ * links, urls and queue, re-seed the start URL (as the start of a redirect chain, like a new crawl) and
+ * reset its stats, timestamps and adopted scope host.
  * Runtime overrides apply as for `prepareResume`.
  * Throws SessionLockedError (before deleting anything) if another live process holds a fresh lock.
  */
@@ -101,8 +102,10 @@ export function prepareRestart(store: Store, id: number, overrides: RuntimeOverr
         db.exec('BEGIN IMMEDIATE');
         try {
             store.pages.clearSessionInTransaction(id);
+            // Seeded as CrawlEngine.start('new') seeds it: the restart runs in 'resume' mode.
+            const url = normalizeUrl(session.startUrl);
             rm.addRequestsInTransaction([
-                { url: session.startUrl, uniqueKey: canonicalizeUrl(session.startUrl), crawlDepth: 0 },
+                { url, uniqueKey: canonicalizeUrl(url), crawlDepth: 0, userData: { startChain: true } },
             ]);
             store.sessions.update(id, {
                 options: applyOverrides(session.options, overrides),
@@ -111,6 +114,8 @@ export function prepareRestart(store: Store, id: number, overrides: RuntimeOverr
                 endedAt: null,
                 stats: null,
                 pausedDurationMs: 0,
+                // The start URL may redirect elsewhere this time: its chain adopts a host afresh.
+                scopeHost: null,
                 analysisStatus: null,
                 analysisCompletedAt: null,
             });

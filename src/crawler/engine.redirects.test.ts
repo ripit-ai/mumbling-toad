@@ -358,6 +358,56 @@ describe('CrawlEngine redirects, meta refresh and error responses (F3)', () => {
         expect(session.scopeHost).toBeNull();
     }, 20_000);
 
+    // --- final review (I1): include patterns never apply to the start URL's redirect chain -------
+
+    it('follows the start URL redirect to another host even when include patterns do not match it', async () => {
+        let port = '';
+        const { session, byPath, hits } = await crawl(
+            {
+                '/': (req) =>
+                    req.headers.host?.startsWith('localhost')
+                        ? redirect(301, `http://127.0.0.1:${port}/`)
+                        : page('home', ['/blog/a', '/shop']),
+                '/blog/a': page('blog a'),
+                '/shop': page('shop'),
+            },
+            {
+                startUrl: (s) => ((port = new URL(s.url).port), `http://localhost:${port}/`),
+                options: { include: ['/blog/'] },
+            },
+        );
+        expect(session.scopeHost).toBe('127.0.0.1');
+        expect(hits('/')).toBe(2); // localhost, then 127.0.0.1
+        expect(byPath.get('/blog/a')).toMatchObject({ fetchStatus: 'ok' });
+        expect(hits('/shop')).toBe(0);
+    }, 20_000);
+
+    it('follows a multi-host start chain past include patterns, then crawls only included links', async () => {
+        const second = await startFixtureSite({
+            '/': page('second home', ['/blog/x', '/about']),
+            '/blog/x': page('blog x'),
+            '/about': page('about'),
+        }, '127.0.0.2');
+        sites.push(second);
+        let port = '';
+        const { session, site } = await crawl(
+            {
+                '/': (req) =>
+                    req.headers.host?.startsWith('localhost')
+                        ? redirect(301, `http://127.0.0.1:${port}/hop`)
+                        : page('wrong'),
+                '/hop': redirect(302, `${second.url}/`),
+            },
+            {
+                startUrl: (s) => ((port = new URL(s.url).port), `http://localhost:${port}/`),
+                options: { include: ['/blog/'] },
+            },
+        );
+        expect(site.requests.map((r) => r.path)).toEqual(['/', '/hop']);
+        expect(second.requests.map((r) => r.path).sort()).toEqual(['/', '/blog/x']);
+        expect(session.scopeHost).toBe('127.0.0.2');
+    }, 20_000);
+
     it('extracts a 200 response with no Content-Type as HTML', async () => {
         const { byPath } = await crawl({
             '/': page('home', ['/plain']),

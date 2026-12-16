@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
+import { vi } from 'vitest';
 import {
-  addScopeHost, compilePatterns, createScope, isInternal, isPrivateHost, passesPatterns, redirectFollow, validatePattern,
+  addScopeHost, compilePatterns, createScope, isInternal, isPrivateHost, MAX_PATTERN_LENGTH, MAX_PATTERN_URL_LENGTH,
+  MAX_PATTERNS, passesPatterns, redirectFollow, validatePattern,
 } from './scope.js';
 
 const scopeWith = (include: string[], exclude: string[] = [], scopeHost: string | null = null) =>
@@ -12,6 +14,11 @@ describe('validatePattern', () => {
     expect(validatePattern('(')).toEqual(expect.any(String));
     expect(validatePattern('/blog/')).toBeNull();
   });
+  it('refuses a pattern longer than MAX_PATTERN_LENGTH (500) with a clear message', () => {
+    expect(MAX_PATTERN_LENGTH).toBe(500);
+    expect(validatePattern('a'.repeat(500))).toBeNull();
+    expect(validatePattern('a'.repeat(501))).toMatch(/500 characters/);
+  });
 });
 
 describe('compilePatterns', () => {
@@ -19,6 +26,24 @@ describe('compilePatterns', () => {
     const res = compilePatterns(['/blog/', '(']);
     expect(res).toHaveLength(1);
     expect(res[0]!.flags).toBe('i');
+  });
+  it('skips over-long stored sources and sources past MAX_PATTERNS (50), warning about each', () => {
+    expect(MAX_PATTERNS).toBe(50);
+    const warn = vi.fn();
+    expect(compilePatterns(['a'.repeat(501), '/ok/'], warn)).toHaveLength(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]![0]).toMatch(/500 characters/);
+
+    const warn2 = vi.fn();
+    const many = Array.from({ length: 52 }, (_, i) => `/p${i}/`);
+    expect(compilePatterns(many, warn2)).toHaveLength(50);
+    expect(warn2).toHaveBeenCalledTimes(1);
+    expect(warn2.mock.calls[0]![0]).toMatch(/50 patterns/);
+  });
+  it('warns about an invalid stored source instead of skipping it silently', () => {
+    const warn = vi.fn();
+    expect(compilePatterns(['('], warn)).toHaveLength(0);
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -36,6 +61,13 @@ describe('passesPatterns', () => {
   });
   it('is case-insensitive', () => {
     expect(passesPatterns('https://example.com/BLOG/x', scopeWith(['/blog/']))).toBe(true);
+  });
+  it('never runs patterns on a URL longer than 2048 chars: it fails include and counts as excluded', () => {
+    expect(MAX_PATTERN_URL_LENGTH).toBe(2048);
+    const long = `https://example.com/blog/${'x'.repeat(2048)}`;
+    expect(passesPatterns(long, scopeWith(['/blog/']))).toBe(false);
+    expect(passesPatterns(long, scopeWith([], ['/nomatch/']))).toBe(false);
+    expect(passesPatterns(long, scopeWith([]))).toBe(true);
   });
 });
 
@@ -62,12 +94,14 @@ describe('isPrivateHost', () => {
       'localhost', 'app.localhost', '127.0.0.1', '127.9.9.9', '10.1.2.3', '172.16.0.1', '172.31.255.255',
       '192.168.1.1', '169.254.169.254', '0.0.0.0', '[::1]', '::1', '[::]', '[fc00::1]', '[fd12:3456::1]',
       '[fe80::1]', '[febf::1]', '[::ffff:7f00:1]', '[::ffff:10.0.0.1]',
+      // Trailing dots name the same host; CGNAT 100.64.0.0/10.
+      'localhost.', 'foo.localhost.', '127.0.0.1.', '100.64.0.1', '100.127.255.255',
     ]) {
       expect(isPrivateHost(host), host).toBe(true);
     }
   });
   it('is false for public names and addresses', () => {
-    for (const host of ['example.com', '8.8.8.8', '172.32.0.1', '172.15.0.1', '192.169.0.1', '[2001:db8::1]', '[fec0::1]', 'localhost.example.com']) {
+    for (const host of ['example.com', '8.8.8.8', '172.32.0.1', '172.15.0.1', '192.169.0.1', '[2001:db8::1]', '[fec0::1]', 'localhost.example.com', '100.63.255.255', '100.128.0.1', 'example.com.']) {
       expect(isPrivateHost(host), host).toBe(false);
     }
   });
@@ -85,9 +119,17 @@ describe('redirectFollow', () => {
   it('adopts a new public host in the start chain', () => {
     expect(redirectFollow('https://www.example.com/', scopeWith([]), pub)).toBe('adopt');
   });
-  it('applies include/exclude patterns in the start chain too', () => {
+  it('applies exclude patterns in the start chain too', () => {
     expect(redirectFollow('https://www.example.com/private/', scopeWith([], ['/private/']), pub)).toBe('skip');
     expect(redirectFollow('https://example.com/private/', scopeWith([], ['/private/']), pub)).toBe('skip');
+  });
+  it('never applies include patterns in the start chain (they never apply to the start URL)', () => {
+    expect(redirectFollow('https://www.example.com/', scopeWith(['/blog/']), pub)).toBe('adopt');
+    expect(redirectFollow('https://example.com/home', scopeWith(['/blog/']), pub)).toBe('follow');
+    // Outside the start chain include still applies.
+    expect(redirectFollow('https://example.com/home', scopeWith(['/blog/']), { ...pub, startChain: false })).toBe('skip');
+    // The private-host guard still applies.
+    expect(redirectFollow('http://127.0.0.1/', scopeWith(['/blog/']), pub)).toBe('skip');
   });
   it('refuses to adopt a private or loopback host from a public start URL', () => {
     for (const target of ['http://127.0.0.1/', 'http://localhost:8080/', 'http://169.254.169.254/latest/', 'http://10.0.0.5/', 'http://[::1]/', 'http://[fd00::1]/']) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyPatternEdit } from './pattern-list-editor.js';
+import { applyPatternEdit, typedText } from './pattern-list-editor.js';
 
 describe('applyPatternEdit', () => {
   it('rejects an invalid regex: list unchanged, error returned', () => {
@@ -14,5 +14,31 @@ describe('applyPatternEdit', () => {
   });
   it('rejects an empty pattern', () => {
     expect(applyPatternEdit(['/a/'], 0, '').error).not.toBeNull();
+  });
+});
+
+describe('pattern caps (M2)', () => {
+  it('refuses a pattern longer than 500 characters', () => {
+    const res = applyPatternEdit([], 0, 'a'.repeat(501));
+    expect(res.list).toEqual([]);
+    expect(res.error).toMatch(/500 characters/);
+  });
+  it('refuses to add a 51st pattern, but still edits an existing one', () => {
+    const full = Array.from({ length: 50 }, (_, i) => `/p${i}/`);
+    const res = applyPatternEdit(full, 50, '/new/');
+    expect(res.list).toHaveLength(50);
+    expect(res.error).toMatch(/50 patterns/);
+    expect(applyPatternEdit(full, 3, '/edited/').list[3]).toBe('/edited/');
+  });
+});
+
+describe('typedText (C1)', () => {
+  it('accepts a pasted multi-character regex', () => {
+    expect(typedText('/blog/.*\\?page=\\d+', {})).toBe('/blog/.*\\?page=\\d+');
+  });
+  it('drops control characters and ctrl/meta input', () => {
+    expect(typedText('a\x1b[200~b\tc\r\n', {})).toBe('a[200~bc');
+    expect(typedText('x', { ctrl: true })).toBe('');
+    expect(typedText('x', { meta: true })).toBe('');
   });
 });

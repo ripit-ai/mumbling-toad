@@ -119,7 +119,8 @@ export class CrawlEngine {
     if (!session) throw new Error(`Session ${sessionId} not found`);
     this.options = session.options;
     this.startUrl = session.startUrl;
-    this.scope = createScope(session.startUrl, session.options, session.scopeHost);
+    this.scope = createScope(session.startUrl, session.options, session.scopeHost,
+      (message) => this.callbacks.onLogMessage?.('WARNING', message));
 
     if (this.callbacks.debugLevel) {
       const crawleeLevel = debugLevelToCrawlee(this.callbacks.debugLevel);
