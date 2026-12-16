@@ -50,8 +50,11 @@ describe('CrawlEngine (SQLite-backed)', () => {
         store = Store.open(tmpFile());
         const sid = makeSession(store, `${site.url}/`, FAST);
         const { cb, written, completed } = callbacks();
+        const count = vi.spyOn(store.pages, 'count');
 
         await new CrawlEngine(store, sid, cb).start('new');
+        // The page total is loaded once and then kept in memory, not re-counted on every flush.
+        expect(count.mock.calls.length).toBeLessThanOrEqual(1);
 
         const rows = store.pages.window(sid, 0, 100);
         expect(rows).toHaveLength(5);

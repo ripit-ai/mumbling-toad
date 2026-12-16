@@ -69,6 +69,10 @@ export class CrawlEngine {
   private pausedAt = 0;
   /** Set when a page op is buffered; the next flush reports onPagesWritten. */
   private pagesDirty = false;
+  /** The session's committed page rows: counted once per run, then kept up to date from the buffer. */
+  private committedPages = 0;
+  /** New page rows inserted by the buffer batch being flushed (not yet committed). */
+  private uncommittedPages = 0;
   private stats: CrawlStats = emptyStats();
   private readonly options: CrawlOptions;
   private readonly startUrl: string;
@@ -184,11 +188,18 @@ export class CrawlEngine {
 
     store.sessions.update(sessionId, { status: 'running', endedAt: null });
 
+    this.committedPages = store.pages.count(sessionId);
+    this.uncommittedPages = 0;
     this.unsubscribers.push(
       store.buffer.onFlush(() => {
+        this.committedPages += this.uncommittedPages;
+        this.uncommittedPages = 0;
         if (!this.pagesDirty) return;
         this.pagesDirty = false;
-        this.callbacks.onPagesWritten(store.pages.count(sessionId));
+        this.callbacks.onPagesWritten(this.committedPages);
+      }),
+      store.buffer.onRollback(() => {
+        this.uncommittedPages = 0;
       }),
       store.buffer.onError((err) => {
         const message = err instanceof Error ? err.message : String(err);
@@ -323,7 +334,7 @@ export class CrawlEngine {
     });
 
     this.timers.push(
-      setInterval(() => void this.emitStats(), STATS_UI_INTERVAL_MS),
+      setInterval(() => this.emitStats(), STATS_UI_INTERVAL_MS),
       setInterval(() => {
         if (!this.isRunning) return;
         let owned: boolean;
@@ -440,7 +451,7 @@ export class CrawlEngine {
     store.buffer.stop();
     try {
       if (outcome === 'stopped') this.requestManager?.resetInProgress();
-      await this.refreshQueueStatsAsync();
+      this.refreshQueueStats();
       store.sessions.update(sessionId, {
         status: outcome,
         ...(outcome === 'finished' ? { endedAt: Date.now() } : {}),
@@ -493,7 +504,7 @@ export class CrawlEngine {
     const { store, sessionId } = this;
     this.pagesDirty = true;
     store.buffer.enqueue(() => {
-      store.pages.upsert(sessionId, page);
+      if (store.pages.upsertPage(sessionId, page).inserted) this.uncommittedPages++;
     });
 
     const s = this.stats;
@@ -521,10 +532,10 @@ export class CrawlEngine {
     return { ...this.stats, pausedDurationMs: this.stats.pausedDurationMs + activePausedMs };
   }
 
-  private async emitStats(): Promise<void> {
+  private emitStats(): void {
     if (!this.isRunning) return;
     try {
-      await this.refreshQueueStatsAsync();
+      this.refreshQueueStats();
     } catch (err) {
       this.logError('Failed to read queue counts', err);
     }
@@ -542,21 +553,10 @@ export class CrawlEngine {
   }
 
   private refreshQueueStats(): void {
-    const row = this.store.db
-      .prepare(
-        `SELECT COUNT(*) AS total, COALESCE(SUM(state != 'handled'), 0) AS pending
-         FROM queue WHERE session_id = ?`,
-      )
-      .get(this.sessionId) as { total: number; pending: number };
-    this.stats.pagesInQueue = row.pending;
-    this.stats.uniqueUrlsFound = row.total;
-  }
-
-  private async refreshQueueStatsAsync(): Promise<void> {
     const rm = this.requestManager;
     if (!rm) return;
-    this.stats.pagesInQueue = await rm.getPendingCount();
-    this.stats.uniqueUrlsFound = await rm.getTotalCount();
+    this.stats.pagesInQueue = rm.pendingCount();
+    this.stats.uniqueUrlsFound = rm.totalCount();
   }
 
   private safeFlush(): void {

@@ -354,6 +354,93 @@ describe('SqliteRequestManager', () => {
         setup();
         expect(rm.recordPacingSignal({ reason: 'rateLimited', url: BASE })).toBe(false);
     });
+
+    describe('in-memory counts', () => {
+        function dbCounts() {
+            return store.db
+                .prepare(
+                    `SELECT COUNT(*) AS total, COALESCE(SUM(state = 'handled'), 0) AS handled
+                     FROM queue WHERE session_id = ?`,
+                )
+                .get(sid) as { total: number; handled: number };
+        }
+
+        async function expectCountsMatchDb() {
+            store.buffer.flush();
+            const { total, handled } = dbCounts();
+            expect(await rm.getTotalCount()).toBe(total);
+            expect(await rm.getHandledCount()).toBe(handled);
+            expect(await rm.getPendingCount()).toBe(total - handled);
+        }
+
+        it('does not re-count the queue table once loaded', async () => {
+            setup();
+            await rm.addRequest({ url: `${BASE}/1` });
+            expect(await rm.getTotalCount()).toBe(1);
+            // A row written behind the manager's back (never happens while it owns the session):
+            // the cached count proves getTotalCount/getPendingCount no longer run COUNT(*) per call.
+            store.db
+                .prepare(
+                    `INSERT INTO queue (session_id, id, unique_key, url, request_json, state, order_key)
+                     VALUES (?, 99, 'x', 'x', '{}', 'pending', 99)`,
+                )
+                .run(sid);
+            expect(await rm.getTotalCount()).toBe(1);
+            expect(await rm.getPendingCount()).toBe(1);
+        });
+
+        it('match the database after adds, duplicates, handled marks, rollbacks, reclaims and purge', async () => {
+            setup();
+            await rm.addRequest({ url: `${BASE}/a` });
+            await rm.addRequestsBatched([`${BASE}/b`, `${BASE}/c`, `${BASE}/a`, `${BASE}/d`]);
+            await expectCountsMatchDb();
+
+            const a = (await rm.fetchNextRequest())!;
+            const b = (await rm.fetchNextRequest())!;
+            const c = (await rm.fetchNextRequest())!;
+            await rm.markRequestAsHandled(a);
+            expect(await rm.getHandledCount()).toBe(1); // buffered marks count
+            await expectCountsMatchDb();
+
+            // A rolled-back batch takes its handled mark with it.
+            await rm.markRequestAsHandled(b);
+            store.buffer.enqueue(() => {
+                throw new Error('boom');
+            });
+            expect(() => store.buffer.flush()).toThrow('boom');
+            await expectCountsMatchDb();
+            expect(await rm.getHandledCount()).toBe(1);
+
+            // Adds after a rollback, a reclaim, and a mark of an already-handled request.
+            await rm.addRequest({ url: `${BASE}/e` }, { forefront: true });
+            await rm.reclaimRequest(c);
+            await rm.markRequestAsHandled(a);
+            await expectCountsMatchDb();
+
+            await rm.addRequestsBatched([`${BASE}/f`]);
+            await expectCountsMatchDb();
+
+            rm.resetInProgress();
+            await expectCountsMatchDb();
+
+            await rm.purge();
+            await expectCountsMatchDb();
+            await rm.addRequest({ url: `${BASE}/g` });
+            await expectCountsMatchDb();
+            expect(await rm.getTotalCount()).toBe(1);
+        });
+
+        it('load the existing counts of a resumed session', async () => {
+            setup();
+            await rm.addRequestsBatched([`${BASE}/1`, `${BASE}/2`, `${BASE}/3`]);
+            await rm.markRequestAsHandled((await rm.fetchNextRequest())!);
+            store.buffer.flush();
+            rm.dispose();
+            rm = new SqliteRequestManager(store, sid);
+            await expectCountsMatchDb();
+            expect(await rm.getPendingCount()).toBe(2);
+        });
+    });
 });
 
 describe('SqliteRequestManager crawl resume (integration)', () => {
@@ -498,4 +585,5 @@ describe('SqliteRequestManager crawl resume (integration)', () => {
             store1.db.close(); // abandoned handle; its buffer was never flushed
         }
     }, 30_000);
+
 });

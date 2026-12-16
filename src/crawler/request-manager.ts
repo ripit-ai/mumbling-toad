@@ -44,6 +44,14 @@ export class SqliteRequestManager implements IRequestManager {
     /** Lowest order_key in use (≤ 0); loaded once, then maintained in memory (this process owns the session). */
     private minOrder: number | undefined;
     private readonly offRollback: () => void;
+    private readonly offFlush: () => void;
+    /**
+     * Committed queue counts: loaded on first use (once per run), then maintained in memory from adds,
+     * committed handled marks and purges, since this process owns the session. Avoids COUNT(*) per tick.
+     */
+    private counts: { total: number; handled: number } | undefined;
+    /** Rows turned 'handled' by ops of the buffer batch being flushed; committed by the flush listener. */
+    private uncommittedHandled = 0;
     /** Set by dispose(): afterwards nothing is served or written (in-flight crawlee calls become no-ops). */
     private disposed = false;
     private readonly stmts: {
@@ -97,7 +105,7 @@ export class SqliteRequestManager implements IRequestManager {
             ),
             markHandled: db.prepare(
                 `UPDATE queue SET state = 'handled', handled_at = ?, locked_until = NULL, request_json = ?
-                 WHERE session_id = ? AND id = ?`,
+                 WHERE session_id = ? AND id = ? AND state != 'handled'`,
             ),
             reclaim: db.prepare(
                 `UPDATE queue SET state = 'pending', locked_until = NULL, request_json = ?,
@@ -128,6 +136,11 @@ export class SqliteRequestManager implements IRequestManager {
         this.offRollback = store.buffer.onRollback(() => {
             for (const id of this.bufferedHandled) if (this.fetchedThisRun.has(id)) this.openThisRun.add(id);
             this.bufferedHandled.clear();
+            this.uncommittedHandled = 0;
+        });
+        this.offFlush = store.buffer.onFlush(() => {
+            if (this.counts) this.counts.handled += this.uncommittedHandled;
+            this.uncommittedHandled = 0;
         });
     }
 
@@ -135,6 +148,7 @@ export class SqliteRequestManager implements IRequestManager {
     dispose(): void {
         this.disposed = true;
         this.offRollback();
+        this.offFlush();
     }
 
     /** EXPLAIN QUERY PLAN text of the fetch queries (one string per query), for tests. */
@@ -249,6 +263,7 @@ export class SqliteRequestManager implements IRequestManager {
         const requests = sources.map((s) => this.toRequest(s));
         const db = this.store.db;
         const results: ProcessedRequest[] = [];
+        let inserted = 0;
         db.exec('BEGIN IMMEDIATE');
         try {
             let nextId = (this.stmts.maxId.get(this.sessionId) as { n: number }).n + 1;
@@ -266,6 +281,7 @@ export class SqliteRequestManager implements IRequestManager {
                 );
                 if (Number(changes) > 0) {
                     nextId++;
+                    inserted++;
                     results.push({
                         uniqueKey: request.uniqueKey,
                         requestId: request.id,
@@ -289,6 +305,7 @@ export class SqliteRequestManager implements IRequestManager {
             if (db.isTransaction) db.exec('ROLLBACK');
             throw err;
         }
+        if (this.counts) this.counts.total += inserted;
         return results;
     }
 
@@ -341,7 +358,8 @@ export class SqliteRequestManager implements IRequestManager {
         this.bufferedHandled.add(id);
         this.openThisRun.delete(id);
         this.store.buffer.enqueue(() => {
-            this.stmts.markHandled.run(handledAtMs, json, this.sessionId, id);
+            const { changes } = this.stmts.markHandled.run(handledAtMs, json, this.sessionId, id);
+            if (Number(changes) > 0) this.uncommittedHandled++;
             // If the batch later rolls back, the row stays 'in-progress' and is re-served once its lock expires.
             this.bufferedHandled.delete(id);
         });
@@ -393,17 +411,39 @@ export class SqliteRequestManager implements IRequestManager {
 
     // --- status -------------------------------------------------------------------------------
 
+    private loadedCounts(): { total: number; handled: number } {
+        this.counts ??= {
+            total: (this.stmts.countAll.get(this.sessionId) as { n: number }).n,
+            handled: (this.stmts.countHandled.get(this.sessionId) as { n: number }).n,
+        };
+        return this.counts;
+    }
+
+    /** Rows in the session's queue (synchronous; from memory after the first call). */
+    totalCount(): number {
+        return this.loadedCounts().total;
+    }
+
+    /** Handled rows, including handled marks still waiting in the write buffer. */
+    handledCount(): number {
+        return this.loadedCounts().handled + this.bufferedHandled.size;
+    }
+
+    pendingCount(): number {
+        return this.totalCount() - this.handledCount();
+    }
+
     async getTotalCount(): Promise<number> {
-        return (this.stmts.countAll.get(this.sessionId) as { n: number }).n;
+        return this.totalCount();
     }
 
     /** Handled rows, including handled marks still waiting in the write buffer. */
     async getHandledCount(): Promise<number> {
-        return (this.stmts.countHandled.get(this.sessionId) as { n: number }).n + this.bufferedHandled.size;
+        return this.handledCount();
     }
 
     async getPendingCount(): Promise<number> {
-        return (await this.getTotalCount()) - (await this.getHandledCount());
+        return this.pendingCount();
     }
 
     async checkReadiness(): Promise<RequestSourceStatus> {
@@ -431,6 +471,8 @@ export class SqliteRequestManager implements IRequestManager {
 
     async purge(): Promise<void> {
         this.stmts.purge.run(this.sessionId);
+        this.counts = { total: 0, handled: 0 };
+        this.uncommittedHandled = 0;
         this.bufferedHandled.clear();
         this.fetchedThisRun.clear();
         this.openThisRun.clear();

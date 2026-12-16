@@ -140,6 +140,42 @@ describe('UrlRepo / PageRepo', () => {
         // cache cleared: re-interning works
         expect(urls.intern(sid, 'https://e.com/a')).toBeGreaterThan(0);
     });
+
+    it('upsertPage reports whether the row was inserted or updated', () => {
+        expect(pages.upsertPage(sid, page('https://e.com/a'))).toEqual({ seq: 1, inserted: true });
+        expect(pages.upsertPage(sid, page('https://e.com/b'))).toEqual({ seq: 2, inserted: true });
+        expect(pages.upsertPage(sid, page('https://e.com/a', { title: 'again' }))).toEqual({ seq: 1, inserted: false });
+        expect(pages.upsert(sid, page('https://e.com/c'))).toBe(3);
+        expect(pages.count(sid)).toBe(3);
+    });
+
+    it('keeps seq contiguous 1..N per session across re-crawls, rollbacks and clearSession', () => {
+        const seqs = () =>
+            (db.prepare('SELECT seq FROM pages WHERE session_id = ? ORDER BY seq').all(sid) as { seq: number }[]).map(
+                (r) => r.seq,
+            );
+        for (const p of ['a', 'b', 'c']) pages.upsert(sid, page(`https://e.com/${p}`));
+        pages.upsert(sid, page('https://e.com/b', { title: 're-crawled' }));
+        db.exec('BEGIN');
+        pages.upsert(sid, page('https://e.com/rolled-back'));
+        db.exec('ROLLBACK');
+        urls.clearCache();
+        pages.upsert(sid, page('https://e.com/d'));
+        expect(seqs()).toEqual([1, 2, 3, 4]);
+        pages.clearSession(sid);
+        pages.upsert(sid, page('https://e.com/z'));
+        expect(seqs()).toEqual([1]);
+    });
+
+    it('window seeks by seq instead of scanning an OFFSET', () => {
+        for (let i = 0; i < 20; i++) pages.upsert(sid, page(`https://e.com/${i}`));
+        expect(pages.window(sid, 15, 3).map((p) => p.seq)).toEqual([16, 17, 18]);
+        expect(pages.window(sid, 19, 5).map((p) => p.seq)).toEqual([20]);
+        expect(pages.window(sid, 20, 5)).toEqual([]);
+        const plan = pages.explainWindow();
+        expect(plan).toMatch(/pages_session_seq \(session_id=\? AND seq>\?\)/);
+        expect(plan).not.toMatch(/SUBQUERY/);
+    });
 });
 
 function DatabaseSync_prepare(db: DatabaseSync, sql: string) {

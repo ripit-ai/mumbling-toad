@@ -15,6 +15,8 @@ JOIN urls u ON u.session_id = p.session_id AND u.id = p.url_id
 LEFT JOIN urls f ON f.session_id = p.session_id AND f.id = p.final_url_id
 LEFT JOIN urls r ON r.session_id = p.session_id AND r.id = p.redirect_url_id`;
 
+const WINDOW_SQL = `${SELECT} WHERE p.session_id = ? AND p.seq > ? ORDER BY p.seq LIMIT ?`;
+
 function toPage(r: Row): PageData {
     return {
         seq: r['seq'] as number,
@@ -57,9 +59,23 @@ export class PageRepo {
      * Returns the seq.
      */
     upsert(sessionId: number, page: NewPage): number {
+        return this.upsertPage(sessionId, page).seq;
+    }
+
+    /**
+     * Like `upsert`, also reporting whether a new row was inserted (rather than a re-crawl updated), so
+     * callers can keep a page count without re-counting.
+     *
+     * seq invariant: a session's seqs are contiguous 1..N. A new row takes MAX(seq) + 1, an update keeps
+     * its seq, a rolled-back insert takes its seq with it, and rows are only ever deleted all at once
+     * (clearSession, or the session's cascade delete). `window` relies on this.
+     */
+    upsertPage(sessionId: number, page: NewPage): { seq: number; inserted: boolean } {
         const urlId = this.urls.intern(sessionId, page.url);
         const finalId = this.urls.intern(sessionId, page.finalUrl);
         const redirectId = page.redirectUrl ? this.urls.intern(sessionId, page.redirectUrl) : null;
+        const seqOf = this.db.prepare('SELECT seq FROM pages WHERE session_id = ? AND url_id = ?');
+        const existing = seqOf.get(sessionId, urlId) as { seq: number } | undefined;
         this.db
             .prepare(
                 `INSERT INTO pages (session_id, url_id, seq, final_url_id, status_code, fetch_status, error_message,
@@ -105,10 +121,8 @@ export class PageRepo {
                 page.outlinksCount,
                 page.crawledAt,
             );
-        const row = this.db.prepare('SELECT seq FROM pages WHERE session_id = ? AND url_id = ?').get(sessionId, urlId) as {
-            seq: number;
-        };
-        return row.seq;
+        if (existing) return { seq: existing.seq, inserted: false };
+        return { seq: (seqOf.get(sessionId, urlId) as { seq: number }).seq, inserted: true };
     }
 
     count(sessionId: number): number {
@@ -124,19 +138,20 @@ export class PageRepo {
     }
 
     /**
-     * One window of pages in seq order. The OFFSET is applied in a subquery on the covering
-     * (session_id, seq) index, so deep windows (follow mode at the end of a 100k-row session) don't
-     * join every skipped row.
+     * One window of pages in seq order: rows `offset + 1 .. offset + limit`. Seqs are contiguous 1..N
+     * (see upsertPage), so this seeks on the (session_id, seq) index instead of skipping `offset` rows.
      */
     window(sessionId: number, offset: number, limit: number): PageData[] {
         return this.db
-            .prepare(
-                `${SELECT} WHERE p.session_id = ? AND p.seq >= (
-                    SELECT seq FROM pages WHERE session_id = ? ORDER BY seq LIMIT 1 OFFSET ?
-                 ) ORDER BY p.seq LIMIT ?`,
-            )
-            .all(sessionId, sessionId, offset, limit)
+            .prepare(WINDOW_SQL)
+            .all(sessionId, offset, limit)
             .map((r) => toPage(r as Row));
+    }
+
+    /** EXPLAIN QUERY PLAN text of the window query, for tests. */
+    explainWindow(): string {
+        const rows = this.db.prepare(`EXPLAIN QUERY PLAN ${WINDOW_SQL}`).all(0, 0, 0) as Row[];
+        return rows.map((r) => String(r['detail'])).join('\n');
     }
 
     getByUrl(sessionId: number, url: string): PageData | undefined {
