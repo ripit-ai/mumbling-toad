@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { CrawlOptions } from '../crawler/types.js';
-import { editableFields, type OptionsMode } from './options-mode.js';
+import { displayOptionValue, editableFields, type OptionsMode } from './options-mode.js';
 
 interface OptionsProps {
   options: CrawlOptions;
@@ -138,7 +138,7 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
           const value = currentOptions[field.key];
           const locked = field.type === 'disabled' || !editable.includes(field.key);
           
-          let displayValue = String(value);
+          let displayValue = displayOptionValue(value);
           if (field.type === 'boolean') {
             displayValue = value ? 'Yes' : 'No';
           }
@@ -161,7 +161,7 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
               <Box>
                 {isFieldEditing ? (
                   <Text backgroundColor="blue" color="white">
-                    {editBuffer}_
+                    {displayOptionValue(editBuffer)}_
                   </Text>
                 ) : (
                   <Text color={locked ? 'gray' : 'white'}>

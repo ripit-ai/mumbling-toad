@@ -6,7 +6,7 @@ import { StatusBar, getHintsText } from './components/status-bar.js';
 import { Table, type TableHandle } from './components/table.js';
 import { Options } from './components/options.js';
 import { SessionsScreen } from './components/sessions-screen.js';
-import { runtimeOverrides } from './components/options-mode.js';
+import { maxPagesMessage, runtimeOverrides } from './components/options-mode.js';
 import { PageDetail } from './components/page-detail.js';
 import { ConsolePanel } from './components/console-panel.js';
 import { CrawlEngine } from './crawler/engine.js';
@@ -65,7 +65,7 @@ const INITIAL_STATS: CrawlStats = {
 function maxPagesNote(store: Store, id: number, kind: 'resume' | 'restart'): string | undefined {
   const session = store.sessions.get(id);
   if (!session || kind !== 'resume' || store.pages.countFetched(id) < session.options.maxPages) return undefined;
-  return `Session ${id} has reached its max pages (${session.options.maxPages}). Raise Max Pages to continue, or leave it to open read-only.`;
+  return maxPagesMessage(id, session.options.maxPages);
 }
 
 /** Start-up state for a launch plan; an existing session is read once from the store. */
@@ -262,7 +262,8 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     }
     try {
       // Quit during the Options step: the CLI took this lock but no engine owns it yet.
-      if (pending) store.sessions.releaseLock(pending.id);
+      // Only a CLI launch took the lock itself; the sessions screen never locked anything.
+      if (pending?.from === 'launch') store.sessions.releaseLock(pending.id);
       store.close();
     } catch {
       // Exiting anyway; the abort above already flushed and saved the session.
@@ -490,10 +491,12 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     const overrides = runtimeOverrides(session.options, edited);
     if (kind === 'resume' && store.pages.countFetched(id) >= (overrides.maxPages ?? session.options.maxPages)) {
       // Max Pages wasn't raised: nothing could be fetched, so just browse it.
-      try {
-        store.sessions.releaseLock(id);
-      } catch {
-        // Best effort: a stale lock is reconciled anyway.
+      if (from === 'launch') {
+        try {
+          store.sessions.releaseLock(id);
+        } catch {
+          // Best effort: a stale lock is reconciled anyway.
+        }
       }
       openStored(id);
       return;

@@ -85,6 +85,18 @@ describe('SessionRepo', () => {
         expect(repo.get(s.id)?.ownerPid).toBeNull();
     });
 
+    it('releaseLock only clears a lock this process owns', () => {
+        const owner = new SessionRepo(db, () => true, 111);
+        const other = new SessionRepo(db, () => true, 222);
+        const s = owner.create(input);
+        owner.acquireLock(s.id);
+        other.releaseLock(s.id);
+        expect(owner.get(s.id)?.ownerPid).toBe(111);
+        expect(owner.get(s.id)?.heartbeatAt).not.toBeNull();
+        owner.releaseLock(s.id);
+        expect(owner.get(s.id)?.ownerPid).toBeNull();
+    });
+
     it('reconcileStale marks stale running sessions interrupted', () => {
         const repo = new SessionRepo(db, () => true);
         const s = repo.create(input);

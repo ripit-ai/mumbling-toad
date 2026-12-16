@@ -179,8 +179,8 @@ export class SessionRepo {
 
     releaseLock(id: number): void {
         this.db
-            .prepare('UPDATE sessions SET owner_pid = NULL, heartbeat_at = NULL, updated_at = ? WHERE id = ?')
-            .run(Date.now(), id);
+            .prepare('UPDATE sessions SET owner_pid = NULL, heartbeat_at = NULL, updated_at = ? WHERE id = ? AND owner_pid = ?')
+            .run(Date.now(), id, this.pid);
     }
 
     reconcileStale(now: number = Date.now()): void {

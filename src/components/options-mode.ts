@@ -1,5 +1,6 @@
 import type { CrawlOptions } from '../crawler/types.js';
 import type { RuntimeOverrides } from '../sessions/lifecycle.js';
+import { sanitizeForTerminal } from '../utils.js';
 
 /**
  * How much of the Options screen can be changed:
@@ -33,4 +34,14 @@ export function runtimeOverrides(before: CrawlOptions, after: CrawlOptions): Run
     if (after[key] !== before[key]) out[key] = after[key];
   }
   return out;
+}
+
+/** An option value as shown on screen: stored options may come from someone else's database. */
+export function displayOptionValue(value: unknown): string {
+  return sanitizeForTerminal(String(value));
+}
+
+/** Note shown when a resumed session has already fetched as many pages as its max allows. */
+export function maxPagesMessage(id: number, maxPages: number): string {
+  return `Session ${id} has reached its max pages (${displayOptionValue(maxPages)}). Raise Max Pages to continue, or leave it to open read-only.`;
 }
