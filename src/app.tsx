@@ -659,6 +659,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
         store={store}
         sessionId={sessionId}
         onOpen={setDetailPage}
+        height={stdout?.rows || 24}
       />
     );
   }

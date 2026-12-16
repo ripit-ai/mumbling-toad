@@ -84,6 +84,16 @@ describe('crawled strings are sanitized before they reach the terminal', () => {
         expect(buildFields(makePage('https://e.com/')).find((f) => f.label === 'Redirect Chain')).toBeUndefined();
     });
 
+    it('page detail collapses a long redirect chain to first hop, hidden count and final hop (I3)', () => {
+        const hopUrls = Array.from({ length: 101 }, (_, i) => `https://e.com/${i}`);
+        const fields = buildFields(makePage('https://e.com/0'), {
+            startUrl: hopUrls[0]!, finalUrl: null, hops: 100, hopUrls, finalStatusCode: null, isLoop: false, hasTemporary: false,
+        });
+        const at = fields.findIndex((f) => f.label === 'Redirect Chain');
+        expect(fields.slice(at + 1, at + 4).map((f) => f.value)).toEqual(['1. https://e.com/0', '… 99 more …', '101. https://e.com/100']);
+        expect(fields[at + 4]?.label).toBe('Canonical');
+    });
+
     it('console panel messages', () => {
         expect(formatConsoleMessage(`Error crawling ${EVIL}`, 200)).toBe('Error crawling Hi�]0;pwned��[2J there');
         expect(formatConsoleMessage(EVIL, 6)).toBe('Hi�]0…');

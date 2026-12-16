@@ -3,7 +3,10 @@ import { Box, Text, useInput } from 'ink';
 import type { PageData } from '../crawler/types.js';
 import type { Store } from '../storage/store.js';
 import { formatDepthCell, formatStatusCell, truncateCell } from './table-window.js';
-import { formatLinkCells, LINK_PAGE_SIZE, nextDetailSection, type DetailSection } from './detail-sections.js';
+import {
+  chainHopLines, fieldScrollFooter, fieldViewHeight, fieldWindow, formatLinkCells, linkFooter, linkPageSize,
+  listPosition, nextDetailSection, type DetailSection,
+} from './detail-sections.js';
 import { sanitizeForTerminal } from '../utils.js';
 import { getChainFor, type RedirectChain } from '../analysis/redirect-chains.js';
 
@@ -15,6 +18,8 @@ interface PageDetailProps {
   sessionId: number;
   /** Open another page's detail (Enter on a link row whose URL was crawled). */
   onOpen: (page: PageData) => void;
+  /** Terminal rows available: the lists page and the fields scroll to fit. */
+  height: number;
 }
 
 interface DetailField {
@@ -32,7 +37,10 @@ function chainSummary(chain: RedirectChain): string {
   return parts.join(', ');
 }
 
-/** The page's fields; `chain` (the redirect chain the page belongs to, if any) adds one row per URL. */
+/**
+ * The page's fields; `chain` (the redirect chain the page belongs to, if any) adds its URLs, a long chain
+ * collapsed to its first and final URL.
+ */
 export function buildFields(page: PageData, chain?: RedirectChain): DetailField[] {
   const code = page.statusCode;
   const statusColor = code === null
@@ -57,7 +65,7 @@ export function buildFields(page: PageData, chain?: RedirectChain): DetailField[
     ...(chain
       ? [
           { label: 'Redirect Chain', value: chainSummary(chain), color: chain.isLoop ? 'red' : 'yellow' },
-          ...chain.hopUrls.map((url, i) => ({ label: '', value: `${i + 1}. ${url}` })),
+          ...chainHopLines(chain.hopUrls).map((value) => ({ label: '', value })),
         ]
       : []),
     { label: 'Canonical', value: page.canonical || '(none)' },
@@ -84,16 +92,22 @@ const LABEL_WIDTH = 20;
 
 const SECTION_TITLES: Record<DetailSection, string> = { fields: 'Fields', inlinks: 'Inlinks', outlinks: 'Outlinks' };
 const URL_WIDTH = 60;
-const ANCHOR_WIDTH = 30;
-const REL_WIDTH = 16;
+const TYPE_WIDTH = 12;
+const ANCHOR_WIDTH = 24;
+const REL_WIDTH = 12;
 
-export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive, store, sessionId, onOpen }) => {
+export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive, store, sessionId, onOpen, height }) => {
   const [section, setSection] = useState<DetailSection>('fields');
-  const [offset, setOffset] = useState(0);
-  const [selected, setSelected] = useState(0);
+  /** Absolute index of the selected link row; the page shown follows from it and the page size. */
+  const [cursor, setCursor] = useState(0);
+  const [fieldScroll, setFieldScroll] = useState(0);
   const [status, setStatus] = useState('');
 
+  const pageSize = linkPageSize(height);
+  const fieldHeight = fieldViewHeight(height);
   const listSection = section === 'fields' ? null : section;
+  const chain = useMemo(() => getChainFor(store, sessionId, page.url), [store, sessionId, page.url]);
+  const fields = useMemo(() => buildFields(page, chain), [page, chain]);
   // One page of rows and the total: the lists never load every edge of a page.
   const total = useMemo(() => {
     if (!listSection) return 0;
@@ -101,27 +115,31 @@ export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive,
       ? store.links.countInlinks(sessionId, page.url)
       : store.links.countOutlinks(sessionId, page.url);
   }, [store, sessionId, page.url, listSection]);
+  const { offset, selected } = listPosition(cursor, total, pageSize);
   const rows = useMemo(() => {
     if (!listSection) return [];
     return listSection === 'inlinks'
-      ? store.links.inlinks(sessionId, page.url, offset, LINK_PAGE_SIZE)
-      : store.links.outlinks(sessionId, page.url, offset, LINK_PAGE_SIZE);
-  }, [store, sessionId, page.url, listSection, offset]);
+      ? store.links.inlinks(sessionId, page.url, offset, pageSize)
+      : store.links.outlinks(sessionId, page.url, offset, pageSize);
+  }, [store, sessionId, page.url, listSection, offset, pageSize]);
 
   const switchSection = (dir: 1 | -1) => {
     setSection(nextDetailSection(section, dir));
-    setOffset(0);
-    setSelected(0);
+    setCursor(0);
     setStatus('');
   };
 
-  /** Move the selection to absolute row `index` (clamped), paging when it leaves the current page. */
+  /** Move the selection to absolute row `index` (clamped); the page follows. */
   const select = (index: number) => {
     if (total === 0) return;
-    const target = Math.max(0, Math.min(index, total - 1));
-    setOffset(Math.floor(target / LINK_PAGE_SIZE) * LINK_PAGE_SIZE);
-    setSelected(target % LINK_PAGE_SIZE);
+    setCursor(Math.max(0, Math.min(index, total - 1)));
     setStatus('');
+  };
+
+  // Clamped on every render, so a resize never leaves the scroll position past the end.
+  const shown = fieldWindow(fieldScroll, fields.length, fieldHeight);
+  const scrollFields = (delta: number) => {
+    setFieldScroll(fieldWindow(shown.start + delta, fields.length, fieldHeight).start);
   };
 
   useInput((_input, key) => {
@@ -134,12 +152,18 @@ export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive,
       onClose();
       return;
     }
-    if (!listSection) return;
+    if (!listSection) {
+      if (key.upArrow) scrollFields(-1);
+      else if (key.downArrow) scrollFields(1);
+      else if (key.pageUp) scrollFields(-fieldHeight);
+      else if (key.pageDown) scrollFields(fieldHeight);
+      return;
+    }
     const current = offset + selected;
     if (key.upArrow) select(current - 1);
     else if (key.downArrow) select(current + 1);
-    else if (key.pageUp) select(current - LINK_PAGE_SIZE);
-    else if (key.pageDown) select(current + LINK_PAGE_SIZE);
+    else if (key.pageUp) select(current - pageSize);
+    else if (key.pageDown) select(current + pageSize);
     else if (key.return) {
       const row = rows[selected];
       if (!row) return;
@@ -153,7 +177,7 @@ export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive,
   return (
     <Box
       width="100%"
-      height="100%"
+      height={height}
       borderStyle="single"
       borderColor="cyan"
       flexDirection="column"
@@ -177,32 +201,31 @@ export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive,
       {listSection ? (
         <LinkList section={listSection} rows={rows} selected={selected} offset={offset} total={total} />
       ) : (
-        <FieldList page={page} store={store} sessionId={sessionId} />
+        <FieldList fields={fields} start={shown.start} end={shown.end} />
       )}
 
-      {status ? (
-        <Box marginTop={1}>
-          <Text color="yellow">{status}</Text>
-        </Box>
-      ) : null}
+      {/* Always one line, so the layout keeps its height. */}
+      <Box marginTop={1}>
+        <Text color="yellow">{status || ' '}</Text>
+      </Box>
 
       <Box marginTop={1} borderStyle="single" borderColor="gray" paddingX={1}>
         <Text color="gray">
           {listSection
             ? 'Tab/Shift+Tab: Section  ↑/↓ PgUp/PgDn: Move  Enter: Open  Escape: Close'
-            : 'Tab/Shift+Tab: Section  Escape/Enter: Close'}
+            : 'Tab/Shift+Tab: Section  ↑/↓ PgUp/PgDn: Scroll  Escape/Enter: Close'}
         </Text>
       </Box>
     </Box>
   );
 };
 
-const FieldList: React.FC<{ page: PageData; store: Store; sessionId: number }> = ({ page, store, sessionId }) => {
-  const chain = useMemo(() => getChainFor(store, sessionId, page.url), [store, sessionId, page.url]);
+const FieldList: React.FC<{ fields: DetailField[]; start: number; end: number }> = ({ fields, start, end }) => {
+  const footer = fieldScrollFooter(start, end, fields.length);
   return (
     <Box flexDirection="column">
-      {buildFields(page, chain).map((field, i) => (
-        <Box key={`${i}-${field.label}`} flexDirection="row">
+      {fields.slice(start, end).map((field, i) => (
+        <Box key={`${start + i}-${field.label}`} flexDirection="row">
           <Box width={LABEL_WIDTH}>
             <Text bold>{field.label ? `${field.label}:` : ''}</Text>
           </Box>
@@ -211,6 +234,7 @@ const FieldList: React.FC<{ page: PageData; store: Store; sessionId: number }> =
           </Box>
         </Box>
       ))}
+      <Text color="gray">{footer || ' '}</Text>
     </Box>
   );
 };
@@ -228,6 +252,7 @@ const LinkList: React.FC<LinkListProps> = ({ section, rows, selected, offset, to
   const header = (
     <Box flexDirection="row">
       <Box width={URL_WIDTH + 1}><Text bold>{section === 'inlinks' ? 'From URL' : 'To URL'}</Text></Box>
+      <Box width={TYPE_WIDTH + 1}><Text bold>Type</Text></Box>
       <Box width={ANCHOR_WIDTH + 1}><Text bold>Anchor</Text></Box>
       <Box width={REL_WIDTH + 1}><Text bold>Rel</Text></Box>
       {section === 'outlinks' ? <Box width={4}><Text bold>Int</Text></Box> : null}
@@ -242,13 +267,14 @@ const LinkList: React.FC<LinkListProps> = ({ section, rows, selected, offset, to
         return (
           <Box key={offset + i} flexDirection="row">
             <Box width={URL_WIDTH + 1}><Text inverse={isSelected} wrap="truncate">{truncateCell(cells.url, URL_WIDTH)}</Text></Box>
+            <Box width={TYPE_WIDTH + 1}><Text wrap="truncate">{truncateCell(cells.type, TYPE_WIDTH)}</Text></Box>
             <Box width={ANCHOR_WIDTH + 1}><Text wrap="truncate">{truncateCell(cells.anchor, ANCHOR_WIDTH)}</Text></Box>
             <Box width={REL_WIDTH + 1}><Text wrap="truncate">{truncateCell(cells.rel, REL_WIDTH)}</Text></Box>
             {cells.scope ? <Box width={4}><Text color={cells.scope === 'int' ? 'green' : 'yellow'}>{cells.scope}</Text></Box> : null}
           </Box>
         );
       })}
-      <Text color="gray">{`${offset + 1}–${offset + rows.length} of ${total}`}</Text>
+      <Text color="gray">{linkFooter(offset, rows.length, total)}</Text>
     </Box>
   );
 };
