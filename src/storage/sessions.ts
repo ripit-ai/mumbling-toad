@@ -141,21 +141,28 @@ export class SessionRepo {
         this.db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
     }
 
+    /** The pid of another live process holding a fresh lock on the session, else null. */
+    lockedBy(s: SessionRecord, now: number = Date.now()): number | null {
+        if (
+            s.ownerPid !== null &&
+            s.ownerPid !== this.pid &&
+            s.heartbeatAt !== null &&
+            now - s.heartbeatAt <= STALE_HEARTBEAT_MS &&
+            this.isAlive(s.ownerPid)
+        ) {
+            return s.ownerPid;
+        }
+        return null;
+    }
+
     acquireLock(id: number, now: number = Date.now()): void {
         // BEGIN IMMEDIATE takes the write lock up front so check-and-set is atomic across processes.
         this.db.exec('BEGIN IMMEDIATE');
         try {
             const s = this.getRaw(id);
             if (!s) throw new Error(`Session ${id} not found`);
-            if (
-                s.ownerPid !== null &&
-                s.ownerPid !== this.pid &&
-                s.heartbeatAt !== null &&
-                now - s.heartbeatAt <= STALE_HEARTBEAT_MS &&
-                this.isAlive(s.ownerPid)
-            ) {
-                throw new SessionLockedError(id, s.ownerPid);
-            }
+            const owner = this.lockedBy(s, now);
+            if (owner !== null) throw new SessionLockedError(id, owner);
             this.db
                 .prepare('UPDATE sessions SET owner_pid = ?, heartbeat_at = ?, updated_at = ? WHERE id = ?')
                 .run(this.pid, now, Date.now(), id);

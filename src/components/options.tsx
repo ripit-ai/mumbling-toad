@@ -1,11 +1,16 @@
 import React, { useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { CrawlOptions } from '../crawler/types.js';
+import { editableFields, type OptionsMode } from './options-mode.js';
 
 interface OptionsProps {
   options: CrawlOptions;
   onClose: (updatedOptions: CrawlOptions) => void;
   isActive: boolean;
+  /** Which fields can be changed. Defaults to all of them. */
+  mode?: OptionsMode;
+  /** A line shown under the title, e.g. why the screen is open. */
+  note?: string;
 }
 
 type FieldType = 'number' | 'boolean' | 'text' | 'disabled';
@@ -27,7 +32,8 @@ const FIELDS: FieldConfig[] = [
   { key: 'userAgent', label: 'User-Agent', type: 'text' },
 ];
 
-export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive }) => {
+export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mode = 'edit', note }) => {
+  const editable = editableFields(mode);
   const [currentOptions, setCurrentOptions] = useState<CrawlOptions>({ ...options });
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [isEditing, setIsEditing] = useState(false);
@@ -81,7 +87,7 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive }) 
       const field = FIELDS[selectedIndex];
       
       if (field) {
-        if (field.type === 'disabled') return;
+        if (field.type === 'disabled' || !editable.includes(field.key)) return;
 
         if (field.type === 'boolean') {
           setCurrentOptions(prev => ({
@@ -109,12 +115,28 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive }) 
       <Box marginBottom={1} justifyContent="center">
         <Text bold color="green">Crawl Options</Text>
       </Box>
+      {mode === 'read-only' && (
+        <Box marginBottom={1} justifyContent="center">
+          <Text color="yellow">Changes apply to the next session.</Text>
+        </Box>
+      )}
+      {mode === 'runtime-only' && (
+        <Box marginBottom={1} justifyContent="center">
+          <Text color="yellow">Only Max Pages, Concurrency and Request Delay can change on a stored session.</Text>
+        </Box>
+      )}
+      {note && (
+        <Box marginBottom={1} justifyContent="center">
+          <Text color="yellow">{note}</Text>
+        </Box>
+      )}
 
       <Box flexDirection="column" gap={1}>
         {FIELDS.map((field, index) => {
           const isSelected = index === selectedIndex;
           const isFieldEditing = isSelected && isEditing;
           const value = currentOptions[field.key];
+          const locked = field.type === 'disabled' || !editable.includes(field.key);
           
           let displayValue = String(value);
           if (field.type === 'boolean') {
@@ -142,7 +164,7 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive }) 
                     {editBuffer}_
                   </Text>
                 ) : (
-                  <Text color={field.type === 'disabled' ? 'gray' : 'white'}>
+                  <Text color={locked ? 'gray' : 'white'}>
                     {displayValue}
                   </Text>
                 )}
@@ -154,7 +176,7 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive }) 
 
       <Box marginTop={2} borderStyle="single" borderColor="gray" paddingX={1}>
         <Text color="gray">
-          Up/Down: Navigate • Enter: Edit/Toggle • Escape: Close & Save
+          Up/Down: Navigate • Enter: Edit/Toggle • Escape: {mode === 'read-only' ? 'Close' : 'Close & Save'}
         </Text>
       </Box>
     </Box>

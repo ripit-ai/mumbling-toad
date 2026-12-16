@@ -42,6 +42,20 @@ describe('SessionRepo', () => {
         }
     });
 
+    it('lockedBy reports the live owner pid of a fresh lock, and null otherwise', () => {
+        const repo = new SessionRepo(db, (pid) => pid === 999_999);
+        const s = repo.create(input);
+        const now = Date.now();
+        expect(repo.lockedBy(repo.get(s.id)!, now)).toBeNull();
+        repo.update(s.id, { ownerPid: 999_999, heartbeatAt: now - 1000 });
+        expect(repo.lockedBy(repo.get(s.id)!, now)).toBe(999_999);
+        expect(repo.lockedBy(repo.get(s.id)!, now + 31_000)).toBeNull();
+        repo.update(s.id, { ownerPid: 123_456, heartbeatAt: now });
+        expect(repo.lockedBy(repo.get(s.id)!, now)).toBeNull();
+        repo.update(s.id, { ownerPid: process.pid, heartbeatAt: now });
+        expect(repo.lockedBy(repo.get(s.id)!, now)).toBeNull();
+    });
+
     it('takes over a stale lock', () => {
         const repo = new SessionRepo(db, () => true);
         const s = repo.create(input);

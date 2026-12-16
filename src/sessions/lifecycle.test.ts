@@ -111,6 +111,15 @@ describe('session lifecycle', () => {
         expect(row.url).toBe('https://e.com/');
     });
 
+    it('prepareRestart persists runtime overrides but never scope options', () => {
+        const sid = makeSession(store, 'https://e.com/', { maxPages: 10, maxDepth: 3 });
+        const overrides = { maxPages: 50, maxDepth: 99 } as unknown as RuntimeOverrides;
+        const s = prepareRestart(store, sid, overrides);
+        expect(s.options.maxPages).toBe(50);
+        expect(s.options.maxDepth).toBe(3);
+        expect(store.sessions.get(sid)!.options.maxPages).toBe(50);
+    });
+
     it('prepareRestart refuses a session locked by another live process and leaves its data', () => {
         const sid = makeSession(store);
         seedPages(store, sid, 2);

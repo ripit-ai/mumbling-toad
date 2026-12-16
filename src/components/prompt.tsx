@@ -5,6 +5,7 @@ import { validateUrl, normalizeUrl } from '../utils.js';
 interface PromptProps {
   onSubmit: (url: string) => void;
   onOpenOptions: () => void;
+  onOpenSessions?: () => void;
   onQuit: () => void;
   initialValue?: string;
   isActive?: boolean;
@@ -34,7 +35,7 @@ const SPLASH_ART = [
   '                                                 '
 ];
 
-export const Prompt: React.FC<PromptProps> = ({ onSubmit, onOpenOptions, onQuit, initialValue = '', isActive = true, onValueChange }) => {
+export const Prompt: React.FC<PromptProps> = ({ onSubmit, onOpenOptions, onOpenSessions, onQuit, initialValue = '', isActive = true, onValueChange }) => {
   const [value, setValue] = useState(initialValue);
   const [error, setError] = useState<string | null>(null);
   const { stdout } = useStdout();
@@ -51,6 +52,11 @@ export const Prompt: React.FC<PromptProps> = ({ onSubmit, onOpenOptions, onQuit,
     
     if (key.ctrl && input === 'o') {
       onOpenOptions();
+      return;
+    }
+
+    if (key.ctrl && input === 's') {
+      onOpenSessions?.();
       return;
     }
 
@@ -115,7 +121,7 @@ export const Prompt: React.FC<PromptProps> = ({ onSubmit, onOpenOptions, onQuit,
           <Text color="gray" dimColor>Type domain and press Enter (e.g., example.com)</Text>
         </Box>
         <Box marginTop={1}>
-          <Text color="gray" dimColor>Ctrl+O Settings | Esc Quit</Text>
+          <Text color="gray" dimColor>Ctrl+O Settings | Ctrl+S Sessions | Esc Quit</Text>
         </Box>
       </Box>
     </Box>

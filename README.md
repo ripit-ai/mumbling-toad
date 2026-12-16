@@ -9,6 +9,7 @@ Built with [Crawlee](https://crawlee.dev) (`CheerioCrawler`) for crawling and [I
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Usage](#usage)
+- [Sessions and databases](#sessions-and-databases)
 - [The interface](#the-interface)
 - [Keyboard and mouse controls](#keyboard-and-mouse-controls)
 - [What gets collected](#what-gets-collected)
@@ -65,7 +66,25 @@ The URL is normalized before crawling. `https://` is added if you leave out the 
 | --- | --- |
 | `[domain]` | Site to crawl. If omitted, the app asks for it. |
 | `--debug`, `-d [level]` | Write a debug log to `./mumbling-toad-debug.log`. Levels: `debug`, `info`, `warning` (the default when no level is given), `error`. |
+| `--db <path>` | Crawl database to use. See [Sessions and databases](#sessions-and-databases). |
+| `--sessions` | Print the sessions in the database and exit. |
+| `--resume <id>` | Continue a session. |
+| `--restart <id>` | Clear a session's data and crawl it again. |
+| `--open <id>` | Browse a session read-only (and export it). |
+| `--delete-session <id>` | Delete a session (asks y/N unless `--yes`). |
 | `--help` | Show help. |
+
+### Sessions and databases
+
+Every crawl is stored in a SQLite database as a session, so crawls survive a quit or crash and can be reopened, resumed, exported and deleted later.
+
+- **Default path**: Linux `$XDG_DATA_HOME/mumbling-toad/crawls.db` (else `~/.local/share/mumbling-toad/crawls.db`); macOS `~/Library/Application Support/mumbling-toad/crawls.db`; Windows `%LOCALAPPDATA%\mumbling-toad\crawls.db`. Use `--db <path>` to keep a project's crawls in its own file. Files that aren't this app's database (or are from a newer version) are refused and left untouched.
+- **New session**: created when a crawl starts, so cancelling the URL prompt leaves nothing behind.
+- **Resume** (`--resume <id>`, or `r` on the sessions screen) continues from the stored queue. Pages already crawled are kept and URLs that were in flight are crawled again. Before it starts you see the Options screen with only Max Pages, Concurrency Limit and Request Delay editable; the rest (scope, depth, robots.txt, User-Agent) stay as they were. A session that has reached its Max Pages opens the same step so you can raise it; if you don't, it opens read-only.
+- **Restart** (`--restart <id>`, or `R`) deletes the session's pages and queue and crawls it again from its start URL under the same id, with the same runtime-only Options step.
+- **Open** (`--open <id>`, or `v`) browses a session without crawling. Export works as usual.
+- **Locking**: a session being crawled by another live process can't be resumed, restarted or deleted ("session N is being crawled by process P"). A `running` or `paused` session with no heartbeat for 30 seconds, or whose process is gone, is shown as `interrupted` and can be resumed.
+- **Sessions screen**: press Ctrl+S at the URL prompt. Up/Down select, `r` resume, `R` restart (asks y/N), `v` view read-only, `d` delete (asks y/N), Esc back.
 
 ## The interface
 
@@ -94,7 +113,21 @@ The URL is normalized before crawling. `https://` is added if you leave out the 
 | --- | --- |
 | Enter | Start crawling the entered URL |
 | Ctrl+O | Open crawl options |
+| Ctrl+S | Open the sessions screen |
 | Esc | Quit |
+
+### Sessions screen
+
+| Key | Action |
+| --- | --- |
+| ↑ / ↓ | Select a session |
+| `r` | Resume (shows the Max Pages / Concurrency / Request Delay step first) |
+| `R` | Restart, after a y/N confirmation |
+| `v` | View read-only |
+| `d` | Delete, after a y/N confirmation |
+| Esc | Back |
+
+Sessions in use by another process show `(in use by <pid>)` and can't be resumed, restarted or deleted.
 
 ### Main screen
 
@@ -109,7 +142,7 @@ The URL is normalized before crawling. `https://` is added if you leave out the 
 | `s` | Show or hide the statistics sidebar |
 | `p` | Pause or resume the crawl |
 | `c` | Toggle the console panel |
-| `o` | Open crawl options |
+| `o` | Show crawl options (read-only while a session is open; changes apply to the next session) |
 | `e` | Export results to CSV and JSON |
 | `q`, Ctrl+C | Quit immediately |
 
@@ -171,11 +204,11 @@ The name is the target URL with the scheme removed and other non-alphanumeric ch
 - **CSV**: one row per page with `url`, `finalUrl`, `statusCode`, `title`, `isIndexable`, `indexabilityReason`, `metaDescription`, `h1`, `wordCount`, `responseTimeMs`, `contentType`.
 - **JSON**: `{ crawlDate, stats, pages }`, where `pages` has every collected field (including `canonical`) and `stats` is the same data the sidebar shows.
 
-You can export mid-crawl; the files contain the pages crawled so far.
+You can export mid-crawl (the files contain the pages crawled so far) and from a session opened read-only with `v` or `--open`. Pages are read from the database in batches of 5,000 rows, so exporting a very large session doesn't load it all into memory.
 
 ## Crawl options
 
-Open with `o` (main screen) or Ctrl+O (URL prompt).
+Open with Ctrl+O (URL prompt) to set them for a new crawl. `o` on the main screen shows them read-only: closing it never touches the crawl. When resuming or restarting a stored session only Concurrency Limit, Request Delay and Max Pages can be changed.
 
 | Option | Default | Status |
 | --- | --- | --- |
@@ -194,7 +227,7 @@ Open with `o` (main screen) or Ctrl+O (URL prompt).
 - **Errors**: requests that still fail after Crawlee's retries count as errors and appear in the status bar and console.
 - **TLS**: invalid or self-signed certificates don't stop the crawl. This keeps sites with certificate problems auditable.
 - **HTTP client**: Crawlee 4's default `impit` client, which sends browser-like TLS fingerprints and headers.
-- **Storage**: the request queue and crawl state are kept in memory. Nothing is written to a `./storage` directory, and every run starts fresh.
+- **Storage**: the request queue and results are kept in the SQLite crawl database (see [Sessions and databases](#sessions-and-databases)). Nothing is written to a `./storage` directory.
 - **Pause**: pausing stops new requests from starting; requests already in flight finish. Elapsed time and pages per second exclude paused time.
 - **Quit**: `q` or Ctrl+C stops the crawler immediately without waiting for in-flight requests.
 
@@ -240,6 +273,8 @@ src/
 ├── components/           Ink components: table, sidebar, status bar, prompt,
 │                         options, page detail, console panel
 ├── export/               CSV and JSON writers
+├── sessions/             Session lifecycle (create, resume, restart), launch plan, list formatting
+├── storage/              SQLite store: schema, sessions, pages, queue, write buffer
 ├── hooks/use-mouse.ts    Mouse event subscription
 ├── mouse-parser.ts       SGR mouse escape sequence parser
 ├── console-capture.ts    Captures console.* output for the console panel
@@ -251,11 +286,12 @@ src/
 ## Known limitations
 
 - Crawl Depth, Respect robots.txt and User-Agent options are not applied yet (see [Crawl options](#crawl-options)).
-- Opening and closing Options during a crawl restarts the crawl from the start URL, even if nothing changed. Rows already in the table stay, so pages can appear twice. Set options from the URL prompt (Ctrl+O) before crawling to avoid this.
+- Options can't be changed during a crawl; set them from the URL prompt (Ctrl+O) or when resuming or restarting a session (Max Pages, Concurrency and Request Delay only).
+- Only one process can crawl a session at a time. Other sessions in the same database can be crawled concurrently.
 - No JavaScript rendering; pages that build their content client-side show only the server-rendered HTML.
 - Canonical is not included in the CSV export (it is in JSON).
 - `package.json` has no `bin` entry, so the app is run through `pnpm start` or `node dist/cli.js` rather than a global `mumbling-toad` command.
-- Results are held in memory, so very large crawls are limited by available RAM.
+- A session's database file grows with the crawl; delete finished sessions you no longer need (`d` on the sessions screen, or `--delete-session`).
 
 ## License
 

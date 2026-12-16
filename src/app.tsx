@@ -5,6 +5,8 @@ import { Sidebar, type SidebarHandle } from './components/sidebar.js';
 import { StatusBar, getHintsText } from './components/status-bar.js';
 import { Table, type TableHandle } from './components/table.js';
 import { Options } from './components/options.js';
+import { SessionsScreen } from './components/sessions-screen.js';
+import { runtimeOverrides } from './components/options-mode.js';
 import { PageDetail } from './components/page-detail.js';
 import { ConsolePanel } from './components/console-panel.js';
 import { CrawlEngine } from './crawler/engine.js';
@@ -13,7 +15,7 @@ import { DEFAULT_CRAWL_OPTIONS } from './constants.js';
 import type { Store } from './storage/store.js';
 import { rebuildStats } from './storage/stats.js';
 import type { LaunchPlan } from './sessions/launch.js';
-import { countPending, createSession } from './sessions/lifecycle.js';
+import { countPending, createSession, prepareResume, prepareRestart } from './sessions/lifecycle.js';
 import { normalizeUrl } from './utils.js';
 import { exportResults } from './export/index.js';
 import { ConsoleMessage, startCapture, stopCapture } from './console-capture.js';
@@ -25,14 +27,24 @@ interface AppProps {
   /** The open crawl database. */
   store: Store;
   /**
-   * What to do at start-up. `resume` / `restart` sessions must already be prepared (locked and reset)
-   * by `prepareResume` / `prepareRestart`; the engine then takes over the lock and releases it.
+   * What to do at start-up. For `resume` / `restart` the CLI has already taken the session lock (so a
+   * second terminal is refused up front); the app shows the runtime-only Options step, then calls
+   * `prepareResume` / `prepareRestart` with the edited values, and the engine takes over the lock.
    */
   launch: LaunchPlan;
   debugLevel?: DebugLevel;
 }
 
-type AppState = 'idle' | 'prompting' | 'crawling' | 'finished';
+type AppState = 'idle' | 'prompting' | 'preparing' | 'crawling' | 'finished';
+
+/** A resume or restart waiting on its runtime-only Options step. */
+interface PendingStart {
+  kind: 'resume' | 'restart';
+  id: number;
+  /** Where to go if it can't start: the sessions screen, or a read-only view (CLI launch). */
+  from: 'sessions' | 'launch';
+  note?: string;
+}
 
 const INITIAL_STATS: CrawlStats = {
   pagesCrawled: 0,
@@ -49,6 +61,13 @@ const INITIAL_STATS: CrawlStats = {
   pausedDurationMs: 0,
 };
 
+/** Shown on the Options step of a resume whose session has already fetched as many pages as its max allows. */
+function maxPagesNote(store: Store, id: number, kind: 'resume' | 'restart'): string | undefined {
+  const session = store.sessions.get(id);
+  if (!session || kind !== 'resume' || store.pages.countFetched(id) < session.options.maxPages) return undefined;
+  return `Session ${id} has reached its max pages (${session.options.maxPages}). Raise Max Pages to continue, or leave it to open read-only.`;
+}
+
 /** Start-up state for a launch plan; an existing session is read once from the store. */
 function initialFromLaunch(store: Store, launch: LaunchPlan) {
   if (launch.kind === 'new' || launch.kind === 'list' || launch.kind === 'delete') {
@@ -60,13 +79,17 @@ function initialFromLaunch(store: Store, launch: LaunchPlan) {
       options: DEFAULT_CRAWL_OPTIONS,
       stats: INITIAL_STATS,
       pageCount: 0,
+      pending: null as PendingStart | null,
     };
   }
   const session = store.sessions.get(launch.id);
   if (!session) throw new Error(`Session ${launch.id} not found`);
+  const pending: PendingStart | null =
+    launch.kind === 'open' ? null : { kind: launch.kind, id: launch.id, from: 'launch', note: maxPagesNote(store, launch.id, launch.kind) };
   return {
-    // `open` browses a stored session without an engine; resume and restart crawl it.
-    state: (launch.kind === 'open' ? 'finished' : 'crawling') as AppState,
+    // `open` browses a stored session without an engine; resume and restart choose runtime options first.
+    state: (launch.kind === 'open' ? 'finished' : 'preparing') as AppState,
+    pending,
     sessionId: session.id,
     targetUrl: session.startUrl,
     options: session.options,
@@ -80,7 +103,10 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
   const { stdout } = useStdout();
   const [initial] = useState(() => initialFromLaunch(store, launch));
   // Sessions created in the app are crawled from their start URL; launched sessions continue.
-  const startMode: 'new' | 'resume' = launch.kind === 'new' ? 'new' : 'resume';
+  const [startMode, setStartMode] = useState<'new' | 'resume'>(launch.kind === 'new' ? 'new' : 'resume');
+  const [pending, setPending] = useState<PendingStart | null>(initial.pending);
+  const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [sessionsMessage, setSessionsMessage] = useState('');
   const initialUrl = launch.kind === 'new' ? launch.url : undefined;
   const [state, setState] = useState<AppState>(initial.state);
   const [stats, setStats] = useState<CrawlStats>(initial.stats);
@@ -113,7 +139,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
   const STATUS_BAR_HEIGHT = 2;
   const tableAvailableHeight = (stdout?.rows || 24) - STATUS_BAR_HEIGHT;
 
-  if (termWidth < MIN_WIDTH && state !== 'prompting') {
+  if (termWidth < MIN_WIDTH && state !== 'prompting' && state !== 'preparing') {
     return (
       <Box padding={2}>
         <InkText color="yellow">
@@ -235,6 +261,8 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
       engineRef.current = null;
     }
     try {
+      // Quit during the Options step: the CLI took this lock but no engine owns it yet.
+      if (pending) store.sessions.releaseLock(pending.id);
       store.close();
     } catch {
       // Exiting anyway; the abort above already flushed and saved the session.
@@ -269,7 +297,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     };
   }, []);
 
-  const mouseActive = state !== 'prompting' && !optionsOpen && !promptOptionsOpen;
+  const mouseActive = state !== 'prompting' && state !== 'preparing' && !optionsOpen && !promptOptionsOpen;
   useEffect(() => {
     if (mouseActive) {
       process.stdout.write('\x1b[?1003h\x1b[?1006h');
@@ -328,7 +356,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
        engineRef.current.togglePause();
        setIsPaused(engineRef.current.isPaused);
      }
-   }, { isActive: state !== 'prompting' && !optionsOpen && !detailPage });
+   }, { isActive: state !== 'prompting' && state !== 'preparing' && !optionsOpen && !detailPage });
 
   const runExport = () => {
     if (sessionId === undefined) return;
@@ -419,13 +447,112 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     onMouseEvent: handleMouse,
   });
 
+  /** Show a stored session read-only: no engine, no lock. */
+  const openStored = (id: number) => {
+    const session = store.sessions.get(id);
+    if (!session) {
+      setSessionsMessage(`Session ${id} not found.`);
+      return;
+    }
+    setSessionId(session.id);
+    setTargetUrl(session.startUrl);
+    setOptions(session.options);
+    setStats(rebuildStats(store, session.id, countPending(store, session.id)));
+    setPageCount(store.pages.count(session.id));
+    setDataVersion(v => v + 1);
+    setSessionsOpen(false);
+    setPending(null);
+    setState('finished');
+  };
+
+  /** Resume or restart from the sessions screen: the runtime-only Options step comes first. */
+  const beginFromSessions = (kind: 'resume' | 'restart', id: number) => {
+    const session = store.sessions.get(id);
+    if (!session) return;
+    setOptions(session.options);
+    setPending({ kind, id, from: 'sessions', note: maxPagesNote(store, id, kind) });
+    setSessionsOpen(false);
+    setState('preparing');
+  };
+
+  /** The runtime-only Options step closed: apply the edited values and start (or fall back to read-only). */
+  const startPending = (edited: CrawlOptions) => {
+    if (!pending) return;
+    const { kind, id, from } = pending;
+    const session = store.sessions.get(id);
+    setPending(null);
+    if (!session) {
+      setSessionsMessage(`Session ${id} not found.`);
+      setSessionsOpen(true);
+      setState('prompting');
+      return;
+    }
+    const overrides = runtimeOverrides(session.options, edited);
+    if (kind === 'resume' && store.pages.countFetched(id) >= (overrides.maxPages ?? session.options.maxPages)) {
+      // Max Pages wasn't raised: nothing could be fetched, so just browse it.
+      try {
+        store.sessions.releaseLock(id);
+      } catch {
+        // Best effort: a stale lock is reconciled anyway.
+      }
+      openStored(id);
+      return;
+    }
+    try {
+      const prepared = kind === 'resume' ? prepareResume(store, id, overrides) : prepareRestart(store, id, overrides);
+      setSessionId(prepared.id);
+      setTargetUrl(prepared.startUrl);
+      setOptions(prepared.options);
+      setStats(rebuildStats(store, prepared.id, countPending(store, prepared.id)));
+      setPageCount(store.pages.count(prepared.id));
+      setDataVersion(v => v + 1);
+      setStartMode('resume');
+      setState('crawling');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (from === 'sessions') {
+        setSessionsMessage(message);
+        setSessionsOpen(true);
+        setState('prompting');
+      } else {
+        openStored(id);
+        onCrawlError(new Error(message));
+      }
+    }
+  };
+
   const handleUrlSubmit = (url: string) => {
     setTargetUrl(url);
     setStats(prev => ({ ...prev, startTime: Date.now() }));
     setState('crawling');
   };
 
+  if (state === 'preparing' && pending) {
+    const session = store.sessions.get(pending.id);
+    return (
+      <Options
+        options={session?.options ?? options}
+        onClose={startPending}
+        isActive={true}
+        mode="runtime-only"
+        note={pending.note}
+      />
+    );
+  }
+
   if (state === 'prompting') {
+    if (sessionsOpen) {
+      return (
+        <SessionsScreen
+          store={store}
+          onClose={() => { setSessionsOpen(false); setSessionsMessage(''); }}
+          onView={openStored}
+          onResume={(id) => beginFromSessions('resume', id)}
+          onRestart={(id) => beginFromSessions('restart', id)}
+          initialMessage={sessionsMessage}
+        />
+      );
+    }
     if (promptOptionsOpen) {
       return (
         <Options
@@ -444,6 +571,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
         <Prompt
           onSubmit={handleUrlSubmit}
           onOpenOptions={() => setPromptOptionsOpen(true)}
+          onOpenSessions={() => setSessionsOpen(true)}
           onQuit={() => exit()}
           initialValue={promptValue}
           isActive={!promptOptionsOpen}
@@ -457,8 +585,10 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     return (
       <Options 
         options={options} 
-        onClose={(updated) => { setOptions(updated); setOptionsOpen(false); }}
+        // Read-only: a session's options are fixed once it has started, and closing must not touch the crawl.
+        onClose={() => setOptionsOpen(false)}
         isActive={optionsOpen}
+        mode="read-only"
       />
     );
   }

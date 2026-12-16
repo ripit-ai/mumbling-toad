@@ -30,6 +30,15 @@ export class SessionNotFoundError extends Error {
     }
 }
 
+function applyOverrides(base: CrawlOptions, overrides: RuntimeOverrides): CrawlOptions {
+    const options: CrawlOptions = { ...base };
+    for (const key of RUNTIME_KEYS) {
+        const value = overrides[key];
+        if (value !== undefined) options[key] = value;
+    }
+    return options;
+}
+
 function requireSession(store: Store, id: number): SessionRecord {
     const s = store.sessions.get(id);
     if (!s) throw new SessionNotFoundError(id);
@@ -50,11 +59,7 @@ export function prepareResume(store: Store, id: number, overrides: RuntimeOverri
     const session = requireSession(store, id);
     store.sessions.acquireLock(id);
 
-    const options: CrawlOptions = { ...session.options };
-    for (const key of RUNTIME_KEYS) {
-        const value = overrides[key];
-        if (value !== undefined) options[key] = value;
-    }
+    const options = applyOverrides(session.options, overrides);
 
     const rm = new SqliteRequestManager(store, id);
     try {
@@ -69,9 +74,10 @@ export function prepareResume(store: Store, id: number, overrides: RuntimeOverri
 /**
  * Take the lock on a session to crawl it again from scratch under the same id: delete its pages,
  * links, urls and queue, re-seed the start URL and reset its stats and timestamps.
+ * Runtime overrides apply as for `prepareResume`.
  * Throws SessionLockedError (before deleting anything) if another live process holds a fresh lock.
  */
-export function prepareRestart(store: Store, id: number): SessionRecord {
+export function prepareRestart(store: Store, id: number, overrides: RuntimeOverrides = {}): SessionRecord {
     const session = requireSession(store, id);
     store.sessions.acquireLock(id);
 
@@ -84,6 +90,7 @@ export function prepareRestart(store: Store, id: number): SessionRecord {
         rm.dispose();
     }
     store.sessions.update(id, {
+        options: applyOverrides(session.options, overrides),
         status: 'running',
         startedAt: Date.now(),
         endedAt: null,

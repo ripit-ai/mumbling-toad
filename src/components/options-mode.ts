@@ -1,0 +1,36 @@
+import type { CrawlOptions } from '../crawler/types.js';
+import type { RuntimeOverrides } from '../sessions/lifecycle.js';
+
+/**
+ * How much of the Options screen can be changed:
+ * - `edit`: everything (before a crawl starts).
+ * - `runtime-only`: only the values a stored session may change when it is resumed or restarted.
+ * - `read-only`: nothing (during a crawl; changes would only apply to the next session).
+ */
+export type OptionsMode = 'edit' | 'runtime-only' | 'read-only';
+
+const RUNTIME_FIELDS: (keyof CrawlOptions)[] = ['maxPages', 'maxConcurrency', 'requestDelayMs'];
+const ALL_FIELDS: (keyof CrawlOptions)[] = [
+  'maxConcurrency',
+  'requestDelayMs',
+  'maxPages',
+  'maxDepth',
+  'respectRobotsTxt',
+  'renderJs',
+  'userAgent',
+];
+
+export function editableFields(mode: OptionsMode): (keyof CrawlOptions)[] {
+  if (mode === 'edit') return [...ALL_FIELDS];
+  if (mode === 'runtime-only') return [...RUNTIME_FIELDS];
+  return [];
+}
+
+/** The runtime values that differ between two option sets, as overrides for resume/restart. */
+export function runtimeOverrides(before: CrawlOptions, after: CrawlOptions): RuntimeOverrides {
+  const out: RuntimeOverrides = {};
+  for (const key of RUNTIME_FIELDS as (keyof RuntimeOverrides)[]) {
+    if (after[key] !== before[key]) out[key] = after[key];
+  }
+  return out;
+}

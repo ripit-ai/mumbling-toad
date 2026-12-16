@@ -13,8 +13,6 @@ import { sanitizeForTerminal, validateUrl } from './utils.js';
 import { resolveLaunch, UsageError, type LaunchPlan } from './sessions/launch.js';
 import {
 	hasPendingWork,
-	prepareRestart,
-	prepareResume,
 	SessionNotFoundError,
 	sessionCounts,
 } from './sessions/lifecycle.js';
@@ -181,15 +179,14 @@ try {
 		if (!hasPendingWork(store, id)) {
 			console.log(`Session ${id} has no pending URLs; opening read-only.`);
 			plan = { kind: 'open', id };
-		} else if (store.pages.countFetched(id) >= session.options.maxPages) {
-			// Nothing could be fetched under the stored max pages (raising it comes with the Options step).
-			console.log(`Session ${id} has reached its max pages (${sanitizeForTerminal(String(session.options.maxPages))}); opening read-only.`);
-			plan = { kind: 'open', id };
 		} else {
-			prepareResume(store, id);
+			// Refuse a session another live process is crawling before any screen is drawn. The app's
+			// runtime-only Options step follows, then prepareResume (which re-takes this same-pid lock).
+			store.sessions.acquireLock(id);
 		}
 	} else if (plan.kind === 'restart') {
-		prepareRestart(store, plan.id);
+		if (!store.sessions.get(plan.id)) exitWith(1, notFound(plan.id));
+		store.sessions.acquireLock(plan.id);
 	}
 } catch (err) {
 	const message = sessionErrorMessage(err);
