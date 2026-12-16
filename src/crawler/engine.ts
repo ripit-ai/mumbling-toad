@@ -5,7 +5,9 @@
  * write buffer, and the crawl frontier lives in the session's `queue` table (SqliteRequestManager).
  */
 
-import { CheerioCrawler, Configuration, SessionPool, log, type CheerioCrawlingContext } from 'crawlee';
+import {
+  CheerioCrawler, Configuration, RequestThrottledError, SessionPool, log, type CheerioCrawlingContext,
+} from 'crawlee';
 import { createTuiLogger, debugLevelToCrawlee } from './tui-logger.js';
 import type {
   OnStatsUpdate, OnCrawlComplete, OnCrawlError, CrawlOptions, CrawlStats, NewPage, RedirectType,
@@ -13,9 +15,9 @@ import type {
 import { runExtractors } from './extractors/index.js';
 import { deriveIndexability } from './indexability.js';
 import { SqliteRequestManager } from './request-manager.js';
-import { addScopeHost, createScope, isInternal, passesPatterns, type Scope } from './scope.js';
+import { addScopeHost, createScope, isInternal, passesPatterns, redirectFollow, type Scope } from './scope.js';
 import { ManualRedirectHttpClient, originalContentType } from './http-client.js';
-import { decideResponse } from './handle-response.js';
+import { decideResponse, MAX_RETRY_AFTER_MS } from './handle-response.js';
 import { canonicalizeUrl, normalizeUrl } from '../utils.js';
 import { HEARTBEAT_INTERVAL_MS } from '../storage/sessions.js';
 import { rebuildStats } from '../storage/stats.js';
@@ -49,6 +51,8 @@ const MAX_REQUEST_RETRIES = 2;
 /** 429 and 500–599 reach the request handler, which retries them itself (spec 5.7). */
 const IGNORED_HTTP_ERROR_STATUS_CODES = [429, ...Array.from({ length: 100 }, (_, i) => 500 + i)];
 const REDIRECT_TYPES = new Set(['301', '302', '303', '307', '308']);
+/** Session options that keep the crawl's one session (and its cookies) for the whole run. */
+const KEEP_SESSION = { maxErrorScore: Infinity, maxUsageCount: Infinity, maxAgeSecs: 10 * 365 * 24 * 3600 };
 
 type Context = CheerioCrawlingContext;
 /** The row fields every handler path shares. */
@@ -95,6 +99,8 @@ export class CrawlEngine {
   private stats: CrawlStats = emptyStats();
   private readonly options: CrawlOptions;
   private readonly startUrl: string;
+  /** Aborted by pause/stop: cuts short a Retry-After wait in the request handler. */
+  private waitAbort = new AbortController();
   /** Hosts and include/exclude patterns for this run; a start URL redirect adds its target host here. */
   readonly scope: Scope;
 
@@ -132,6 +138,7 @@ export class CrawlEngine {
     if (!this.isRunning || this._isPaused) return;
     this._isPaused = true;
     this.pausedAt = Date.now();
+    this.cancelWaits();
     this.safeFlush();
     this.store.sessions.update(this.sessionId, { status: 'paused' });
     // Resolves once in-flight requests settle; run() stays pending until resume().
@@ -248,14 +255,16 @@ export class CrawlEngine {
       maxConcurrency: this.options.maxConcurrency,
       // Max pages is enforced by the request manager's fetch budget, not maxRequestsPerCrawl: crawlee
       // would drop over-budget links before they reach the queue, losing the frontier for a resume.
-      requestHandlerTimeoutSecs: timeoutSecs,
+      // The handler may sleep out a 429's Retry-After (up to 60 s) before its own work.
+      requestHandlerTimeoutSecs: timeoutSecs + MAX_RETRY_AFTER_MS / 1000,
       navigationTimeoutSecs: timeoutSecs,
       maxRequestRetries: this.maxRetries,
       // Redirects are not followed: every hop becomes a row. Non-HTML and error bodies are not downloaded.
       httpClient: new ManualRedirectHttpClient(undefined, { userAgent: this.options.userAgent }),
       // One session, so cookies set by a 3xx reach the redirect target. Never add 429 throttling here
       // (sameDomainDelaySecs, a throttling request manager): the handler retries 429s itself.
-      sessionPool: new SessionPool({ maxPoolSize: 1 }),
+      // The session is never retired (errors, usage count, age): retiring it would drop its cookie jar.
+      sessionPool: new SessionPool({ maxPoolSize: 1, sessionOptions: KEEP_SESSION }),
       // 401/403/429 are rows, not blocked sessions; 429 and 5xx are retried by the handler.
       blockedStatusCodes: [],
       ignoreHttpErrorStatusCodes: IGNORED_HTTP_ERROR_STATUS_CODES,
@@ -352,6 +361,7 @@ export class CrawlEngine {
     if (!this.isRunning) return;
     this.isRunning = false;
     this.clearTimers();
+    this.cancelWaits();
     if (this.pausedAt > 0) {
       this.stats.pausedDurationMs += Date.now() - this.pausedAt;
       this.pausedAt = 0;
@@ -389,6 +399,7 @@ export class CrawlEngine {
     this.isRunning = false;
     this.lockLost = true;
     this.clearTimers();
+    this.cancelWaits();
     this.store.buffer.stop();
     this.store.buffer.discard();
     this.pagesDirty = false;
@@ -428,6 +439,7 @@ export class CrawlEngine {
     }
 
     this.clearTimers();
+    this.cancelWaits();
 
     if (this.crawler) {
       try {
@@ -483,7 +495,10 @@ export class CrawlEngine {
       maxRetries: this.maxRetries,
     });
     if (decision.kind === 'retry') {
-      if (decision.waitMs > 0) await new Promise((resolve) => setTimeout(resolve, decision.waitMs));
+      if (decision.waitMs > 0 && !(await this.wait(decision.waitMs))) {
+        // Paused or stopping: put the request back without using a retry; it is fetched again later.
+        throw new RequestThrottledError(`wait for ${response.status} cut short`);
+      }
       // crawlee retries the request (maxRequestRetries); the last attempt is recorded as an error row.
       throw new Error(`retry ${response.status}`);
     }
@@ -554,26 +569,48 @@ export class CrawlEngine {
 
   /**
    * Queue a redirect or meta refresh target, one level deeper (crawlee applies depth and robots.txt).
-   * Off-scope targets stay on the row but are never fetched, except in the start URL's redirect chain,
-   * whose target host becomes part of the scope (spec 5.5a).
+   * Only in-scope targets are fetched; the start URL's redirect chain may adopt a new host as scope
+   * (spec 5.5a; see redirectFollow for the limits). Other targets stay on the row only.
    */
   private async followRedirect(context: Context, target: string): Promise<void> {
     const { request } = context;
     const startChain = request.userData.startChain === true;
-    if (startChain) {
+    const action = redirectFollow(target, this.scope, { startChain, startHost: new URL(this.startUrl).hostname });
+    if (action === 'skip') return;
+    if (action === 'adopt') {
       const host = new URL(target).hostname.toLowerCase();
-      if (!this.scope.hosts.has(host)) {
-        addScopeHost(this.scope, host);
-        if (!this.lockLost) this.store.sessions.update(this.sessionId, { scopeHost: host });
-      }
-    } else if (!this.inScope(target)) {
-      return;
+      addScopeHost(this.scope, host);
+      if (!this.lockLost) this.store.sessions.update(this.sessionId, { scopeHost: host });
     }
     await context.addRequests([{
       url: target,
       uniqueKey: target,
       userData: { redirectedFrom: request.url, ...(startChain ? { startChain: true } : {}) },
     }]);
+  }
+
+  /** Sleep `ms`; false when pause/stop cut it short. */
+  private wait(ms: number): Promise<boolean> {
+    const { signal } = this.waitAbort;
+    // A response that arrives after pause/stop does not start a wait either.
+    if (signal.aborted || this._isPaused || !this.isRunning) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const onAbort = () => {
+        clearTimeout(timer);
+        resolve(false);
+      };
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(true);
+      }, ms);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  /** End every running Retry-After wait; later waits run normally again. */
+  private cancelWaits(): void {
+    this.waitAbort.abort();
+    this.waitAbort = new AbortController();
   }
 
   /** A row with no extracted fields: redirects, error responses not parsed, non-HTML. */

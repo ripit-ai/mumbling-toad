@@ -19,10 +19,13 @@ type SendRequestOptions = Parameters<IHttpClient['sendRequest']>[1];
 
 export const ORIGINAL_CONTENT_TYPE_HEADER = 'x-mumbling-toad-content-type';
 
-/** True for `text/html` and `application/xhtml+xml`, ignoring case and parameters. */
+/**
+ * True for `text/html` and `application/xhtml+xml`, ignoring case and parameters. A missing or empty
+ * content type also counts as HTML (the crawler's long-standing default).
+ */
 export function isHtmlType(contentType: string): boolean {
     const type = contentType.split(';')[0]!.trim().toLowerCase();
-    return type === 'text/html' || type === 'application/xhtml+xml';
+    return type === '' || type === 'text/html' || type === 'application/xhtml+xml';
 }
 
 /** Responses the shim replaces: redirects, 429, 5xx and anything that isn't HTML. */
@@ -86,7 +89,20 @@ export class ManualRedirectHttpClient implements IHttpClient {
         if (passThrough) return response;
 
         const contentType = response.headers.get('content-type') ?? '';
-        if (!needsShim(response.status, contentType)) return response;
+        if (!needsShim(response.status, contentType)) {
+            if (contentType.trim() !== '') return response;
+            // No content type counts as HTML, but crawlee would reject it: label it text/html, keep the body,
+            // and record the original (empty) type.
+            const labeled = new Headers(response.headers);
+            labeled.set(ORIGINAL_CONTENT_TYPE_HEADER, contentType);
+            labeled.set('content-type', 'text/html');
+            return new ResponseWithUrl(response.body, {
+                status: response.status,
+                statusText: response.statusText,
+                headers: labeled,
+                url: response.url,
+            });
+        }
 
         await response.body?.cancel().catch(() => {});
         const shimHeaders = new Headers(response.headers);

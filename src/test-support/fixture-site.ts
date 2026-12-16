@@ -3,7 +3,8 @@ import type { AddressInfo } from 'node:net';
 
 export interface FixtureRoute {
     status?: number;
-    headers?: Record<string, string>;
+    /** A `null` value omits the header (e.g. `'content-type': null` sends no Content-Type). */
+    headers?: Record<string, string | null>;
     body?: string;
     delayMs?: number;
 }
@@ -16,6 +17,8 @@ export interface FixtureSite {
         headers: Record<string, string | string[] | undefined>;
         /** `res.writableFinished` when the response closed: `false` means the body was not fully sent. */
         writableFinished?: boolean;
+        /** Date.now() when the request arrived. */
+        at?: number;
     }[];
     close(): Promise<void>;
 }
@@ -30,7 +33,7 @@ export function startFixtureSite(
     const requests: FixtureSite['requests'] = [];
     const server = createServer((req, res) => {
         const path = req.url ?? '/';
-        const record: FixtureSite['requests'][number] = { path, headers: { ...req.headers } };
+        const record: FixtureSite['requests'][number] = { path, headers: { ...req.headers }, at: Date.now() };
         requests.push(record);
         res.on('close', () => {
             record.writableFinished = res.writableFinished;
@@ -42,7 +45,11 @@ export function startFixtureSite(
                 : entry
             : { status: 404, body: '<html><body>Not found</body></html>' };
         const send = () => {
-            res.writeHead(route.status ?? 200, { 'content-type': 'text/html; charset=utf-8', ...route.headers });
+            const headers: Record<string, string> = {};
+            for (const [name, value] of Object.entries({ 'content-type': 'text/html; charset=utf-8', ...route.headers })) {
+                if (value !== null) headers[name] = value;
+            }
+            res.writeHead(route.status ?? 200, headers);
             res.end(route.body ?? '');
         };
         if (route.delayMs) setTimeout(send, route.delayMs);

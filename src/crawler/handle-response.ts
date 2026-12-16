@@ -2,7 +2,7 @@
  * What the request handler does with a response (spec 5.7). Pure: no crawler, store or timers.
  */
 
-import { canonicalizeUrl } from '../utils.js';
+import { resolveHttpUrl } from '../utils.js';
 import { isHtmlType, ORIGINAL_CONTENT_TYPE_HEADER } from './http-client.js';
 
 export type ResponseDecision =
@@ -34,13 +34,9 @@ export function decideResponse(input: {
 
   if (status >= 300 && status < 400) {
     const location = headers.get('location')?.trim() ?? '';
-    if (location) {
-      try {
-        return { kind: 'redirect', status, target: canonicalizeUrl(location, url) };
-      } catch {
-        // malformed: fall through
-      }
-    }
+    const target = location ? resolveHttpUrl(location, url) : null;
+    if (target) return { kind: 'redirect', status, target };
+    // Empty, malformed, or not http(s) (javascript:, mailto:, ...).
     return { kind: 'redirect', status, target: null, error: 'invalid Location header' };
   }
 

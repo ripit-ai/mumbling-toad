@@ -32,6 +32,24 @@ describe('decideResponse', () => {
         });
     });
 
+    it('rejects a non-http(s) Location (javascript:, mailto:, ftp:, data:)', () => {
+        for (const location of ['javascript:alert(1)', 'mailto:a@e.com', 'ftp://e.com/x', 'data:text/html,hi', 'file:///etc/passwd']) {
+            expect(decide(302, { location }), location).toEqual({
+                kind: 'redirect', status: 302, target: null, error: 'invalid Location header',
+            });
+        }
+    });
+
+    it('strips credentials from the target', () => {
+        expect(decide(301, { location: 'http://u:p@e.com/x' })).toMatchObject({ target: 'http://e.com/x' });
+        expect(decide(301, { location: 'https://user@e.com/y' })).toMatchObject({ target: 'https://e.com/y' });
+    });
+
+    it('treats a missing or empty content type as HTML', () => {
+        expect(decide(200)).toEqual({ kind: 'html', status: 200 });
+        expect(decide(200, { 'content-type': '' })).toEqual({ kind: 'html', status: 200 });
+    });
+
     it('retries a 429, waiting Retry-After capped at 60 s', () => {
         expect(decide(429, { 'retry-after': '120' })).toEqual({ kind: 'retry', waitMs: 60_000 });
         expect(decide(429, { 'retry-after': '3' })).toEqual({ kind: 'retry', waitMs: 3_000 });

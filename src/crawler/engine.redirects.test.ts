@@ -4,7 +4,7 @@ import { Store } from '../storage/store.js';
 import { tmpFile } from '../storage/test-helpers.js';
 import { startFixtureSite, type FixtureRoute, type FixtureSite } from '../test-support/fixture-site.js';
 import { makeSession } from '../test-support/pages.js';
-import { CrawlEngine, type EngineCallbacks } from './engine.js';
+import { CrawlEngine, type EngineCallbacks, type EngineTuning } from './engine.js';
 import type { CrawlOptions, CrawlStats, PageData } from './types.js';
 
 const page = (title: string, links: string[] = [], head = '') => ({
@@ -40,14 +40,18 @@ describe('CrawlEngine redirects, meta refresh and error responses (F3)', () => {
 
     async function crawl(
         routes: Record<string, FixtureRoute | ((req: IncomingMessage) => FixtureRoute)>,
-        opts: { startUrl?: (site: FixtureSite) => string; options?: Partial<CrawlOptions> } = {},
+        opts: {
+            startUrl?: (site: FixtureSite) => string;
+            options?: Partial<CrawlOptions>;
+            tuning?: EngineTuning;
+        } = {},
     ) {
         const site = await startFixtureSite(routes);
         sites.push(site);
         store = Store.open(tmpFile());
         const sid = makeSession(store, opts.startUrl?.(site) ?? `${site.url}/`, { ...FAST, ...opts.options });
         const { cb, completed } = callbacks();
-        await new CrawlEngine(store, sid, cb).start('new');
+        await new CrawlEngine(store, sid, cb, opts.tuning).start('new');
         const rows = store.pages.window(sid, 0, 1000);
         const byPath = new Map<string, PageData>(rows.map((r) => [new URL(r.url).pathname, r]));
         const hits = (path: string) => site.requests.filter((r) => r.path === path).length;
@@ -215,5 +219,115 @@ describe('CrawlEngine redirects, meta refresh and error responses (F3)', () => {
         );
         expect(byPath.get('/r')).toMatchObject({ fetchStatus: 'redirect' });
         expect(hits('/private/p')).toBe(0);
+    }, 20_000);
+
+    // --- fix round 1 ---------------------------------------------------------------------------
+
+    it('waits out a Retry-After longer than the request handler timeout, then retries', async () => {
+        const { byPath, hits, site } = await crawl(
+            {
+                '/': page('home', ['/slow429']),
+                '/slow429': { status: 429, headers: { 'retry-after': '2' } },
+            },
+            { tuning: { requestHandlerTimeoutSecs: 1, maxRequestRetries: 1 } },
+        );
+        expect(byPath.get('/slow429')).toMatchObject({ fetchStatus: 'http-error', statusCode: 429, errorMessage: null });
+        expect(hits('/slow429')).toBe(2);
+        const times = site.requests.filter((r) => r.path === '/slow429').map((r) => r.at!);
+        expect(times[1]! - times[0]!).toBeGreaterThanOrEqual(1_900);
+    }, 20_000);
+
+    it('pause() cuts a Retry-After wait short; the request is fetched again after resume', async () => {
+        let busyHits = 0;
+        const site = await startFixtureSite({
+            '/': page('home', ['/busy']),
+            '/busy': () => (++busyHits === 1 ? { status: 429, headers: { 'retry-after': '60' } } : page('busy ok')),
+        });
+        sites.push(site);
+        store = Store.open(tmpFile());
+        const sid = makeSession(store, `${site.url}/`, FAST);
+        const engine = new CrawlEngine(store, sid, callbacks().cb);
+        const started = Date.now();
+        const done = engine.start('new');
+        while (busyHits === 0) await new Promise((r) => setTimeout(r, 20));
+        await new Promise((r) => setTimeout(r, 200)); // the handler is now sleeping
+        engine.pause();
+        await new Promise((r) => setTimeout(r, 300));
+        engine.resume();
+        await done;
+        expect(Date.now() - started).toBeLessThan(10_000);
+        const row = store.pages.window(sid, 0, 10).find((r) => r.url === `${site.url}/busy`);
+        expect(row).toMatchObject({ fetchStatus: 'ok', statusCode: 200, title: 'busy ok' });
+    }, 20_000);
+
+    it('keeps the session cookie across many 5xx retries', async () => {
+        const { site } = await crawl(
+            {
+                '/': { headers: { 'set-cookie': 'sid=abc; Path=/' }, ...page('home', ['/e1', '/e2', '/e3', '/check']) },
+                '/e1': { status: 500 },
+                '/e2': { status: 502 },
+                '/e3': { status: 503 },
+                '/check': page('check'),
+            },
+            { options: { maxConcurrency: 1 } },
+        );
+        const check = site.requests.find((r) => r.path === '/check');
+        expect(site.requests.filter((r) => r.path.startsWith('/e'))).toHaveLength(9);
+        expect(check?.headers['cookie']).toContain('sid=abc');
+    }, 20_000);
+
+    it('rejects a javascript: Location: no target, error recorded, nothing enqueued', async () => {
+        const { byPath } = await crawl({
+            '/': page('home', ['/js']),
+            '/js': redirect(302, 'javascript:alert(1)'),
+        });
+        expect(byPath.get('/js')).toMatchObject({
+            fetchStatus: 'redirect', redirectUrl: null, errorMessage: 'invalid Location header',
+        });
+        expect(byPath.size).toBe(2);
+    }, 20_000);
+
+    it('strips credentials from a redirect target before storing and queueing it', async () => {
+        let port = '';
+        const { byPath, site } = await crawl(
+            {
+                '/': page('home', ['/cred']),
+                '/cred': () => redirect(301, `http://u:p@127.0.0.1:${port}/x`),
+                '/x': page('x'),
+            },
+            { startUrl: (s) => ((port = new URL(s.url).port), `${s.url}/`) },
+        );
+        expect(byPath.get('/cred')!.redirectUrl).toBe(`${site.url}/x`);
+        expect(byPath.get('/x')).toMatchObject({ url: `${site.url}/x`, fetchStatus: 'ok' });
+        const x = site.requests.find((r) => r.path === '/x');
+        expect(x?.headers['authorization']).toBeUndefined();
+    }, 20_000);
+
+    it('applies exclude patterns to a start-chain redirect target (not fetched, host not adopted)', async () => {
+        let port = '';
+        const { session, byPath, hits } = await crawl(
+            {
+                '/': (req) =>
+                    req.headers.host?.startsWith('localhost')
+                        ? redirect(301, `http://127.0.0.1:${port}/private/home`)
+                        : page('home'),
+                '/private/home': page('private home'),
+            },
+            {
+                startUrl: (s) => ((port = new URL(s.url).port), `http://localhost:${port}/`),
+                options: { exclude: ['/private/'] },
+            },
+        );
+        expect(byPath.get('/')).toMatchObject({ fetchStatus: 'redirect', redirectUrl: `http://127.0.0.1:${port}/private/home` });
+        expect(hits('/private/home')).toBe(0);
+        expect(session.scopeHost).toBeNull();
+    }, 20_000);
+
+    it('extracts a 200 response with no Content-Type as HTML', async () => {
+        const { byPath } = await crawl({
+            '/': page('home', ['/plain']),
+            '/plain': { headers: { 'content-type': null }, ...page('no type') },
+        });
+        expect(byPath.get('/plain')).toMatchObject({ fetchStatus: 'ok', statusCode: 200, title: 'no type', contentType: '' });
     }, 20_000);
 });

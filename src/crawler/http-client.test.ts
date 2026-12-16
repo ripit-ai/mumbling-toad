@@ -27,7 +27,8 @@ describe('isHtmlType / needsShim / originalContentType', () => {
         expect(isHtmlType('application/xhtml+xml')).toBe(true);
         expect(isHtmlType('application/pdf')).toBe(false);
         expect(isHtmlType('text/plain')).toBe(false);
-        expect(isHtmlType('')).toBe(false);
+        // No content type: treated as HTML (the pre-Part-B default).
+        expect(isHtmlType('')).toBe(true);
     });
 
     it('shims redirects, 429, 5xx and non-HTML; leaves HTML 2xx/4xx alone', () => {
@@ -40,7 +41,7 @@ describe('isHtmlType / needsShim / originalContentType', () => {
         expect(needsShim(500, 'text/html')).toBe(true);
         expect(needsShim(503, 'text/html')).toBe(true);
         expect(needsShim(200, 'application/pdf')).toBe(true);
-        expect(needsShim(200, '')).toBe(true);
+        expect(needsShim(200, '')).toBe(false);
     });
 
     it('reads the shim header first, then content-type, then empty', () => {

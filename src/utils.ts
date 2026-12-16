@@ -56,6 +56,23 @@ export function canonicalizeUrl(url: string, base?: string): string {
   return parsed.href;
 }
 
+/**
+ * A redirect or meta refresh target as a canonical URL: resolved against `base`, http(s) only, with any
+ * username/password removed (never stored, shown, exported or requested). null when unusable.
+ */
+export function resolveHttpUrl(raw: string, base: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw, base);
+  } catch {
+    return null;
+  }
+  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) return null;
+  parsed.username = '';
+  parsed.password = '';
+  return canonicalizeUrl(parsed.href);
+}
+
 export function validateUrl(input: string): { valid: boolean; error?: string } {
   try {
     normalizeUrl(input);

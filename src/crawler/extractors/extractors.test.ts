@@ -261,4 +261,17 @@ describe('meta refresh extractor', () => {
     expect(metaRefresh('<html><head><title>x</title></head></html>')).toBeNull();
     expect(metaRefresh('<meta http-equiv="refresh" content="30">')).toBeNull();
   });
+
+  it('ignores non-http(s) targets and strips credentials', () => {
+    expect(metaRefresh(`<meta http-equiv="refresh" content="0; url=javascript:alert(1)">`)).toBeNull();
+    expect(metaRefresh(`<meta http-equiv="refresh" content="0; url=mailto:a@example.com">`)).toBeNull();
+    expect(metaRefresh(`<meta http-equiv="refresh" content="0; url=https://u:p@example.com/x">`)).toBe('https://example.com/x');
+  });
+
+  it('parses a huge content value with no separator quickly (no regex backtracking)', () => {
+    const started = performance.now();
+    expect(metaRefresh(`<meta http-equiv="refresh" content="${' '.repeat(50_000)}">`)).toBeNull();
+    expect(metaRefresh(`<meta http-equiv="refresh" content="${'1'.repeat(25_000)}${' '.repeat(25_000)}x">`)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(50);
+  });
 });
