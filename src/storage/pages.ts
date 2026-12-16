@@ -177,14 +177,24 @@ export class PageRepo {
     clearSession(sessionId: number): void {
         this.db.exec('BEGIN IMMEDIATE');
         try {
-            for (const t of ['pages', 'links', 'queue', 'redirect_chains', 'urls']) {
-                this.db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sessionId);
-            }
+            this.clearSessionInTransaction(sessionId);
             this.db.exec('COMMIT');
         } catch (e) {
             this.db.exec('ROLLBACK');
             throw e;
+        } finally {
+            this.urls.clearCache();
         }
-        this.urls.clearCache();
+    }
+
+    /**
+     * clearSession's deletes, inside a transaction the caller has open (it never BEGINs). The caller must
+     * clear the url-id cache (`UrlRepo.clearCache`) after it commits or rolls back.
+     */
+    clearSessionInTransaction(sessionId: number): void {
+        if (!this.db.isTransaction) throw new Error('clearSessionInTransaction needs an open transaction');
+        for (const t of ['pages', 'links', 'queue', 'redirect_chains', 'urls']) {
+            this.db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sessionId);
+        }
     }
 }

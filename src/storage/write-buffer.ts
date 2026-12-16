@@ -14,7 +14,7 @@ export interface WriteBufferOptions {
  *
  * Rules: flush() must not be called while a transaction is already open on the connection, and
  * queued ops must not call methods that open their own transaction (e.g. SessionRepo.acquireLock,
- * PageRepo.clearSession). If an op throws, the whole batch is rolled back, discarded, and the error rethrown.
+ * PageRepo.clearSession, SqliteRequestManager.addRequestsInTransaction). If an op throws, the whole batch is rolled back, discarded, and the error rethrown.
  */
 export class WriteBuffer {
     private ops: Array<() => void> = [];

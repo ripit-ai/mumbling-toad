@@ -111,6 +111,41 @@ describe('session lifecycle', () => {
         expect(row.url).toBe('https://e.com/');
     });
 
+    it('prepareRestart is one transaction: a failed re-seed throws and leaves the session untouched', async () => {
+        const sid = makeSession(store, 'https://e.com/');
+        seedPages(store, sid, 3);
+        const rm = await seedQueue(store, sid, ['https://e.com/a', 'https://e.com/b']);
+        rm.dispose();
+        store.sessions.update(sid, { status: 'finished', endedAt: 123 });
+        store.db.exec(
+            "CREATE TEMP TRIGGER fail_seed BEFORE INSERT ON queue BEGIN SELECT RAISE(ABORT, 'seed failed'); END",
+        );
+        const unhandled: unknown[] = [];
+        const onUnhandled = (reason: unknown) => unhandled.push(reason);
+        process.on('unhandledRejection', onUnhandled);
+        try {
+            expect(() => prepareRestart(store, sid)).toThrow('seed failed');
+            await new Promise((r) => setTimeout(r, 20));
+        } finally {
+            process.off('unhandledRejection', onUnhandled);
+            store.db.exec('DROP TRIGGER fail_seed');
+        }
+        expect(unhandled).toEqual([]);
+        expect(store.db.isTransaction).toBe(false);
+        expect(store.pages.count(sid)).toBe(3);
+        expect(queueStates(store, sid)).toEqual({ pending: 2 });
+        const s = store.sessions.get(sid)!;
+        expect(s.status).toBe('finished');
+        expect(s.endedAt).toBe(123);
+        // The lock taken for the restart is released again.
+        expect(s.ownerPid).toBeNull();
+        // The url-id cache holds no ids of rolled-back rows: a later restart works.
+        const ok = prepareRestart(store, sid);
+        expect(ok.status).toBe('running');
+        expect(queueStates(store, sid)).toEqual({ pending: 1 });
+        expect(store.pages.count(sid)).toBe(0);
+    });
+
     it('prepareRestart persists runtime overrides but never scope options', () => {
         const sid = makeSession(store, 'https://e.com/', { maxPages: 10, maxDepth: 3 });
         const overrides = { maxPages: 50, maxDepth: 99 } as unknown as RuntimeOverrides;

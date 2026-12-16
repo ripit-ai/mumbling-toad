@@ -64,11 +64,23 @@ export function prepareResume(store: Store, id: number, overrides: RuntimeOverri
     const rm = new SqliteRequestManager(store, id);
     try {
         rm.resetInProgress();
+        store.sessions.update(id, { options, status: 'running' });
+    } catch (err) {
+        releaseQuietly(store, id);
+        throw err;
     } finally {
         rm.dispose();
     }
-    store.sessions.update(id, { options, status: 'running' });
     return requireSession(store, id);
+}
+
+/** Give back a lock taken by a prepare that failed; the session isn't being crawled. */
+function releaseQuietly(store: Store, id: number): void {
+    try {
+        store.sessions.releaseLock(id);
+    } catch {
+        // A lock left by this process is reconciled as stale once it exits.
+    }
 }
 
 /**
@@ -81,24 +93,40 @@ export function prepareRestart(store: Store, id: number, overrides: RuntimeOverr
     const session = requireSession(store, id);
     store.sessions.acquireLock(id);
 
-    store.pages.clearSession(id);
+    // Clear, re-seed and reset in one transaction: a failure anywhere leaves the session as it was.
+    // Nothing here opens a transaction of its own, and no write-buffer flush runs in between.
     const rm = new SqliteRequestManager(store, id);
+    const db = store.db;
     try {
-        // addRequest writes its row synchronously (one transaction) before the returned promise settles.
-        void rm.addRequest({ url: session.startUrl, uniqueKey: canonicalizeUrl(session.startUrl), crawlDepth: 0 });
+        db.exec('BEGIN IMMEDIATE');
+        try {
+            store.pages.clearSessionInTransaction(id);
+            rm.addRequestsInTransaction([
+                { url: session.startUrl, uniqueKey: canonicalizeUrl(session.startUrl), crawlDepth: 0 },
+            ]);
+            store.sessions.update(id, {
+                options: applyOverrides(session.options, overrides),
+                status: 'running',
+                startedAt: Date.now(),
+                endedAt: null,
+                stats: null,
+                pausedDurationMs: 0,
+                analysisStatus: null,
+                analysisCompletedAt: null,
+            });
+            db.exec('COMMIT');
+        } catch (err) {
+            if (db.isTransaction) db.exec('ROLLBACK');
+            throw err;
+        } finally {
+            store.urls.clearCache();
+        }
+    } catch (err) {
+        releaseQuietly(store, id);
+        throw err;
     } finally {
         rm.dispose();
     }
-    store.sessions.update(id, {
-        options: applyOverrides(session.options, overrides),
-        status: 'running',
-        startedAt: Date.now(),
-        endedAt: null,
-        stats: null,
-        pausedDurationMs: 0,
-        analysisStatus: null,
-        analysisCompletedAt: null,
-    });
     return requireSession(store, id);
 }
 

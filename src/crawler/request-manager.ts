@@ -257,56 +257,75 @@ export class SqliteRequestManager implements IRequestManager {
         return result;
     }
 
+    /**
+     * Synchronously add requests inside a transaction the caller has open (it never BEGINs or COMMITs),
+     * so seeding can share one transaction with other writes. Not for use from a write-buffer op.
+     */
+    addRequestsInTransaction(sources: Source[]): ProcessedRequest[] {
+        if (this.disposed) throw new Error('The request manager has been disposed');
+        if (!this.store.db.isTransaction) throw new Error('addRequestsInTransaction needs an open transaction');
+        // The caller may still roll back: reload the counts from the table when next needed.
+        this.counts = undefined;
+        return this.insertRows(sources.map((s) => this.toRequest(s)), false).results;
+    }
+
     /** Inserts a batch in a single transaction (INSERT OR IGNORE by unique key). */
     private insertBatch(sources: Source[], forefront: boolean): ProcessedRequest[] {
         if (this.disposed) throw new Error('The request manager has been disposed');
         const requests = sources.map((s) => this.toRequest(s));
         const db = this.store.db;
-        const results: ProcessedRequest[] = [];
-        let inserted = 0;
+        let out: { results: ProcessedRequest[]; inserted: number };
         db.exec('BEGIN IMMEDIATE');
         try {
-            let nextId = (this.stmts.maxId.get(this.sessionId) as { n: number }).n + 1;
-            for (const request of requests) {
-                const id = nextId;
-                const order = forefront ? this.nextForefrontOrder() : id;
-                request.id = String(id);
-                const { changes } = this.stmts.insert.run(
-                    this.sessionId,
-                    id,
-                    request.uniqueKey,
-                    request.url,
-                    JSON.stringify(request),
-                    order,
-                );
-                if (Number(changes) > 0) {
-                    nextId++;
-                    inserted++;
-                    results.push({
-                        uniqueKey: request.uniqueKey,
-                        requestId: request.id,
-                        wasAlreadyPresent: false,
-                        wasAlreadyHandled: false,
-                    });
-                } else {
-                    const row = this.stmts.byKey.get(this.sessionId, request.uniqueKey) as Row;
-                    request.id = String(row['id']);
-                    results.push({
-                        uniqueKey: request.uniqueKey,
-                        requestId: request.id,
-                        wasAlreadyPresent: true,
-                        wasAlreadyHandled:
-                            row['state'] === 'handled' || this.bufferedHandled.has(Number(row['id'])),
-                    });
-                }
-            }
+            out = this.insertRows(requests, forefront);
             db.exec('COMMIT');
         } catch (err) {
             if (db.isTransaction) db.exec('ROLLBACK');
             throw err;
         }
-        if (this.counts) this.counts.total += inserted;
-        return results;
+        if (this.counts) this.counts.total += out.inserted;
+        return out.results;
+    }
+
+    /** The inserts of a batch; the caller holds the transaction. */
+    private insertRows(requests: Request[], forefront: boolean): { results: ProcessedRequest[]; inserted: number } {
+        const results: ProcessedRequest[] = [];
+        let inserted = 0;
+        let nextId = (this.stmts.maxId.get(this.sessionId) as { n: number }).n + 1;
+        for (const request of requests) {
+            const id = nextId;
+            const order = forefront ? this.nextForefrontOrder() : id;
+            request.id = String(id);
+            const { changes } = this.stmts.insert.run(
+                this.sessionId,
+                id,
+                request.uniqueKey,
+                request.url,
+                JSON.stringify(request),
+                order,
+            );
+            if (Number(changes) > 0) {
+                nextId++;
+                inserted++;
+                results.push({
+                    uniqueKey: request.uniqueKey,
+                    requestId: request.id,
+                    wasAlreadyPresent: false,
+                    wasAlreadyHandled: false,
+                });
+            } else {
+                const row = this.stmts.byKey.get(this.sessionId, request.uniqueKey) as Row;
+                request.id = String(row['id']);
+                results.push({
+                    uniqueKey: request.uniqueKey,
+                    requestId: request.id,
+                    wasAlreadyPresent: true,
+                    wasAlreadyHandled:
+                        row['state'] === 'handled' || this.bufferedHandled.has(Number(row['id'])),
+                });
+            }
+        }
+        return { results, inserted };
     }
 
     /** Normalizes a source to a Request whose uniqueKey is canonicalizeUrl(url) unless explicitly set. */
