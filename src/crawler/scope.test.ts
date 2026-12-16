@@ -123,6 +123,15 @@ describe('isInternal: domain mode', () => {
     expect(isInternal('https://other.co.uk/', s)).toBe(false);
     expect(isInternal('https://co.uk/', s)).toBe(false);
   });
+  it('keeps separate customers of a hosting platform apart (private public-suffix entries)', () => {
+    const s = scopeFor('https://alice.github.io/', 'domain');
+    expect(isInternal('https://bob.github.io/', s)).toBe(false);
+    expect(isInternal('https://www.alice.github.io/', s)).toBe(true);
+    expect(isInternal('https://bob.netlify.app/', scopeFor('https://staging.alice.netlify.app/', 'domain'))).toBe(false);
+    expect(isInternal('https://a.staging.alice.netlify.app/', scopeFor('https://staging.alice.netlify.app/', 'domain'))).toBe(true);
+    // A start on the platform's own suffix has no registered domain: the subdomain rule applies.
+    expect(isInternal('https://alice.github.io/', scopeFor('https://github.io/', 'domain'))).toBe(false);
+  });
   it('falls back to the subdomain rule when the start host has no registered domain', () => {
     expect(isInternal('http://127.0.0.2/', scopeFor('http://127.0.0.1:3000/', 'domain'))).toBe(false);
     expect(isInternal('http://127.0.0.1:9/', scopeFor('http://127.0.0.1:3000/', 'domain'))).toBe(true);

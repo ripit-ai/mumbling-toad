@@ -268,7 +268,7 @@ Patterns are case-insensitive regular expressions matched against the full URL; 
 The crawl scope decides which hosts the crawler may send a request to. Nothing outside it is ever requested: not pages, redirect hops, meta refresh targets or robots.txt. Links and redirects to hosts outside the scope are still recorded (as external links, or as the redirect's target on its row).
 
 - **Subdomain** (default): the start URL's host and its www twin. Starting at `example.com` covers `example.com` and `www.example.com`; starting at `blog.example.com` covers `blog.example.com` and `www.blog.example.com`. Other subdomains count as external.
-- **Domain**: every host under the start URL's registered domain, found with the public suffix list. Starting at `www.example.co.uk` covers `example.co.uk`, `shop.example.co.uk` and so on, but not `other.co.uk`.
+- **Domain**: every host under the start URL's registered domain, found with the public suffix list. Starting at `www.example.co.uk` covers `example.co.uk`, `shop.example.co.uk` and so on, but not `other.co.uk`. Hosting platforms on the list's private section count as suffixes too, so `alice.github.io` and `bob.github.io` (or two `netlify.app` sites) are separate domains. Wildcard-DNS services that aren't on the list, such as `nip.io`, are not: Domain scope there spans every `*.nip.io` host.
 
 A start URL on an IP address, `localhost` or a single-label intranet name has no registered domain, so Domain scope covers that exact host (and its www twin), the same as Subdomain. Ports are ignored: `example.com:8080` is the same host as `example.com`. There are no private-network restrictions, so internal and staging hosts can be crawled like any other.
 

@@ -87,9 +87,12 @@ function normalizeHost(host: string): string {
   return host.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
 }
 
-/** The host's registered domain from the public suffix list; null for IP literals and hosts without one. */
+/**
+ * The host's registered domain from the public suffix list, private entries included (so `alice.github.io`
+ * and `bob.github.io` are different domains); null for IP literals and hosts without one.
+ */
 function registeredDomain(host: string): string | null {
-  return getDomain(host, { allowPrivateDomains: false }) || null;
+  return getDomain(host, { allowPrivateDomains: true }) || null;
 }
 
 /** The host with `www.` added or removed. */
