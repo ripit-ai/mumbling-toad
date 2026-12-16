@@ -27,6 +27,7 @@
     }
   },
   "dependencies": {
+    "@crawlee/impit-client": "4.0.0",
     "@inkjs/ui": "^2.0.0",
     "@types/react": "^19.0.0",
     "crawlee": "^4.0.0",

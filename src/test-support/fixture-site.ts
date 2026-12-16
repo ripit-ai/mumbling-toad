@@ -11,7 +11,12 @@ export interface FixtureRoute {
 export interface FixtureSite {
     /** Base URL without a trailing slash, e.g. `http://127.0.0.1:43123`. */
     url: string;
-    requests: { path: string; headers: Record<string, string | string[] | undefined> }[];
+    requests: {
+        path: string;
+        headers: Record<string, string | string[] | undefined>;
+        /** `res.writableFinished` when the response closed: `false` means the body was not fully sent. */
+        writableFinished?: boolean;
+    }[];
     close(): Promise<void>;
 }
 
@@ -25,7 +30,11 @@ export function startFixtureSite(
     const requests: FixtureSite['requests'] = [];
     const server = createServer((req, res) => {
         const path = req.url ?? '/';
-        requests.push({ path, headers: { ...req.headers } });
+        const record: FixtureSite['requests'][number] = { path, headers: { ...req.headers } };
+        requests.push(record);
+        res.on('close', () => {
+            record.writableFinished = res.writableFinished;
+        });
         const entry = routes[path];
         const route: FixtureRoute = entry
             ? typeof entry === 'function'

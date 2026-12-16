@@ -185,6 +185,9 @@ importers:
 
   .:
     dependencies:
+      '@crawlee/impit-client':
+        specifier: 4.0.0
+        version: 4.0.0
       '@inkjs/ui':
         specifier: ^2.0.0
         version: 2.0.0(ink@6.8.0(@types/react@19.3.3)(react@19.3.1))
