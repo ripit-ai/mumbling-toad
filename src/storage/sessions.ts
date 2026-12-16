@@ -91,6 +91,7 @@ export class SessionRepo {
     constructor(
         private readonly db: DatabaseSync,
         private readonly isAlive: (pid: number) => boolean = defaultIsAlive,
+        private readonly pid: number = process.pid,
     ) {}
 
     create(input: {
@@ -141,20 +142,28 @@ export class SessionRepo {
     }
 
     acquireLock(id: number, now: number = Date.now()): void {
-        const s = this.getRaw(id);
-        if (!s) throw new Error(`Session ${id} not found`);
-        if (
-            s.ownerPid !== null &&
-            s.ownerPid !== process.pid &&
-            s.heartbeatAt !== null &&
-            now - s.heartbeatAt <= STALE_HEARTBEAT_MS &&
-            this.isAlive(s.ownerPid)
-        ) {
-            throw new SessionLockedError(id, s.ownerPid);
+        // BEGIN IMMEDIATE takes the write lock up front so check-and-set is atomic across processes.
+        this.db.exec('BEGIN IMMEDIATE');
+        try {
+            const s = this.getRaw(id);
+            if (!s) throw new Error(`Session ${id} not found`);
+            if (
+                s.ownerPid !== null &&
+                s.ownerPid !== this.pid &&
+                s.heartbeatAt !== null &&
+                now - s.heartbeatAt <= STALE_HEARTBEAT_MS &&
+                this.isAlive(s.ownerPid)
+            ) {
+                throw new SessionLockedError(id, s.ownerPid);
+            }
+            this.db
+                .prepare('UPDATE sessions SET owner_pid = ?, heartbeat_at = ?, updated_at = ? WHERE id = ?')
+                .run(this.pid, now, Date.now(), id);
+            this.db.exec('COMMIT');
+        } catch (e) {
+            this.db.exec('ROLLBACK');
+            throw e;
         }
-        this.db
-            .prepare('UPDATE sessions SET owner_pid = ?, heartbeat_at = ?, updated_at = ? WHERE id = ?')
-            .run(process.pid, now, Date.now(), id);
     }
 
     heartbeat(id: number, now: number = Date.now()): void {
@@ -177,13 +186,15 @@ export class SessionRepo {
             const pid = r['owner_pid'] as number | null;
             const beat = (r['heartbeat_at'] as number | null) ?? (r['updated_at'] as number);
             const stale = now - beat > STALE_HEARTBEAT_MS;
-            const dead = pid !== null && pid !== process.pid && !this.isAlive(pid);
+            const dead = pid !== null && pid !== this.pid && !this.isAlive(pid);
             if (stale || dead) {
                 this.db
                     .prepare(
-                        "UPDATE sessions SET status = 'interrupted', owner_pid = NULL, heartbeat_at = NULL, updated_at = ? WHERE id = ?",
+                        `UPDATE sessions SET status = 'interrupted', owner_pid = NULL, heartbeat_at = NULL, updated_at = ?
+                         WHERE id = ? AND status IN ('running', 'paused')
+                           AND COALESCE(heartbeat_at, updated_at) = ? AND owner_pid IS ?`,
                     )
-                    .run(now, r['id'] as number);
+                    .run(now, r['id'] as number, beat, pid);
             }
         }
     }

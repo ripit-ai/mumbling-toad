@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { CrawlOptions } from '../crawler/types.js';
 import { openDatabase } from './db.js';
+import { tmpFile } from './test-helpers.js';
 import { SessionLockedError, SessionRepo } from './sessions.js';
 
 const options = { startUrl: 'https://example.com', maxPages: 10 } as unknown as CrawlOptions;
@@ -94,5 +95,40 @@ describe('SessionRepo', () => {
         const s = repo.create(input);
         repo.delete(s.id);
         expect(repo.get(s.id)).toBeUndefined();
+    });
+
+    it('refuses a second repo on the same file once the first holds the lock', () => {
+        const file = tmpFile();
+        const db1 = openDatabase(file);
+        const db2 = openDatabase(file);
+        const repo1 = new SessionRepo(db1, () => true, 111);
+        const repo2 = new SessionRepo(db2, () => true, 222);
+        const s = repo1.create(input);
+        const now = Date.now();
+        repo1.acquireLock(s.id, now);
+        expect(() => repo2.acquireLock(s.id, now)).toThrow(SessionLockedError);
+        expect(repo2.get(s.id)?.ownerPid).toBe(111);
+        db1.close();
+        db2.close();
+    });
+
+    it('reconcileStale does not clobber a heartbeat that lands after its read', () => {
+        const file = tmpFile();
+        const db1 = openDatabase(file);
+        const db2 = openDatabase(file);
+        const other = new SessionRepo(db2, () => true, 222);
+        // isAlive runs after the stale read and before the update: simulate the owner heartbeating then.
+        const repo = new SessionRepo(db1, () => {
+            other.heartbeat(s.id, Date.now());
+            return false;
+        }, 111);
+        const s = repo.create(input);
+        repo.update(s.id, { ownerPid: 222, heartbeatAt: Date.now() - 31_000 });
+        repo.reconcileStale(Date.now());
+        const got = other.get(s.id);
+        expect(got?.status).toBe('running');
+        expect(got?.ownerPid).toBe(222);
+        db1.close();
+        db2.close();
     });
 });
