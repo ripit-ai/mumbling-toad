@@ -104,6 +104,12 @@ CREATE TABLE redirect_chains (
     PRIMARY KEY (session_id, start_url_id)
 );
 `,
+    // Version 2: queue ordering key (forefront requests get a negative key; others use their id).
+    `
+ALTER TABLE queue ADD COLUMN order_key REAL;
+UPDATE queue SET order_key = id;
+CREATE INDEX queue_session_state_order ON queue (session_id, state, order_key, id);
+`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

@@ -1,0 +1,381 @@
+import { CheerioCrawler, Configuration, Request, log } from 'crawlee';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
+import { Store } from '../storage/store.js';
+import { tmpFile } from '../storage/test-helpers.js';
+import { startFixtureSite, type FixtureSite } from '../test-support/fixture-site.js';
+import { canonicalizeUrl } from '../utils.js';
+import { SqliteRequestManager } from './request-manager.js';
+import type { NewPage } from './types.js';
+
+const BASE = 'https://e.com';
+
+function newSession(store: Store): number {
+    return store.sessions.create({
+        startUrl: BASE,
+        options: DEFAULT_CRAWL_OPTIONS,
+        appVersion: 'test',
+        crawleeVersion: '4.0.0',
+    }).id;
+}
+
+function page(url: string): NewPage {
+    return {
+        url,
+        finalUrl: url,
+        statusCode: 200,
+        fetchStatus: 'ok',
+        errorMessage: null,
+        contentType: 'text/html',
+        responseTimeMs: 1,
+        crawlDepth: 0,
+        title: '',
+        metaDescription: '',
+        h1: '',
+        wordCount: 0,
+        canonical: '',
+        metaRobots: '',
+        xRobotsTag: '',
+        isIndexable: true,
+        indexabilityReasons: [],
+        redirectUrl: null,
+        redirectType: null,
+        outlinksCount: 0,
+        crawledAt: Date.now(),
+    };
+}
+
+describe('SqliteRequestManager', () => {
+    let store: Store;
+    let sid: number;
+    let rm: SqliteRequestManager;
+
+    function setup(opts?: { lockSecs?: number }) {
+        store = Store.open(':memory:');
+        sid = newSession(store);
+        rm = new SqliteRequestManager(store, sid, opts);
+    }
+
+    afterEach(() => store?.close());
+
+    it('fetches in FIFO order', async () => {
+        setup();
+        await rm.addRequest({ url: `${BASE}/1` });
+        await rm.addRequest({ url: `${BASE}/2` });
+        await rm.addRequest({ url: `${BASE}/3` });
+        expect((await rm.fetchNextRequest())?.url).toBe(`${BASE}/1`);
+        expect((await rm.fetchNextRequest())?.url).toBe(`${BASE}/2`);
+        expect((await rm.fetchNextRequest())?.url).toBe(`${BASE}/3`);
+        expect(await rm.fetchNextRequest()).toBeNull();
+    });
+
+    it('reports duplicates as already present', async () => {
+        setup();
+        const first = await rm.addRequest({ url: `${BASE}/a` });
+        const second = await rm.addRequest({ url: `${BASE}/a#frag` });
+        expect(first.wasAlreadyPresent).toBe(false);
+        expect(second.wasAlreadyPresent).toBe(true);
+        expect(second.requestId).toBe(first.requestId);
+        expect(second.uniqueKey).toBe(canonicalizeUrl(`${BASE}/a`));
+        expect(await rm.getTotalCount()).toBe(1);
+    });
+
+    it('treats /a and /a/ as distinct (canonicalizeUrl keys, also for Request instances)', async () => {
+        setup();
+        await rm.addRequest(new Request({ url: `${BASE}/a` }));
+        const res = await rm.addRequestsBatched([new Request({ url: `${BASE}/a/` }), `${BASE}/a`]);
+        expect(res.addedRequests.map((r) => r.wasAlreadyPresent)).toEqual([false, true]);
+        expect(await rm.getTotalCount()).toBe(2);
+    });
+
+    it('keeps an explicit uniqueKey', async () => {
+        setup();
+        await rm.addRequest({ url: `${BASE}/x`, uniqueKey: 'custom' });
+        const r = await rm.fetchNextRequest();
+        expect(r?.uniqueKey).toBe('custom');
+    });
+
+    it('serves forefront requests first', async () => {
+        setup();
+        await rm.addRequest({ url: `${BASE}/1` });
+        await rm.addRequest({ url: `${BASE}/2` }, { forefront: true });
+        await rm.addRequest({ url: `${BASE}/3` }, { forefront: true });
+        const urls = [];
+        for await (const r of rm) urls.push(r.url);
+        expect(urls).toEqual([`${BASE}/3`, `${BASE}/2`, `${BASE}/1`]);
+    });
+
+    it('re-serves a fetched but unhandled request once its lock expires', async () => {
+        setup({ lockSecs: 0 });
+        await rm.addRequest({ url: `${BASE}/1` });
+        const a = await rm.fetchNextRequest();
+        await new Promise((r) => setTimeout(r, 5));
+        const b = await rm.fetchNextRequest();
+        expect(b?.url).toBe(a?.url);
+        expect(b?.id).toBe(a?.id);
+    });
+
+    it('does not re-serve a request whose handled mark is still buffered', async () => {
+        setup({ lockSecs: 0 });
+        await rm.addRequest({ url: `${BASE}/1` });
+        const a = (await rm.fetchNextRequest())!;
+        await rm.markRequestAsHandled(a);
+        expect(store.buffer.pending).toBe(1);
+        await new Promise((r) => setTimeout(r, 5));
+        expect(await rm.fetchNextRequest()).toBeNull();
+    });
+
+    it('does not re-serve a locked request', async () => {
+        setup();
+        await rm.addRequest({ url: `${BASE}/1` });
+        await rm.fetchNextRequest();
+        expect(await rm.fetchNextRequest()).toBeNull();
+    });
+
+    it('reclaimRequest preserves retryCount and other state', async () => {
+        setup();
+        await rm.addRequest({ url: `${BASE}/1`, userData: { k: 1 } });
+        const r = (await rm.fetchNextRequest())!;
+        r.retryCount = 2;
+        r.errorMessages.push('nope');
+        const info = await rm.reclaimRequest(r);
+        expect(info?.requestId).toBe(r.id);
+        const again = (await rm.fetchNextRequest())!;
+        expect(again.retryCount).toBe(2);
+        expect(again.errorMessages).toEqual(['nope']);
+        expect(again.userData).toMatchObject({ k: 1 });
+    });
+
+    it('reclaimRequest with forefront puts it ahead of older requests', async () => {
+        setup();
+        await rm.addRequest({ url: `${BASE}/1` });
+        await rm.addRequest({ url: `${BASE}/2` });
+        const r1 = (await rm.fetchNextRequest())!;
+        await rm.reclaimRequest(r1); // back of its original slot: still first
+        const again = (await rm.fetchNextRequest())!;
+        expect(again.url).toBe(`${BASE}/1`);
+        const r2 = (await rm.fetchNextRequest())!;
+        expect(r2.url).toBe(`${BASE}/2`);
+        await rm.reclaimRequest(r2, { forefront: true });
+        await rm.reclaimRequest(again);
+        expect((await rm.fetchNextRequest())?.url).toBe(`${BASE}/2`);
+    });
+
+    it('resetInProgress returns the number of in-progress rows reset', async () => {
+        setup();
+        await rm.addRequest({ url: `${BASE}/1` });
+        await rm.addRequest({ url: `${BASE}/2` });
+        await rm.fetchNextRequest();
+        expect(rm.resetInProgress()).toBe(1);
+        expect((await rm.fetchNextRequest())?.url).toBe(`${BASE}/1`);
+    });
+
+    it('reports counts after mixed operations', async () => {
+        setup();
+        await rm.addRequestsBatched([`${BASE}/1`, `${BASE}/2`, `${BASE}/3`, `${BASE}/4`, `${BASE}/1`]);
+        const a = (await rm.fetchNextRequest())!;
+        const b = (await rm.fetchNextRequest())!;
+        await rm.markRequestAsHandled(a); // buffered
+        await rm.reclaimRequest(b);
+        expect(await rm.getTotalCount()).toBe(4);
+        expect(await rm.getHandledCount()).toBe(1);
+        expect(await rm.getPendingCount()).toBe(3);
+        store.buffer.flush();
+        expect(await rm.getHandledCount()).toBe(1);
+        expect(await rm.getPendingCount()).toBe(3);
+    });
+
+    it('markRequestAsHandled goes through the write buffer', async () => {
+        setup();
+        await rm.addRequest({ url: `${BASE}/1` });
+        const r = (await rm.fetchNextRequest())!;
+        await rm.markRequestAsHandled(r);
+        const state = () =>
+            (store.db.prepare('SELECT state FROM queue WHERE session_id = ?').get(sid) as { state: string }).state;
+        expect(state()).toBe('in-progress');
+        store.buffer.flush();
+        expect(state()).toBe('handled');
+    });
+
+    it('checkReadiness: ready, then waiting while in progress, then finished after handled marks', async () => {
+        setup();
+        expect(await rm.checkReadiness()).toEqual({ status: 'finished' });
+        await rm.addRequest({ url: `${BASE}/1` });
+        expect(await rm.checkReadiness()).toEqual({ status: 'ready' });
+        const r = (await rm.fetchNextRequest())!;
+        expect((await rm.checkReadiness()).status).toBe('waiting');
+        await rm.markRequestAsHandled(r);
+        expect(store.buffer.pending).toBe(1);
+        expect(await rm.checkReadiness()).toEqual({ status: 'finished' });
+        expect(store.buffer.pending).toBe(0); // flushed first
+    });
+
+    it('addRequestsBatched honours maxNewRequests and reports the rest as over limit', async () => {
+        setup();
+        await rm.addRequest({ url: `${BASE}/1` });
+        const res = await rm.addRequestsBatched([`${BASE}/1`, `${BASE}/2`, `${BASE}/3`, `${BASE}/4`], {
+            maxNewRequests: 2,
+            waitForAllRequestsToBeAdded: true,
+        });
+        expect(res.addedRequests.filter((r) => !r.wasAlreadyPresent)).toHaveLength(2);
+        expect(res.requestsOverLimit).toEqual([{ url: `${BASE}/4` }]);
+        expect(await rm.getTotalCount()).toBe(3);
+        expect(await res.waitForAllRequestsToBeAdded).toEqual([]);
+    });
+
+    it('purge removes every queue row of the session', async () => {
+        setup();
+        await rm.addRequestsBatched([`${BASE}/1`, `${BASE}/2`]);
+        await rm.purge();
+        expect(await rm.getTotalCount()).toBe(0);
+    });
+
+    it('recordPacingSignal is unsupported', () => {
+        setup();
+        expect(rm.recordPacingSignal({ reason: 'rateLimited', url: BASE })).toBe(false);
+    });
+});
+
+describe('SqliteRequestManager crawl resume (integration)', () => {
+    const PAGES = 30;
+    let site: FixtureSite;
+
+    beforeAll(() => {
+        log.setLevel(log.LEVELS.OFF);
+    });
+
+    afterEach(async () => {
+        await site?.close();
+    });
+
+    /** Proxy recording every member crawlee touches on the manager. */
+    function spy(target: SqliteRequestManager, seen: Set<string>): SqliteRequestManager {
+        return new Proxy(target, {
+            get(t, prop) {
+                seen.add(String(prop));
+                const v = Reflect.get(t, prop, t) as unknown;
+                return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+            },
+            has(t, prop) {
+                seen.add(`in:${String(prop)}`);
+                return Reflect.has(t, prop);
+            },
+        });
+    }
+
+    function crawler(
+        store: Store,
+        sessionId: number,
+        requestManager: SqliteRequestManager,
+        opts: { maxRequestsPerCrawl?: number; maxConcurrency?: number; flushBeforePath?: string },
+    ) {
+        return new CheerioCrawler({
+            requestManager,
+            maxRequestsPerCrawl: opts.maxRequestsPerCrawl,
+            maxConcurrency: opts.maxConcurrency,
+            maxRequestRetries: 1,
+            configuration: new Configuration({ persistStorage: false }),
+            requestHandler: async ({ request, enqueueLinks }) => {
+                const url = canonicalizeUrl(request.url);
+                if (opts.flushBeforePath && new URL(url).pathname === opts.flushBeforePath) {
+                    store.buffer.flush();
+                }
+                store.buffer.enqueue(() => store.pages.upsert(sessionId, page(url)));
+                await enqueueLinks();
+            },
+        });
+    }
+
+    it('resumes after a simulated kill with unflushed handled marks', async () => {
+        const routes: Record<string, { body: string }> = {};
+        for (let i = 1; i <= PAGES; i++) {
+            const links = [i + 1, i + 2, i + 3]
+                .filter((n) => n <= PAGES)
+                .map((n) => `<a href="/p${n}">p${n}</a>`)
+                .join(' ');
+            routes[`/p${i}`] = { body: `<html><head><title>p${i}</title></head><body>${links}</body></html>` };
+        }
+        // /p20 fails once with a 500, so crawlee's retry path (reclaimRequest) runs in the resumed crawl.
+        const p20 = routes['/p20']!;
+        let p20Hits = 0;
+        site = await startFixtureSite({
+            ...routes,
+            '/p20': () => (++p20Hits === 1 ? { status: 500, body: 'boom' } : p20),
+        });
+        const path = tmpFile();
+        const seen = new Set<string>();
+
+        // Run 1: limited, buffer timer never fires; one explicit flush commits p1..p4 (pages + handled marks).
+        const store1 = Store.open(path);
+        const sessionId = newSession(store1);
+        const rm1 = new SqliteRequestManager(store1, sessionId);
+        await rm1.addRequest({ url: `${site.url}/p1` });
+        await crawler(store1, sessionId, spy(rm1, seen), {
+            maxRequestsPerCrawl: 10,
+            maxConcurrency: 1,
+            flushBeforePath: '/p5',
+        }).run();
+
+        // Simulated kill: stop the timer, do NOT flush, abandon store1 (no close()).
+        store1.buffer.stop();
+        expect(store1.buffer.pending).toBeGreaterThan(0);
+
+        // Run 2: fresh connection on the same file.
+        const store2 = Store.open(path);
+        try {
+            const committedPages = store2.db
+                .prepare('SELECT COUNT(*) AS n FROM pages WHERE session_id = ?')
+                .get(sessionId) as { n: number };
+            expect(committedPages.n).toBe(4);
+            const rm2 = new SqliteRequestManager(store2, sessionId);
+            expect(await rm2.getHandledCount()).toBe(4);
+            expect(rm2.resetInProgress()).toBeGreaterThan(0); // in-flight / unflushed-handled URLs come back
+
+            store2.buffer.start();
+            await crawler(store2, sessionId, spy(rm2, seen), {}).run();
+            store2.buffer.stop();
+            store2.buffer.flush();
+
+            const pages = store2.db
+                .prepare('SELECT COUNT(*) AS n, COUNT(DISTINCT url_id) AS d FROM pages WHERE session_id = ?')
+                .get(sessionId) as { n: number; d: number };
+            expect(pages.n).toBe(PAGES);
+            expect(pages.d).toBe(PAGES);
+            expect(await rm2.getHandledCount()).toBe(PAGES);
+            expect(await rm2.checkReadiness()).toEqual({ status: 'finished' });
+
+            expect(p20Hits).toBe(2);
+            // p10 was handled in run 1 but its mark was never flushed, so it is crawled again.
+            expect(site.requests.filter((r) => r.path === '/p10')).toHaveLength(2);
+            expect(site.requests.filter((r) => r.path === '/p4')).toHaveLength(1);
+            const requested = new Set(site.requests.map((r) => r.path));
+            for (let i = 1; i <= PAGES; i++) expect(requested.has(`/p${i}`)).toBe(true);
+
+            // 'then' is only a thenable probe from awaiting a value that may be the manager, not a member call.
+            const members = [...seen].filter((m) => !m.startsWith('in:') && m !== 'then').sort();
+            const interfaceMembers = new Set([
+                'fetchNextRequest',
+                'markRequestAsHandled',
+                'reclaimRequest',
+                'addRequest',
+                'addRequestsBatched',
+                'getTotalCount',
+                'getPendingCount',
+                'getHandledCount',
+                'checkReadiness',
+                'Symbol(Symbol.asyncIterator)',
+                'recordPacingSignal',
+                'purge',
+                'setExpectedRequestProcessingTime',
+                'extendRequestProcessingTime',
+                'toTandem',
+            ]);
+            console.info(`[request-manager] crawlee touched: ${members.join(', ')}`);
+            console.info(`[request-manager] crawlee probed (in): ${[...seen].filter((m) => m.startsWith('in:')).join(', ')}`);
+            expect(members.filter((m) => !interfaceMembers.has(m))).toEqual([]);
+        } finally {
+            store2.close();
+            store1.db.close(); // abandoned handle; its buffer was never flushed
+        }
+    }, 30_000);
+});

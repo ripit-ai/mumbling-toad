@@ -2,13 +2,13 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
-import { openDatabase, SchemaError } from './db.js';
+import { MIGRATIONS, openDatabase, SchemaError } from './db.js';
 import { tmpDir, tmpFile } from './test-helpers.js';
 
 describe('openDatabase', () => {
-    it('creates schema at version 1 with WAL', () => {
+    it('creates schema at version 2 with WAL', () => {
         const db = openDatabase(tmpFile());
-        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 1 });
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 2 });
         expect(db.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' });
         expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1 });
         const tables = db
@@ -23,7 +23,7 @@ describe('openDatabase', () => {
 
     it('supports in-memory databases', () => {
         const db = openDatabase(':memory:');
-        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 1 });
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 2 });
         db.close();
     });
 
@@ -63,6 +63,26 @@ describe('openDatabase', () => {
         expect(() => openDatabase(p)).toThrow(SchemaError);
         expect(() => openDatabase(p)).toThrow(/is not a MumblingToad database/);
         expect(readFileSync(p, 'utf8')).toBe('hello'.repeat(100));
+    });
+
+    it('migrates a version 1 database to version 2, backfilling queue.order_key', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        raw.exec(MIGRATIONS[0] as string);
+        raw.exec('PRAGMA user_version = 1');
+        raw.exec(
+            `INSERT INTO sessions (id, start_url, options_json, status, created_at, updated_at)
+             VALUES (1, 'https://a.test/', '{}', 'running', 0, 0)`,
+        );
+        raw.exec(
+            `INSERT INTO queue (session_id, id, unique_key, url, request_json, state)
+             VALUES (1, 7, 'k', 'https://a.test/', '{}', 'pending')`,
+        );
+        raw.close();
+        const db = openDatabase(p);
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 2 });
+        expect(db.prepare('SELECT order_key FROM queue').get()).toEqual({ order_key: 7 });
+        db.close();
     });
 
     it('cascades session delete', () => {
