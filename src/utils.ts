@@ -67,3 +67,12 @@ export function validateUrl(input: string): { valid: boolean; error?: string } {
     return { valid: false, error: "Please enter a valid domain or URL" };
   }
 }
+
+/**
+ * Make a string safe to print to a terminal: replaces C0, DEL and C1 control characters with U+FFFD,
+ * so values read from a (possibly crafted) database can't carry ANSI/OSC escape sequences.
+ */
+export function sanitizeForTerminal(s: string): string {
+  // eslint-disable-next-line no-control-regex
+  return s.replace(/[\u0000-\u001f\u007f-\u009f]/g, '�');
+}

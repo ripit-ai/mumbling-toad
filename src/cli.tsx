@@ -9,7 +9,7 @@ import { parseDebugLevel, type DebugLevel } from './debug-logger.js';
 import { Store } from './storage/store.js';
 import { SessionLockedError } from './storage/sessions.js';
 import { defaultDbPath } from './storage/paths.js';
-import { validateUrl } from './utils.js';
+import { sanitizeForTerminal, validateUrl } from './utils.js';
 import { resolveLaunch, UsageError, type LaunchPlan } from './sessions/launch.js';
 import {
 	hasPendingWork,
@@ -165,7 +165,7 @@ try {
 		if (!session) exitWith(1, notFound(plan.id));
 		if (!plan.yes) {
 			const pages = store.pages.count(plan.id);
-			const ok = await confirm(`Delete session ${plan.id} (${session.startUrl}, ${pages} pages)? [y/N] `);
+			const ok = await confirm(`Delete session ${plan.id} (${sanitizeForTerminal(String(session.startUrl))}, ${pages} pages)? [y/N] `);
 			if (!ok) exitWith(0, 'Not deleted.');
 		}
 		// Refuses a session another live process is crawling; the lock goes away with the row.
@@ -183,7 +183,7 @@ try {
 			plan = { kind: 'open', id };
 		} else if (store.pages.countFetched(id) >= session.options.maxPages) {
 			// Nothing could be fetched under the stored max pages (raising it comes with the Options step).
-			console.log(`Session ${id} has reached its max pages (${session.options.maxPages}); opening read-only.`);
+			console.log(`Session ${id} has reached its max pages (${sanitizeForTerminal(String(session.options.maxPages))}); opening read-only.`);
 			plan = { kind: 'open', id };
 		} else {
 			prepareResume(store, id);

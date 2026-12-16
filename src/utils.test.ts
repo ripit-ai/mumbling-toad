@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeUrl, validateUrl, canonicalizeUrl } from './utils.js';
+import { normalizeUrl, validateUrl, canonicalizeUrl, sanitizeForTerminal } from './utils.js';
 
 describe('canonicalizeUrl', () => {
   it('keeps trailing slash distinct', () => {
@@ -227,5 +227,17 @@ describe('credentials in URLs', () => {
     for (const url of cases) {
       expect(validateUrl(url)).toEqual({ valid: false, error: 'Credentials in URLs are not supported' });
     }
+  });
+});
+
+describe('sanitizeForTerminal', () => {
+  it('replaces C0, DEL and C1 control characters with U+FFFD', () => {
+    expect(sanitizeForTerminal('a\u001b]0;evil\u0007b')).toBe('a�]0;evil�b');
+    expect(sanitizeForTerminal('\u0000\u001f\u007f\u0080\u009b\u009f')).toBe('�'.repeat(6));
+    expect(sanitizeForTerminal('line\nbreak\ttab\r')).toBe('line�break�tab�');
+  });
+
+  it('leaves ordinary text, including non-ASCII, unchanged', () => {
+    expect(sanitizeForTerminal('https://exämple.test/path?q=1 ünïcode ✓')).toBe('https://exämple.test/path?q=1 ünïcode ✓');
   });
 });

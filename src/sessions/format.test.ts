@@ -51,4 +51,16 @@ describe('formatSessionList', () => {
         const out = formatSessionList([rec(1)], new Map(), new Map());
         expect(out.split('\n')[1]).toMatch(/\s0\s+0$/);
     });
+
+    it('neutralizes terminal escape sequences in stored values', () => {
+        const out = formatSessionList(
+            [rec(1, { startUrl: 'https://e.test/\u001b]0;evil\u0007', status: 'stopped\u001b[31m' as never })],
+            new Map(),
+            new Map(),
+        );
+        expect(out).not.toContain('\u001b');
+        expect(out).not.toContain('\u0007');
+        expect(out).toContain('https://e.test/\uFFFD]0;evil\uFFFD');
+        expect(out).toContain('stopped\uFFFD[31m');
+    });
 });

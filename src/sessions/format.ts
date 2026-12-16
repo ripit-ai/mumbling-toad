@@ -1,4 +1,5 @@
 import type { SessionRecord } from '../storage/sessions.js';
+import { sanitizeForTerminal } from '../utils.js';
 
 function pad2(n: number): string {
     return String(n).padStart(2, '0');
@@ -15,7 +16,10 @@ const HEADERS = ['ID', 'STATUS', 'START URL', 'STARTED', 'ENDED', 'PAGES', 'QUEU
 /** Numeric columns are right-aligned. */
 const RIGHT = new Set([0, 5, 6]);
 
-/** Plain-text, column-aligned session list for `--sessions`: a header plus one line per session. */
+/**
+ * Plain-text, column-aligned session list for `--sessions`: a header plus one line per session.
+ * Stored strings are sanitized: the database may come from someone else.
+ */
 export function formatSessionList(
     sessions: SessionRecord[],
     pageCounts: Map<number, number>,
@@ -23,8 +27,8 @@ export function formatSessionList(
 ): string {
     const rows = sessions.map((s) => [
         String(s.id),
-        s.status,
-        s.startUrl,
+        sanitizeForTerminal(String(s.status)),
+        sanitizeForTerminal(String(s.startUrl)),
         formatTimestamp(s.startedAt),
         formatTimestamp(s.endedAt),
         String(pageCounts.get(s.id) ?? 0),
