@@ -15,7 +15,7 @@ import { DEFAULT_CRAWL_OPTIONS } from './constants.js';
 import type { Store } from './storage/store.js';
 import { rebuildStats } from './storage/stats.js';
 import type { LaunchPlan } from './sessions/launch.js';
-import { countPending, createSession, prepareResume, prepareRestart } from './sessions/lifecycle.js';
+import { countPending, createSession, prepareResume, prepareRestart, recoverFailedStart } from './sessions/lifecycle.js';
 import { normalizeUrl } from './utils.js';
 import { exportResults } from './export/index.js';
 import { ConsoleMessage, startCapture, stopCapture } from './console-capture.js';
@@ -197,6 +197,19 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
       setSessionId(session.id);
       return;
     }
+    // The crawl could not start (or its setup failed): report it, leave the crawling state and make
+    // sure the session row isn't left `running`.
+    const startFailed = (engine: CrawlEngine | null, err: unknown) => {
+      if (engineRef.current === engine) engineRef.current = null;
+      onCrawlError(recoverFailedStart(store, sessionId, err));
+      setIsPaused(false);
+      try {
+        setStats(rebuildStats(store, sessionId, countPending(store, sessionId)));
+      } catch {
+        // Keep the stats shown so far (e.g. the session row is gone).
+      }
+      setState('finished');
+    };
     try {
       engineRef.current = new CrawlEngine(
         store,
@@ -231,11 +244,10 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
         }
       );
 
-      engineRef.current.start(startMode).catch((err: unknown) => {
-        onCrawlError(err instanceof Error ? err : new Error(String(err)));
-      });
+      const engine = engineRef.current;
+      engine.start(startMode).catch((err: unknown) => startFailed(engine, err));
     } catch (err) {
-      onCrawlError(err instanceof Error ? err : new Error(String(err)));
+      startFailed(engineRef.current, err);
     }
 
     // Cleanup on unmount

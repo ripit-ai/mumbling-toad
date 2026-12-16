@@ -4,12 +4,14 @@ import { Store } from '../storage/store.js';
 import { tmpFile } from '../storage/test-helpers.js';
 import { makeSession, seedPages } from '../test-support/pages.js';
 import { SqliteRequestManager } from '../crawler/request-manager.js';
+import { CrawlEngine } from '../crawler/engine.js';
 import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
 import {
     countPending,
     createSession,
     hasPendingWork,
     prepareRestart,
+    recoverFailedStart,
     prepareResume,
     type RuntimeOverrides,
 } from './lifecycle.js';
@@ -144,6 +146,54 @@ describe('session lifecycle', () => {
         expect(ok.status).toBe('running');
         expect(queueStates(store, sid)).toEqual({ pending: 1 });
         expect(store.pages.count(sid)).toBe(0);
+    });
+
+    it('recoverFailedStart marks a running session this process left unowned as stopped', () => {
+        const sid = makeSession(store, 'https://e.com/'); // created 'running', no lock (engine never started)
+        const err = recoverFailedStart(store, sid, new Error('boom'));
+        expect(err.message).toBe('boom');
+        const s = store.sessions.get(sid)!;
+        expect(s.status).toBe('stopped');
+        expect(s.ownerPid).toBeNull();
+    });
+
+    it('recoverFailedStart releases a lock this process holds and stops the session', () => {
+        const sid = makeSession(store, 'https://e.com/');
+        store.sessions.acquireLock(sid);
+        recoverFailedStart(store, sid, 'not an error');
+        const s = store.sessions.get(sid)!;
+        expect(s.status).toBe('stopped');
+        expect(s.ownerPid).toBeNull();
+        expect(s.heartbeatAt).toBeNull();
+    });
+
+    it('recoverFailedStart leaves a session another live process won the lock race for', async () => {
+        const sid = makeSession(store, 'https://e.com/');
+        const otherPid = process.ppid; // alive
+        const now = Date.now();
+        store.db.prepare('UPDATE sessions SET owner_pid = ?, heartbeat_at = ? WHERE id = ?').run(otherPid, now, sid);
+        // The engine's start() rejects because acquireLock loses the race.
+        const engine = new CrawlEngine(store, sid, {
+            onPagesWritten: () => {},
+            onStatsUpdate: () => {},
+            onCrawlComplete: () => {},
+            onCrawlError: () => {},
+        });
+        const failure = await engine.start('new').then(() => undefined, (e: unknown) => e);
+        expect(failure).toBeInstanceOf(SessionLockedError);
+        const err = recoverFailedStart(store, sid, failure);
+        expect(err).toBe(failure);
+        const s = store.sessions.get(sid)!;
+        expect(s.status).toBe('running');
+        expect(s.ownerPid).toBe(otherPid);
+        expect(s.heartbeatAt).toBe(now);
+    });
+
+    it('recoverFailedStart leaves sessions that are not running alone', () => {
+        const sid = makeSession(store, 'https://e.com/');
+        store.sessions.update(sid, { status: 'finished' });
+        recoverFailedStart(store, sid, new Error('x'));
+        expect(store.sessions.get(sid)!.status).toBe('finished');
     });
 
     it('prepareRestart persists runtime overrides but never scope options', () => {

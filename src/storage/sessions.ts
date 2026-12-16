@@ -190,6 +190,20 @@ export class SessionRepo {
             .run(Date.now(), id, this.pid);
     }
 
+    /**
+     * Mark a `running` session `stopped` and clear its lock, but only if no other process owns it (its
+     * owner is this process or nobody). Returns whether it changed. Used when a crawl failed to start.
+     */
+    stopIfUnowned(id: number): boolean {
+        const { changes } = this.db
+            .prepare(
+                `UPDATE sessions SET status = 'stopped', owner_pid = NULL, heartbeat_at = NULL, updated_at = ?
+                 WHERE id = ? AND status = 'running' AND (owner_pid IS NULL OR owner_pid = ?)`,
+            )
+            .run(Date.now(), id, this.pid);
+        return Number(changes) > 0;
+    }
+
     reconcileStale(now: number = Date.now()): void {
         const rows = this.db
             .prepare(

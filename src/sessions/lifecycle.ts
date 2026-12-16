@@ -130,6 +130,20 @@ export function prepareRestart(store: Store, id: number, overrides: RuntimeOverr
     return requireSession(store, id);
 }
 
+/**
+ * A crawl failed to start (e.g. `CrawlEngine.start()` lost the lock race): make sure the session row
+ * isn't left `running` — mark it `stopped` and release the lock, unless another process owns it.
+ * Returns the failure as an Error for reporting.
+ */
+export function recoverFailedStart(store: Store, id: number, failure: unknown): Error {
+    try {
+        store.sessions.stopIfUnowned(id);
+    } catch {
+        // Best effort: a session this process left running is reconciled as interrupted later.
+    }
+    return failure instanceof Error ? failure : new Error(String(failure));
+}
+
 /** Queue rows still to crawl (pending or in-progress) for one session. */
 export function countPending(store: Store, id: number): number {
     return (
