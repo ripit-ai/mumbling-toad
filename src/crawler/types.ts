@@ -46,6 +46,9 @@ export interface PageData {
   canonical: string;
 }
 
+/** Lifecycle status of a persisted crawl session. */
+export type SessionStatus = 'running' | 'paused' | 'interrupted' | 'stopped' | 'finished';
+
 /**
  * Real-time crawl statistics tracking the overall crawl progress.
  */
