@@ -84,17 +84,18 @@ export interface ColumnDefinition {
   priority: number;
 }
 
-/** Table column definitions (11 columns, ordered by priority for horizontal scrolling) */
+/** Table column definitions (12 columns, ordered by priority for horizontal scrolling) */
 export const COLUMN_DEFINITIONS: ColumnDefinition[] = [
   { key: "url", label: "URL", minWidth: 35, priority: 1 },
   { key: "statusCode", label: "Status", minWidth: 8, priority: 2 },
   { key: "title", label: "Title", minWidth: 25, priority: 3 },
   { key: "isIndexable", label: "Indexable", minWidth: 11, priority: 4 },
-  { key: "canonical", label: "Canonical", minWidth: 20, priority: 5 },
-  { key: "responseTimeMs", label: "Time (ms)", minWidth: 11, priority: 6 },
-  { key: "h1", label: "H1", minWidth: 20, priority: 7 },
-  { key: "wordCount", label: "Words", minWidth: 9, priority: 8 },
-  { key: "metaDescription", label: "Meta Desc", minWidth: 20, priority: 9 },
-  { key: "contentType", label: "Content Type", minWidth: 14, priority: 10 },
-  { key: "crawlDepth", label: "Depth", minWidth: 7, priority: 11 },
+  { key: "redirectUrl", label: "Redirect To", minWidth: 20, priority: 5 },
+  { key: "canonical", label: "Canonical", minWidth: 20, priority: 6 },
+  { key: "responseTimeMs", label: "Time (ms)", minWidth: 11, priority: 7 },
+  { key: "h1", label: "H1", minWidth: 20, priority: 8 },
+  { key: "wordCount", label: "Words", minWidth: 9, priority: 9 },
+  { key: "metaDescription", label: "Meta Desc", minWidth: 20, priority: 10 },
+  { key: "contentType", label: "Content Type", minWidth: 14, priority: 11 },
+  { key: "crawlDepth", label: "Depth", minWidth: 7, priority: 12 },
 ];

@@ -5,13 +5,17 @@
  * write buffer, and the crawl frontier lives in the session's `queue` table (SqliteRequestManager).
  */
 
-import { CheerioCrawler, Configuration, log } from 'crawlee';
+import { CheerioCrawler, Configuration, SessionPool, log, type CheerioCrawlingContext } from 'crawlee';
 import { createTuiLogger, debugLevelToCrawlee } from './tui-logger.js';
-import type { OnStatsUpdate, OnCrawlComplete, OnCrawlError, CrawlOptions, CrawlStats, NewPage } from './types.js';
-import { runExtractors, getContentType } from './extractors/index.js';
+import type {
+  OnStatsUpdate, OnCrawlComplete, OnCrawlError, CrawlOptions, CrawlStats, NewPage, RedirectType,
+} from './types.js';
+import { runExtractors } from './extractors/index.js';
 import { deriveIndexability } from './indexability.js';
 import { SqliteRequestManager } from './request-manager.js';
-import { createScope, isInternal, passesPatterns, type Scope } from './scope.js';
+import { addScopeHost, createScope, isInternal, passesPatterns, type Scope } from './scope.js';
+import { ManualRedirectHttpClient, originalContentType } from './http-client.js';
+import { decideResponse } from './handle-response.js';
 import { canonicalizeUrl, normalizeUrl } from '../utils.js';
 import { HEARTBEAT_INTERVAL_MS } from '../storage/sessions.js';
 import { rebuildStats } from '../storage/stats.js';
@@ -32,7 +36,7 @@ export interface EngineCallbacks {
 export interface EngineTuning {
   /** Applies to both the navigation and the request handler timeout. Default 30. */
   requestHandlerTimeoutSecs?: number;
-  /** Default: crawlee's default. */
+  /** Default MAX_REQUEST_RETRIES. */
   maxRequestRetries?: number;
   /** Default HEARTBEAT_INTERVAL_MS. */
   heartbeatIntervalMs?: number;
@@ -40,6 +44,16 @@ export interface EngineTuning {
 
 const STATS_UI_INTERVAL_MS = 500;
 const STATS_PERSIST_INTERVAL_MS = 5_000;
+/** Retries after the first attempt for 5xx, 429 and network errors. */
+const MAX_REQUEST_RETRIES = 2;
+/** 429 and 500–599 reach the request handler, which retries them itself (spec 5.7). */
+const IGNORED_HTTP_ERROR_STATUS_CODES = [429, ...Array.from({ length: 100 }, (_, i) => 500 + i)];
+const REDIRECT_TYPES = new Set(['301', '302', '303', '307', '308']);
+
+type Context = CheerioCrawlingContext;
+/** The row fields every handler path shares. */
+type RowBase = Pick<NewPage, 'url' | 'finalUrl' | 'statusCode' | 'errorMessage' | 'responseTimeMs' | 'crawlDepth' |
+  'redirectUrl' | 'redirectType' | 'outlinksCount' | 'crawledAt' | 'contentType'>;
 
 function emptyStats(): CrawlStats {
   return {
@@ -81,7 +95,7 @@ export class CrawlEngine {
   private stats: CrawlStats = emptyStats();
   private readonly options: CrawlOptions;
   private readonly startUrl: string;
-  /** Hosts and include/exclude patterns for this run; Task 4 adds the redirect host here. */
+  /** Hosts and include/exclude patterns for this run; a start URL redirect adds its target host here. */
   readonly scope: Scope;
 
   constructor(
@@ -225,7 +239,7 @@ export class CrawlEngine {
 
     if (mode === 'new') {
       const url = normalizeUrl(this.startUrl);
-      await rm.addRequest({ url, uniqueKey: canonicalizeUrl(url), crawlDepth: 0 });
+      await rm.addRequest({ url, uniqueKey: canonicalizeUrl(url), crawlDepth: 0, userData: { startChain: true } });
     }
 
     const timeoutSecs = this.tuning.requestHandlerTimeoutSecs ?? 30;
@@ -236,8 +250,15 @@ export class CrawlEngine {
       // would drop over-budget links before they reach the queue, losing the frontier for a resume.
       requestHandlerTimeoutSecs: timeoutSecs,
       navigationTimeoutSecs: timeoutSecs,
-      ...(this.tuning.maxRequestRetries !== undefined ? { maxRequestRetries: this.tuning.maxRequestRetries } : {}),
-      additionalMimeTypes: ['application/xml', 'application/json'],
+      maxRequestRetries: this.maxRetries,
+      // Redirects are not followed: every hop becomes a row. Non-HTML and error bodies are not downloaded.
+      httpClient: new ManualRedirectHttpClient(undefined, { userAgent: this.options.userAgent }),
+      // One session, so cookies set by a 3xx reach the redirect target. Never add 429 throttling here
+      // (sameDomainDelaySecs, a throttling request manager): the handler retries 429s itself.
+      sessionPool: new SessionPool({ maxPoolSize: 1 }),
+      // 401/403/429 are rows, not blocked sessions; 429 and 5xx are retried by the handler.
+      blockedStatusCodes: [],
+      ignoreHttpErrorStatusCodes: IGNORED_HTTP_ERROR_STATUS_CODES,
       // Keep crawlee's own state in memory only; nothing is written to ./storage.
       configuration: new Configuration({ persistStorage: false }),
       // Crawlee v4 verifies TLS by default; an SEO crawler should still report
@@ -254,7 +275,6 @@ export class CrawlEngine {
 
       preNavigationHooks: [
         async ({ request }) => {
-          request.headers = { ...request.headers, 'user-agent': this.options.userAgent };
           if (this.options.requestDelayMs > 0) {
             await new Promise(resolve => setTimeout(resolve, this.options.requestDelayMs));
           }
@@ -263,54 +283,7 @@ export class CrawlEngine {
         },
       ],
 
-      requestHandler: async ({ request, response, $, enqueueLinks }) => {
-        const responseTimeMs = Date.now() - (request.userData.startTime as number);
-        const statusCode = response?.status || 200;
-        const contentType = response?.headers.get('content-type') || 'text/html';
-        const isHtml = contentType.includes('text/html') || contentType.includes('application/xhtml');
-        const url = canonicalizeUrl(request.url);
-        const finalUrl = canonicalizeUrl(request.loadedUrl || request.url);
-        const base = {
-          url,
-          finalUrl,
-          statusCode,
-          errorMessage: null,
-          responseTimeMs,
-          crawlDepth: request.crawlDepth ?? 0,
-          redirectUrl: null,
-          redirectType: null,
-          outlinksCount: null,
-          crawledAt: Date.now(),
-        };
-
-        let page: NewPage;
-        if (isHtml && typeof $ === 'function') {
-          const fields = runExtractors({ $, response: response!, url: request.url, finalUrl });
-          const fetchStatus = statusCode >= 400 ? 'http-error' : 'ok';
-          const { isIndexable, reasons } = deriveIndexability({ fields, statusCode, fetchStatus, finalUrl });
-          page = {
-            ...base,
-            ...fields,
-            fetchStatus,
-            contentType: getContentType(response!),
-            isIndexable,
-            indexabilityReasons: reasons,
-          };
-
-          await enqueueLinks({
-            strategy: 'all',
-            transformRequestFunction: (r) => {
-              const url = canonicalizeUrl(r.url);
-              if (!isInternal(url, this.scope) || !passesPatterns(url, this.scope)) return false;
-              return { ...r, uniqueKey: url };
-            },
-          });
-        } else {
-          page = this.nonHtmlPage({ ...base, contentType });
-        }
-
-        this.recordPage(page);
-      },
+      requestHandler: (context) => this.handleResponse(context),
 
       failedRequestHandler: async ({ request }, error) => {
         const errorMessage = error.message;
@@ -326,13 +299,6 @@ export class CrawlEngine {
           outlinksCount: null,
           crawledAt: Date.now(),
         };
-        const mimeMatch = errorMessage.match(/served Content-Type (\S+),.*only .* are allowed/);
-
-        if (mimeMatch) {
-          // Non-HTML responses keep this path for now (crawlee rejects their content type).
-          this.recordPage(this.nonHtmlPage({ ...base, statusCode: 200, errorMessage: null, contentType: mimeMatch[1]! }));
-          return;
-        }
 
         const { reasons } = deriveIndexability({
           fields: { canonical: '', metaRobots: '', xRobotsTag: '' },
@@ -501,18 +467,126 @@ export class CrawlEngine {
 
   // --- internals ----------------------------------------------------------------------------
 
-  private nonHtmlPage(base: Omit<NewPage,
-    'fetchStatus' | 'title' | 'metaDescription' | 'h1' | 'wordCount' | 'canonical' | 'metaRobots' |
-    'xRobotsTag' | 'isIndexable' | 'indexabilityReasons'>): NewPage {
+  /** Effective retries after the first attempt (tests may lower it). */
+  private get maxRetries(): number {
+    return this.tuning.maxRequestRetries ?? MAX_REQUEST_RETRIES;
+  }
+
+  /** The request handler (spec 5.7): one row per response, redirect hops and error responses included. */
+  private async handleResponse(context: Context): Promise<void> {
+    const { request, response, $ } = context;
+    const decision = decideResponse({
+      status: response.status,
+      headers: response.headers,
+      url: request.url,
+      retryCount: request.retryCount,
+      maxRetries: this.maxRetries,
+    });
+    if (decision.kind === 'retry') {
+      if (decision.waitMs > 0) await new Promise((resolve) => setTimeout(resolve, decision.waitMs));
+      // crawlee retries the request (maxRequestRetries); the last attempt is recorded as an error row.
+      throw new Error(`retry ${response.status}`);
+    }
+
+    const url = canonicalizeUrl(request.url);
+    const base: RowBase = {
+      url,
+      // Redirects are not followed, so the response is always for the requested URL.
+      finalUrl: url,
+      statusCode: response.status,
+      errorMessage: null,
+      responseTimeMs: Date.now() - (request.userData.startTime as number),
+      crawlDepth: request.crawlDepth ?? 0,
+      redirectUrl: null,
+      redirectType: null,
+      outlinksCount: null,
+      crawledAt: Date.now(),
+      contentType: originalContentType(response),
+    };
+
+    switch (decision.kind) {
+      case 'redirect': {
+        const type = String(decision.status);
+        this.recordPage(this.fieldlessPage({
+          ...base,
+          redirectUrl: decision.target,
+          redirectType: REDIRECT_TYPES.has(type) ? (type as RedirectType) : null,
+          errorMessage: decision.error ?? null,
+        }, 'redirect'));
+        if (decision.target) await this.followRedirect(context, decision.target);
+        return;
+      }
+      case 'error-row':
+        this.recordPage(this.fieldlessPage(base, 'http-error'));
+        return;
+      case 'non-html':
+        this.recordPage(this.fieldlessPage(base, 'non-html'));
+        return;
+      case 'html': {
+        const { metaRefreshUrl, ...fields } = runExtractors({ $, response, url: request.url, finalUrl: url });
+        const fetchStatus = decision.status >= 400 ? 'http-error' : 'ok';
+        const { isIndexable, reasons } = deriveIndexability({ fields, statusCode: decision.status, fetchStatus, finalUrl: url });
+        this.recordPage({
+          ...base,
+          ...fields,
+          ...(metaRefreshUrl ? { redirectUrl: metaRefreshUrl, redirectType: 'meta-refresh' as const } : {}),
+          fetchStatus,
+          isIndexable,
+          indexabilityReasons: reasons,
+        });
+        if (metaRefreshUrl) await this.followRedirect(context, metaRefreshUrl);
+        await context.enqueueLinks({
+          strategy: 'all',
+          transformRequestFunction: (r) => {
+            const link = canonicalizeUrl(r.url);
+            if (!this.inScope(link)) return false;
+            return { ...r, uniqueKey: link };
+          },
+        });
+        return;
+      }
+    }
+  }
+
+  private inScope(url: string): boolean {
+    return isInternal(url, this.scope) && passesPatterns(url, this.scope);
+  }
+
+  /**
+   * Queue a redirect or meta refresh target, one level deeper (crawlee applies depth and robots.txt).
+   * Off-scope targets stay on the row but are never fetched, except in the start URL's redirect chain,
+   * whose target host becomes part of the scope (spec 5.5a).
+   */
+  private async followRedirect(context: Context, target: string): Promise<void> {
+    const { request } = context;
+    const startChain = request.userData.startChain === true;
+    if (startChain) {
+      const host = new URL(target).hostname.toLowerCase();
+      if (!this.scope.hosts.has(host)) {
+        addScopeHost(this.scope, host);
+        if (!this.lockLost) this.store.sessions.update(this.sessionId, { scopeHost: host });
+      }
+    } else if (!this.inScope(target)) {
+      return;
+    }
+    await context.addRequests([{
+      url: target,
+      uniqueKey: target,
+      userData: { redirectedFrom: request.url, ...(startChain ? { startChain: true } : {}) },
+    }]);
+  }
+
+  /** A row with no extracted fields: redirects, error responses not parsed, non-HTML. */
+  private fieldlessPage(base: RowBase, fetchStatus: 'redirect' | 'http-error' | 'non-html'): NewPage {
     const { reasons } = deriveIndexability({
       fields: { canonical: '', metaRobots: '', xRobotsTag: '' },
       statusCode: base.statusCode,
-      fetchStatus: 'non-html',
+      fetchStatus,
       finalUrl: base.finalUrl,
     });
     return {
       ...base,
-      fetchStatus: 'non-html',
+      fetchStatus,
       title: '',
       metaDescription: '',
       h1: '',
@@ -520,7 +594,7 @@ export class CrawlEngine {
       canonical: '',
       metaRobots: '',
       xRobotsTag: '',
-      isIndexable: false,
+      isIndexable: reasons.length === 0,
       indexabilityReasons: reasons,
     };
   }

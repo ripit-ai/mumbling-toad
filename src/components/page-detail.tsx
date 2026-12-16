@@ -35,6 +35,8 @@ export function buildFields(page: PageData): DetailField[] {
     { label: 'Title', value: page.title || '(empty)' },
     { label: 'H1', value: page.h1 || '(empty)' },
     { label: 'Meta Description', value: page.metaDescription || '(empty)' },
+    { label: 'Redirect To', value: page.redirectUrl ?? '(none)' },
+    { label: 'Redirect Type', value: page.redirectType ?? '(none)' },
     { label: 'Canonical', value: page.canonical || '(none)' },
     { label: 'Indexable', value: page.isIndexable ? 'Yes' : 'No', color: page.isIndexable ? 'green' : 'red' },
     ...page.indexabilityReasons.map((reason, i) => ({

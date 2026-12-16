@@ -243,3 +243,22 @@ describe('runExtractors', () => {
     });
   });
 });
+
+describe('meta refresh extractor', () => {
+  const metaRefresh = (html: string, url = 'https://example.com/dir/page') =>
+    runExtractors({ $: cheerio.load(html), response: fakeResponse(200), url, finalUrl: url }).metaRefreshUrl;
+
+  it("resolves content=\"0; URL='/next'\" to an absolute URL", () => {
+    expect(metaRefresh(`<html><head><meta http-equiv="refresh" content="0; URL='/next'"></head></html>`))
+      .toBe('https://example.com/next');
+  });
+
+  it('matches http-equiv case-insensitively and accepts unquoted, relative urls', () => {
+    expect(metaRefresh(`<meta http-equiv="Refresh" content="5;url=other">`)).toBe('https://example.com/dir/other');
+  });
+
+  it('is null without a tag, or for a refresh with no url', () => {
+    expect(metaRefresh('<html><head><title>x</title></head></html>')).toBeNull();
+    expect(metaRefresh('<meta http-equiv="refresh" content="30">')).toBeNull();
+  });
+});

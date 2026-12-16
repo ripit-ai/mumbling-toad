@@ -34,13 +34,14 @@ function exportAndRead(pages: Parameters<typeof exportToCsv>[0]): string {
 }
 
 describe('CSV_COLUMNS', () => {
-  it("is today's 11 columns (with indexabilityReasons) plus canonical, fetchStatus and crawlDepth", () => {
+  it("is today's 11 columns (with indexabilityReasons) plus canonical, fetchStatus, crawlDepth and redirects", () => {
     expect(CSV_COLUMNS).toEqual([
       'url', 'finalUrl', 'statusCode', 'title',
       'isIndexable', 'indexabilityReasons',
       'metaDescription', 'h1', 'wordCount',
       'responseTimeMs', 'contentType',
       'canonical', 'fetchStatus', 'crawlDepth',
+      'redirectUrl', 'redirectType',
     ]);
   });
 });
@@ -70,6 +71,17 @@ describe('exportToCsv', () => {
     expect(row!['canonical']).toBe('https://example.com/b');
     expect(row!['fetchStatus']).toBe('ok');
     expect(row!['crawlDepth']).toBe('2');
+  });
+
+  it('writes redirectUrl and redirectType, empty when absent', () => {
+    const hop = makePage('https://example.com/old', {
+      statusCode: 301, fetchStatus: 'redirect', redirectUrl: 'https://example.com/new', redirectType: '301',
+    });
+    const [hopRow, plainRow] = parse(exportAndRead([hop, makePage('https://example.com/new')])) as Record<string, string>[];
+    expect(hopRow!['redirectUrl']).toBe('https://example.com/new');
+    expect(hopRow!['redirectType']).toBe('301');
+    expect(plainRow!['redirectUrl']).toBe('');
+    expect(plainRow!['redirectType']).toBe('');
   });
 
   it('writes an empty status code for rows without a response', () => {

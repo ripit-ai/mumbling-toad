@@ -23,26 +23,33 @@ describe("constants", () => {
   });
 
   describe("COLUMN_DEFINITIONS", () => {
-    it("should have exactly 11 column definitions", () => {
-      expect(COLUMN_DEFINITIONS).toHaveLength(11);
+    it("should have exactly 12 column definitions", () => {
+      expect(COLUMN_DEFINITIONS).toHaveLength(12);
     });
 
-    it("should have priorities from 1 to 11 with no gaps", () => {
+    it("should have priorities from 1 to 12 with no gaps", () => {
       const priorities = COLUMN_DEFINITIONS.map((col) => col.priority);
       const sortedPriorities = [...priorities].sort((a, b) => a - b);
-      expect(sortedPriorities).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+      expect(sortedPriorities).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     });
 
     it("should have no duplicate priorities", () => {
       const priorities = COLUMN_DEFINITIONS.map((col) => col.priority);
       const uniquePriorities = new Set(priorities);
-      expect(uniquePriorities.size).toBe(11);
+      expect(uniquePriorities.size).toBe(12);
     });
 
     it("should have unique column keys", () => {
       const keys = COLUMN_DEFINITIONS.map((col) => col.key);
       const uniqueKeys = new Set(keys);
-      expect(uniqueKeys.size).toBe(11);
+      expect(uniqueKeys.size).toBe(12);
+    });
+
+    it("should show Redirect To at priority 5, after Indexable", () => {
+      const col = COLUMN_DEFINITIONS.find((c) => c.key === "redirectUrl");
+      expect(col).toEqual({ key: "redirectUrl", label: "Redirect To", minWidth: 20, priority: 5 });
+      expect(COLUMN_DEFINITIONS.find((c) => c.key === "canonical")?.priority).toBe(6);
+      expect(COLUMN_DEFINITIONS.find((c) => c.key === "crawlDepth")?.priority).toBe(12);
     });
 
     it("should have url as first priority column", () => {
@@ -59,6 +66,7 @@ describe("constants", () => {
         "statusCode",
         "title",
         "isIndexable",
+        "redirectUrl",
         "canonical",
         "responseTimeMs",
         "h1",

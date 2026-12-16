@@ -29,11 +29,11 @@ export function truncateCell(str: string, max: number): string {
 }
 
 /**
- * Text of a free-text cell (url shows its path; other columns their value), sanitized (crawled pages
+ * Text of a free-text cell (url shows its path; other columns their value, null as empty), sanitized (crawled pages
  * can carry ESC/OSC sequences, e.g. a title with `&#27;`) and truncated to `width`.
  */
 export function formatCellText(page: PageData, colKey: string, width: number): string {
-  let text = String(page[colKey as keyof PageData]);
+  let text = String(page[colKey as keyof PageData] ?? '');
   if (colKey === 'url') {
     try {
       const parsed = new URL(text);

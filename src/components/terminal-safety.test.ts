@@ -18,14 +18,17 @@ describe('crawled strings are sanitized before they reach the terminal', () => {
             metaDescription: EVIL,
             canonical: EVIL,
             contentType: EVIL,
+            redirectUrl: EVIL,
         });
-        for (const key of ['title', 'h1', 'metaDescription', 'canonical', 'contentType', 'url']) {
+        for (const key of ['title', 'h1', 'metaDescription', 'canonical', 'contentType', 'url', 'redirectUrl']) {
             const text = formatCellText(page, key, 200);
             expect(text).not.toMatch(ESC_OR_BEL);
         }
         expect(formatCellText(page, 'title', 200)).toBe('Hi�]0;pwned��[2J there');
         expect(formatCellText(makePage('not a url \u001b[31m'), 'url', 200)).not.toMatch(ESC_OR_BEL);
         expect(formatCellText(page, 'title', 5)).toBe('Hi�]…');
+        // A row without a redirect shows an empty cell, not "null".
+        expect(formatCellText(makePage('https://e.com/'), 'redirectUrl', 20)).toBe('');
     });
 
     it('page detail field values', () => {
@@ -40,10 +43,21 @@ describe('crawled strings are sanitized before they reach the terminal', () => {
             errorMessage: EVIL,
             fetchStatus: 'network-error',
             indexabilityReasons: [EVIL],
+            redirectUrl: EVIL,
+            redirectType: 'meta-refresh',
         });
-        for (const field of buildFields(page)) {
+        const fields = buildFields(page);
+        for (const field of fields) {
             expect(field.value, field.label).not.toMatch(ESC_OR_BEL);
         }
+        expect(fields.find((f) => f.label === 'Redirect To')?.value).toBe('Hi�]0;pwned��[2J there');
+        expect(fields.find((f) => f.label === 'Redirect Type')?.value).toBe('meta-refresh');
+    });
+
+    it('page detail shows (none) for a row without a redirect', () => {
+        const fields = buildFields(makePage('https://e.com/'));
+        expect(fields.find((f) => f.label === 'Redirect To')?.value).toBe('(none)');
+        expect(fields.find((f) => f.label === 'Redirect Type')?.value).toBe('(none)');
     });
 
     it('console panel messages', () => {

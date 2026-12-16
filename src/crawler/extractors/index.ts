@@ -9,6 +9,7 @@ import { headingsExtractor } from './headings.js';
 import { wordCountExtractor } from './word-count.js';
 import { canonicalExtractor } from './canonical.js';
 import { directivesExtractor } from './directives.js';
+import { metaRefreshExtractor } from './meta-refresh.js';
 
 export interface ExtractContext {
   $: CheerioAPI;
@@ -30,6 +31,8 @@ export interface ExtractedFields {
   canonical: string;
   metaRobots: string;
   xRobotsTag: string;
+  /** Absolute target of `<meta http-equiv="refresh" content="N; url=...">`, or null. */
+  metaRefreshUrl: string | null;
 }
 
 export const EXTRACTORS: readonly Extractor<Partial<ExtractedFields>>[] = [
@@ -39,6 +42,7 @@ export const EXTRACTORS: readonly Extractor<Partial<ExtractedFields>>[] = [
   wordCountExtractor,
   canonicalExtractor,
   directivesExtractor,
+  metaRefreshExtractor,
 ];
 
 const DEFAULTS: ExtractedFields = {
@@ -49,6 +53,7 @@ const DEFAULTS: ExtractedFields = {
   canonical: '',
   metaRobots: '',
   xRobotsTag: '',
+  metaRefreshUrl: null,
 };
 
 export function runExtractors(
