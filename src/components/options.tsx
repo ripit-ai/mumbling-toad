@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { CrawlOptions } from '../crawler/types.js';
 import { cyclePreset } from '../crawler/user-agents.js';
+import { PatternListEditor } from './pattern-list-editor.js';
 import { displayOptionValue, editableFields, userAgentLabel, type OptionsMode } from './options-mode.js';
 
 interface OptionsProps {
@@ -14,7 +15,7 @@ interface OptionsProps {
   note?: string;
 }
 
-type FieldType = 'number' | 'boolean' | 'text' | 'disabled';
+type FieldType = 'number' | 'boolean' | 'text' | 'list' | 'disabled';
 
 interface FieldConfig {
   key: keyof CrawlOptions;
@@ -32,6 +33,8 @@ const FIELDS: FieldConfig[] = [
   { key: 'renderJs', label: 'JS Rendering', type: 'disabled', suffix: ' (coming soon)' },
   { key: 'userAgent', label: 'User-Agent', type: 'text' },
   { key: 'robotsUserAgent', label: 'robots.txt User-Agent', type: 'text' },
+  { key: 'include', label: 'Include patterns (regex)', type: 'list' },
+  { key: 'exclude', label: 'Exclude patterns (regex)', type: 'list' },
 ];
 
 const LABEL_WIDTH = 36;
@@ -42,9 +45,10 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [isEditing, setIsEditing] = useState(false);
   const [editBuffer, setEditBuffer] = useState('');
+  const [listField, setListField] = useState<'include' | 'exclude' | null>(null);
 
   useInput((input, key) => {
-    if (!isActive) return;
+    if (!isActive || listField) return;
 
     if (isEditing) {
       if (key.escape || key.return) {
@@ -99,7 +103,9 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
       if (field) {
         if (field.type === 'disabled' || !editable.includes(field.key)) return;
 
-        if (field.type === 'boolean') {
+        if (field.type === 'list') {
+          setListField(field.key as 'include' | 'exclude');
+        } else if (field.type === 'boolean') {
           setCurrentOptions(prev => ({
             ...prev,
             [field.key]: !prev[field.key]
@@ -110,7 +116,22 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
         }
       }
     }
-  }, { isActive });
+  }, { isActive: isActive && !listField });
+
+  if (listField) {
+    const field = FIELDS.find((f) => f.key === listField)!;
+    return (
+      <PatternListEditor
+        title={field.label}
+        patterns={currentOptions[listField]}
+        isActive={isActive}
+        onClose={(patterns) => {
+          setCurrentOptions((prev) => ({ ...prev, [listField]: patterns }));
+          setListField(null);
+        }}
+      />
+    );
+  }
 
   return (
     <Box 
@@ -151,6 +172,10 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
           let displayValue = displayOptionValue(value);
           if (field.type === 'boolean') {
             displayValue = value ? 'Yes' : 'No';
+          }
+          if (field.type === 'list') {
+            const n = (value as string[]).length;
+            displayValue = `${n} pattern${n === 1 ? '' : 's'}`;
           }
           if (field.type === 'disabled') {
               displayValue = 'No' + (field.suffix || '');

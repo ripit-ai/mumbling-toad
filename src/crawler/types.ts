@@ -73,6 +73,12 @@ export interface CrawlOptions {
 
   /** Token matched against robots.txt `User-agent` groups (default: "MumblingToad") */
   robotsUserAgent: string;
+
+  /** Regex sources (case-insensitive); when non-empty, only matching URLs are crawled (never the start URL) */
+  include: string[];
+
+  /** Regex sources (case-insensitive); matching URLs are skipped (never the start URL) */
+  exclude: string[];
 }
 
 /**

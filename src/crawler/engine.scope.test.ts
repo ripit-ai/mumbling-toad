@@ -152,4 +152,30 @@ describe('CrawlEngine scope options (depth, robots.txt, User-Agent)', () => {
         expect(completed[0]!.blockedByRobots).toBe(1);
         expect(completed[0]!.pagesCrawled).toBe(0);
     }, 15_000);
+
+    describe('include / exclude patterns', () => {
+        function patternSite(): Record<string, FixtureRoute> {
+            return {
+                '/': page('home', ['/blog/a', '/blog/old', '/shop']),
+                '/blog/a': page('a'),
+                '/blog/old': page('old'),
+                '/shop': page('shop'),
+            };
+        }
+        async function run(options: Partial<CrawlOptions>) {
+            site = await startFixtureSite(patternSite());
+            store = Store.open(tmpFile());
+            const sid = makeSession(store, `${site.url}/`, { ...FAST, ...TOAD, respectRobotsTxt: false, ...options });
+            await new CrawlEngine(store, sid, callbacks().cb).start('new');
+            return store.pages.window(sid, 0, 100).map((r) => new URL(r.url).pathname).sort();
+        }
+
+        it('include crawls the start URL (never filtered) and matching links only', async () => {
+            expect(await run({ include: ['/blog/'] })).toEqual(['/', '/blog/a', '/blog/old']);
+        }, 20_000);
+
+        it('exclude skips matching links', async () => {
+            expect(await run({ exclude: ['/blog/old'] })).toEqual(['/', '/blog/a', '/shop']);
+        }, 20_000);
+    });
 });

@@ -68,6 +68,8 @@ export const DEFAULT_CRAWL_OPTIONS: CrawlOptions = {
   renderJs: false,
   userAgent: "MumblingToad SEO Crawler/1.0",
   robotsUserAgent: "MumblingToad",
+  include: [],
+  exclude: [],
 };
 
 /**

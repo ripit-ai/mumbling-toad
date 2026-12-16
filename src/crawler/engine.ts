@@ -5,12 +5,13 @@
  * write buffer, and the crawl frontier lives in the session's `queue` table (SqliteRequestManager).
  */
 
-import { CheerioCrawler, EnqueueStrategy, Configuration, log } from 'crawlee';
+import { CheerioCrawler, Configuration, log } from 'crawlee';
 import { createTuiLogger, debugLevelToCrawlee } from './tui-logger.js';
 import type { OnStatsUpdate, OnCrawlComplete, OnCrawlError, CrawlOptions, CrawlStats, NewPage } from './types.js';
 import { runExtractors, getContentType } from './extractors/index.js';
 import { deriveIndexability } from './indexability.js';
 import { SqliteRequestManager } from './request-manager.js';
+import { createScope, isInternal, passesPatterns, type Scope } from './scope.js';
 import { canonicalizeUrl, normalizeUrl } from '../utils.js';
 import { HEARTBEAT_INTERVAL_MS } from '../storage/sessions.js';
 import { rebuildStats } from '../storage/stats.js';
@@ -80,6 +81,8 @@ export class CrawlEngine {
   private stats: CrawlStats = emptyStats();
   private readonly options: CrawlOptions;
   private readonly startUrl: string;
+  /** Hosts and include/exclude patterns for this run; Task 4 adds the redirect host here. */
+  readonly scope: Scope;
 
   constructor(
     private readonly store: Store,
@@ -91,6 +94,7 @@ export class CrawlEngine {
     if (!session) throw new Error(`Session ${sessionId} not found`);
     this.options = session.options;
     this.startUrl = session.startUrl;
+    this.scope = createScope(session.startUrl, session.options, session.scopeHost);
 
     if (this.callbacks.debugLevel) {
       const crawleeLevel = debugLevelToCrawlee(this.callbacks.debugLevel);
@@ -294,8 +298,12 @@ export class CrawlEngine {
           };
 
           await enqueueLinks({
-            strategy: EnqueueStrategy.SameHostname,
-            transformRequestFunction: (r) => ({ ...r, uniqueKey: canonicalizeUrl(r.url) }),
+            strategy: 'all',
+            transformRequestFunction: (r) => {
+              const url = canonicalizeUrl(r.url);
+              if (!isInternal(url, this.scope) || !passesPatterns(url, this.scope)) return false;
+              return { ...r, uniqueKey: url };
+            },
           });
         } else {
           page = this.nonHtmlPage({ ...base, contentType });

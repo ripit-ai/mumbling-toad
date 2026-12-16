@@ -48,6 +48,8 @@ describe('rebuildStats', () => {
                 renderJs: false,
                 userAgent: 'x',
                 robotsUserAgent: 'x',
+                include: [],
+                exclude: [],
             },
             appVersion: '1',
             crawleeVersion: '1',

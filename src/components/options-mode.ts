@@ -21,6 +21,8 @@ const ALL_FIELDS: (keyof CrawlOptions)[] = [
   'renderJs',
   'userAgent',
   'robotsUserAgent',
+  'include',
+  'exclude',
 ];
 
 export function editableFields(mode: OptionsMode): (keyof CrawlOptions)[] {
