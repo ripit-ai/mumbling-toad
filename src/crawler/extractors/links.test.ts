@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as cheerio from 'cheerio';
-import { extractLinks } from './links.js';
+import { extractLinks, MAX_LINK_URL_LENGTH, MAX_LINKS_PER_PAGE } from './links.js';
 
 const PAGE = 'https://example.com/dir/page.html';
 
@@ -70,5 +70,26 @@ describe('extractLinks', () => {
   it('numbers positions in document order from 0', () => {
     const out = links('<a href="/1">1</a><a href="mailto:x@y.z">m</a><a href="/2">2</a><a href="/3">3</a>');
     expect(out.map((l) => l.position)).toEqual([0, 1, 2]);
+  });
+});
+
+describe('extractLinks resource caps (S4)', () => {
+  it('keeps at most MAX_LINKS_PER_PAGE (10,000) links, in document order', () => {
+    expect(MAX_LINKS_PER_PAGE).toBe(10_000);
+    const out = links(Array.from({ length: 10_050 }, (_, i) => `<a href="/p${i}">x</a>`).join(''));
+    expect(out).toHaveLength(10_000);
+    expect(out[0]!.url).toBe('https://example.com/p0');
+    expect(out[9_999]!.url).toBe('https://example.com/p9999');
+  });
+
+  it('ignores a resolved URL longer than MAX_LINK_URL_LENGTH (8192)', () => {
+    expect(MAX_LINK_URL_LENGTH).toBe(8192);
+    const out = links(`<a href="/${'x'.repeat(8200)}">long</a><a href="/ok">ok</a>`);
+    expect(out.map((l) => l.url)).toEqual(['https://example.com/ok']);
+  });
+
+  it('ignores an oversized <base href> and resolves against the final URL', () => {
+    const out = links('<a href="x">x</a>', `<base href="https://example.com/${'b'.repeat(8200)}/">`);
+    expect(out.map((l) => l.url)).toEqual(['https://example.com/dir/x']);
   });
 });

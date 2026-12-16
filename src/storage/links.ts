@@ -1,4 +1,4 @@
-import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
 import type { UrlRepo } from './urls.js';
 
 export type LinkType = 'hyperlink' | 'canonical' | 'redirect' | 'meta-refresh';
@@ -40,10 +40,23 @@ function toRow(r: Row): LinkRow {
 
 /** The link graph: edges between interned URLs of a session. Lists page with offset/limit. */
 export class LinkRepo {
+    /** replaceFrom's statements, prepared on first use (it runs in every buffered page op). */
+    private stmts?: { deleteFrom: StatementSync; insert: StatementSync };
+
     constructor(
         private readonly db: DatabaseSync,
         private readonly urls: UrlRepo,
     ) {}
+
+    private get statements(): { deleteFrom: StatementSync; insert: StatementSync } {
+        return (this.stmts ??= {
+            deleteFrom: this.db.prepare('DELETE FROM links WHERE session_id = ? AND from_url_id = ?'),
+            insert: this.db.prepare(
+                `INSERT INTO links (session_id, from_url_id, to_url_id, type, anchor, rel, nofollow, is_internal, position)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            ),
+        });
+    }
 
     /**
      * Replace every edge out of `fromUrl` with `links` (delete, then insert). Inside an open transaction
@@ -67,12 +80,9 @@ export class LinkRepo {
 
     private replaceInTransaction(sessionId: number, fromUrl: string, links: readonly LinkInput[]): void {
         const fromId = this.urls.intern(sessionId, fromUrl);
-        this.db.prepare('DELETE FROM links WHERE session_id = ? AND from_url_id = ?').run(sessionId, fromId);
+        const { deleteFrom, insert } = this.statements;
+        deleteFrom.run(sessionId, fromId);
         if (links.length === 0) return;
-        const insert = this.db.prepare(
-            `INSERT INTO links (session_id, from_url_id, to_url_id, type, anchor, rel, nofollow, is_internal, position)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        );
         for (const l of links) {
             insert.run(
                 sessionId, fromId, this.urls.intern(sessionId, l.toUrl), l.type, l.anchor, l.rel,

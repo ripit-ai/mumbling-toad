@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { makeSession } from '../test-support/pages.js';
+import { makeNewPage, makeSession } from '../test-support/pages.js';
 import type { LinkInput } from './links.js';
 import { Store } from './store.js';
 import { tmpFile } from './test-helpers.js';
@@ -77,6 +77,19 @@ describe('LinkRepo', () => {
         expect(store.links.outlinks(sid, `${E}/`, 4980, 20).map((r) => r.position)).toEqual(
             Array.from({ length: 20 }, (_, i) => 4980 + i),
         );
+    });
+
+    it('prepares the hot write-path statements once, not per call (I5)', () => {
+        const page = (url: string) => makeNewPage(url);
+        store.pages.upsertPage(sid, page(`${E}/warm`));
+        store.pages.insertPageIfAbsent(sid, page(`${E}/warm2`));
+        store.links.replaceFrom(sid, `${E}/warm`, [link(`${E}/w`)]);
+        const prepare = vi.spyOn(store.db, 'prepare');
+        store.urls.intern(sid, `${E}/new-url`);
+        store.pages.upsertPage(sid, page(`${E}/x`));
+        store.pages.insertPageIfAbsent(sid, page(`${E}/y`));
+        store.links.replaceFrom(sid, `${E}/x`, [link(`${E}/a`), link(`${E}/b`)]);
+        expect(prepare).not.toHaveBeenCalled();
     });
 
     it('replaceFrom outside a transaction is atomic on its own', () => {

@@ -1,4 +1,4 @@
-import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
 import type { FetchStatus, NewPage, PageData, RedirectType } from '../crawler/types.js';
 import type { UrlRepo } from './urls.js';
 
@@ -48,11 +48,39 @@ function toPage(r: Row): PageData {
     };
 }
 
+const UPSERT_SQL = `INSERT INTO pages (session_id, url_id, seq, final_url_id, status_code, fetch_status, error_message,
+        content_type, response_time_ms, crawl_depth, title, meta_description, h1, word_count, canonical,
+        meta_robots, x_robots_tag, is_indexable, indexability_reasons_json, redirect_url_id, redirect_type,
+        outlinks_count, crawled_at)
+     VALUES (?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM pages WHERE session_id = ?),
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (session_id, url_id) DO UPDATE SET
+        final_url_id = excluded.final_url_id, status_code = excluded.status_code,
+        fetch_status = excluded.fetch_status, error_message = excluded.error_message,
+        content_type = excluded.content_type, response_time_ms = excluded.response_time_ms,
+        crawl_depth = excluded.crawl_depth, title = excluded.title,
+        meta_description = excluded.meta_description, h1 = excluded.h1, word_count = excluded.word_count,
+        canonical = excluded.canonical, meta_robots = excluded.meta_robots,
+        x_robots_tag = excluded.x_robots_tag, is_indexable = excluded.is_indexable,
+        indexability_reasons_json = excluded.indexability_reasons_json,
+        redirect_url_id = excluded.redirect_url_id, redirect_type = excluded.redirect_type,
+        outlinks_count = excluded.outlinks_count, crawled_at = excluded.crawled_at`;
+
 export class PageRepo {
+    /** upsertPage's statements, prepared on first use (they run in every buffered page op). */
+    private stmts?: { seqOf: StatementSync; upsert: StatementSync };
+
     constructor(
         private readonly db: DatabaseSync,
         private readonly urls: UrlRepo,
     ) {}
+
+    private get statements(): { seqOf: StatementSync; upsert: StatementSync } {
+        return (this.stmts ??= {
+            seqOf: this.db.prepare('SELECT seq FROM pages WHERE session_id = ? AND url_id = ?'),
+            upsert: this.db.prepare(UPSERT_SQL),
+        });
+    }
 
     /**
      * Insert or replace a page, idempotent by (session_id, url_id). A re-crawl keeps its original seq.
@@ -70,70 +98,50 @@ export class PageRepo {
      * its seq, a rolled-back insert takes its seq with it, and rows are only ever deleted all at once
      * (clearSession, or the session's cascade delete). `window` relies on this.
      */
+    upsertPage(sessionId: number, page: NewPage): { seq: number; inserted: boolean } {
+        const urlId = this.urls.intern(sessionId, page.url);
+        const finalId = this.urls.intern(sessionId, page.finalUrl);
+        const redirectId = page.redirectUrl ? this.urls.intern(sessionId, page.redirectUrl) : null;
+        const { seqOf, upsert } = this.statements;
+        const existing = seqOf.get(sessionId, urlId) as { seq: number } | undefined;
+        upsert.run(
+            sessionId,
+            urlId,
+            sessionId,
+            finalId,
+            page.statusCode,
+            page.fetchStatus,
+            page.errorMessage,
+            page.contentType,
+            page.responseTimeMs,
+            page.crawlDepth,
+            page.title,
+            page.metaDescription,
+            page.h1,
+            page.wordCount,
+            page.canonical,
+            page.metaRobots,
+            page.xRobotsTag,
+            page.isIndexable ? 1 : 0,
+            JSON.stringify(page.indexabilityReasons),
+            redirectId,
+            page.redirectType,
+            page.outlinksCount,
+            page.crawledAt,
+        );
+        if (existing) return { seq: existing.seq, inserted: false };
+        return { seq: (seqOf.get(sessionId, urlId) as { seq: number }).seq, inserted: true };
+    }
+
     /**
      * Insert the row only if the session has no row for its URL yet; never overwrites. Returns whether a
      * row was inserted. Used for robots-blocked rows, which must not replace a page that was fetched.
      */
     insertPageIfAbsent(sessionId: number, page: NewPage): boolean {
         const urlId = this.urls.intern(sessionId, page.url);
-        const exists = this.db.prepare('SELECT 1 FROM pages WHERE session_id = ? AND url_id = ?').get(sessionId, urlId);
+        const exists = this.statements.seqOf.get(sessionId, urlId);
         if (exists) return false;
         return this.upsertPage(sessionId, page).inserted;
-    }
-
-    upsertPage(sessionId: number, page: NewPage): { seq: number; inserted: boolean } {
-        const urlId = this.urls.intern(sessionId, page.url);
-        const finalId = this.urls.intern(sessionId, page.finalUrl);
-        const redirectId = page.redirectUrl ? this.urls.intern(sessionId, page.redirectUrl) : null;
-        const seqOf = this.db.prepare('SELECT seq FROM pages WHERE session_id = ? AND url_id = ?');
-        const existing = seqOf.get(sessionId, urlId) as { seq: number } | undefined;
-        this.db
-            .prepare(
-                `INSERT INTO pages (session_id, url_id, seq, final_url_id, status_code, fetch_status, error_message,
-                    content_type, response_time_ms, crawl_depth, title, meta_description, h1, word_count, canonical,
-                    meta_robots, x_robots_tag, is_indexable, indexability_reasons_json, redirect_url_id, redirect_type,
-                    outlinks_count, crawled_at)
-                 VALUES (?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM pages WHERE session_id = ?),
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                 ON CONFLICT (session_id, url_id) DO UPDATE SET
-                    final_url_id = excluded.final_url_id, status_code = excluded.status_code,
-                    fetch_status = excluded.fetch_status, error_message = excluded.error_message,
-                    content_type = excluded.content_type, response_time_ms = excluded.response_time_ms,
-                    crawl_depth = excluded.crawl_depth, title = excluded.title,
-                    meta_description = excluded.meta_description, h1 = excluded.h1, word_count = excluded.word_count,
-                    canonical = excluded.canonical, meta_robots = excluded.meta_robots,
-                    x_robots_tag = excluded.x_robots_tag, is_indexable = excluded.is_indexable,
-                    indexability_reasons_json = excluded.indexability_reasons_json,
-                    redirect_url_id = excluded.redirect_url_id, redirect_type = excluded.redirect_type,
-                    outlinks_count = excluded.outlinks_count, crawled_at = excluded.crawled_at`,
-            )
-            .run(
-                sessionId,
-                urlId,
-                sessionId,
-                finalId,
-                page.statusCode,
-                page.fetchStatus,
-                page.errorMessage,
-                page.contentType,
-                page.responseTimeMs,
-                page.crawlDepth,
-                page.title,
-                page.metaDescription,
-                page.h1,
-                page.wordCount,
-                page.canonical,
-                page.metaRobots,
-                page.xRobotsTag,
-                page.isIndexable ? 1 : 0,
-                JSON.stringify(page.indexabilityReasons),
-                redirectId,
-                page.redirectType,
-                page.outlinksCount,
-                page.crawledAt,
-            );
-        if (existing) return { seq: existing.seq, inserted: false };
-        return { seq: (seqOf.get(sessionId, urlId) as { seq: number }).seq, inserted: true };
     }
 
     count(sessionId: number): number {
