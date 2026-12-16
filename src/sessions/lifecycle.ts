@@ -86,7 +86,8 @@ function releaseQuietly(store: Store, id: number): void {
 /**
  * Take the lock on a session to crawl it again from scratch under the same id: delete its pages,
  * links, urls and queue, re-seed the start URL (as the start of a redirect chain, like a new crawl) and
- * reset its stats, timestamps and adopted scope host.
+ * reset its stats and timestamps. The start URL, scope setting and any stored scope host are kept: a session's
+ * hosts are fixed when it is created, and only runtime values may change.
  * Runtime overrides apply as for `prepareResume`.
  * Throws SessionLockedError (before deleting anything) if another live process holds a fresh lock.
  */
@@ -114,8 +115,6 @@ export function prepareRestart(store: Store, id: number, overrides: RuntimeOverr
                 endedAt: null,
                 stats: null,
                 pausedDurationMs: 0,
-                // Restart crawls afresh under the current scope rules: a host older versions adopted is dropped.
-                scopeHost: null,
                 analysisStatus: null,
                 analysisCompletedAt: null,
             });

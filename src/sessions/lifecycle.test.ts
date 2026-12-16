@@ -115,12 +115,12 @@ describe('session lifecycle', () => {
         expect(row.url).toBe('https://e.com/');
     });
 
-    it('prepareRestart seeds the start URL as the start of a redirect chain and clears the adopted scope host', () => {
+    it('prepareRestart seeds the start URL as the start of a redirect chain and leaves the stored scope host alone', () => {
         const sid = makeSession(store, 'https://e.com/');
         store.sessions.update(sid, { status: 'finished', scopeHost: 'www.e.com' });
 
         const s = prepareRestart(store, sid);
-        expect(s.scopeHost).toBeNull();
+        expect(s.scopeHost).toBe('www.e.com');
         const row = store.db.prepare('SELECT url, request_json FROM queue WHERE session_id = ?').get(sid) as {
             url: string;
             request_json: string;
@@ -129,7 +129,7 @@ describe('session lifecycle', () => {
         expect(JSON.parse(row.request_json).userData).toMatchObject({ startChain: true });
     });
 
-    it('a restarted crawl drops a stale stored host and follows the start redirect to its www twin (start chain marked)', async () => {
+    it('a restarted crawl keeps its stored host in scope and follows the start redirect to its www twin (start chain marked)', async () => {
         const site = await startFixtureSite({
             '/': (req) =>
                 req.headers['x-test-host'] === 'example.test'
@@ -148,10 +148,10 @@ describe('session lifecycle', () => {
             const engine = new CrawlEngine(store, sid, {
                 onPagesWritten: () => {}, onStatsUpdate: () => {}, onCrawlComplete: () => {}, onCrawlError: () => {},
             }, { innerHttpClient: client });
-            expect(engine.scope.hosts.has('stale.example')).toBe(false);
+            expect(engine.scope.hosts.has('stale.example')).toBe(true);
             await engine.start('resume');
 
-            expect(store.sessions.get(sid)!.scopeHost).toBeNull();
+            expect(store.sessions.get(sid)!.scopeHost).toBe('stale.example');
             expect(client.requestsTo('www.example.test')).toEqual(['http://www.example.test/', 'http://www.example.test/linked']);
         } finally {
             await site.close();
