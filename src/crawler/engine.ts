@@ -268,7 +268,11 @@ export class CrawlEngine {
       navigationTimeoutSecs: timeoutSecs,
       maxRequestRetries: this.maxRetries,
       // Redirects are not followed: every hop becomes a row. Non-HTML and error bodies are not downloaded.
-      httpClient: new ManualRedirectHttpClient(this.tuning.innerHttpClient, { userAgent: this.options.userAgent }),
+      httpClient: new ManualRedirectHttpClient(this.tuning.innerHttpClient, {
+        userAgent: this.options.userAgent,
+        // robots.txt redirects stay inside the crawl scope, like every other request.
+        allowRedirect: (url) => isInternal(url, this.scope),
+      }),
       // One session, so cookies set by a 3xx reach the redirect target. Never add 429 throttling here
       // (sameDomainDelaySecs, a throttling request manager): the handler retries 429s itself.
       // The session is never retired (errors, usage count, age): retiring it would drop its cookie jar.

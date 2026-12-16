@@ -1,9 +1,11 @@
+import type { IncomingMessage } from 'node:http';
 import { CheerioCrawler, Configuration, log, Session, SessionPool, type CheerioCrawlingContext } from 'crawlee';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { startFixtureSite, type FixtureRoute, type FixtureSite } from '../test-support/fixture-site.js';
 import {
     isHtmlType,
     ManualRedirectHttpClient,
+    MAX_ROBOTS_REDIRECTS,
     needsShim,
     ORIGINAL_CONTENT_TYPE_HEADER,
     originalContentType,
@@ -93,7 +95,7 @@ describe('ManualRedirectHttpClient in a CheerioCrawler', () => {
     });
 
     async function crawl(
-        routes: Record<string, FixtureRoute>,
+        routes: Record<string, FixtureRoute | ((req: IncomingMessage) => FixtureRoute)>,
         startPaths: string[],
         opts: {
             client?: ManualRedirectHttpClient;
@@ -232,11 +234,13 @@ describe('ManualRedirectHttpClient in a CheerioCrawler', () => {
         }
     });
 
-    it('follows a redirected robots.txt (robots fetch is not manual-redirect)', async () => {
+    const ROBOTS = { headers: { 'content-type': 'text/plain' }, body: 'User-agent: *\nDisallow: /private' };
+
+    it('follows a same-host robots.txt redirect (default policy) and applies its rules', async () => {
         const { fetched } = await crawl(
             {
                 '/robots.txt': { status: 301, headers: { location: '/robots-real.txt' } },
-                '/robots-real.txt': { headers: { 'content-type': 'text/plain' }, body: 'User-agent: *\nDisallow: /private' },
+                '/robots-real.txt': ROBOTS,
                 '/': html('home'),
                 '/private': html('private'),
             },
@@ -245,5 +249,72 @@ describe('ManualRedirectHttpClient in a CheerioCrawler', () => {
         );
         expect(fetched).toContain('/robots-real.txt');
         expect(fetched).not.toContain('/private');
+    });
+
+    it('refuses a robots.txt redirect to another host by default: never requested, the crawl allows everything', async () => {
+        // The fixture listens on 127.0.0.1; `localhost` names the same server under another host name.
+        const { fetched } = await crawl(
+            {
+                '/robots.txt': (req) => ({
+                    status: 301,
+                    headers: { location: `http://localhost:${req.socket.localPort}/robots-real.txt` },
+                }),
+                '/robots-real.txt': ROBOTS,
+                '/': html('home'),
+                '/private': html('private'),
+            },
+            ['/', '/private'],
+            { robots: true },
+        );
+        expect(fetched).not.toContain('/robots-real.txt');
+        expect(fetched).toContain('/private');
+    });
+
+    it('refuses a robots.txt redirect the allowRedirect policy rejects', async () => {
+        const asked: string[] = [];
+        const { fetched } = await crawl(
+            {
+                '/robots.txt': { status: 302, headers: { location: '/robots-real.txt' } },
+                '/robots-real.txt': ROBOTS,
+                '/': html('home'),
+                '/private': html('private'),
+            },
+            ['/', '/private'],
+            {
+                robots: true,
+                client: new ManualRedirectHttpClient(undefined, { allowRedirect: (url) => (asked.push(url), false) }),
+            },
+        );
+        expect(asked).toEqual([expect.stringMatching(/\/robots-real\.txt$/)]);
+        expect(fetched).not.toContain('/robots-real.txt');
+        expect(fetched).toContain('/private');
+    });
+
+    it('refuses a non-http(s) robots.txt Location', async () => {
+        const { fetched } = await crawl(
+            {
+                '/robots.txt': { status: 301, headers: { location: 'ftp://example.com/robots.txt' } },
+                '/': html('home'),
+                '/private': html('private'),
+            },
+            ['/', '/private'],
+            { robots: true, client: new ManualRedirectHttpClient(undefined, { allowRedirect: () => true }) },
+        );
+        expect(fetched).toContain('/private');
+    });
+
+    it(`stops after ${MAX_ROBOTS_REDIRECTS} robots.txt redirect hops and allows everything`, async () => {
+        const { fetched } = await crawl(
+            {
+                '/robots.txt': { status: 301, headers: { location: '/r1' } },
+                '/r1': { status: 301, headers: { location: '/robots.txt' } },
+                '/': html('home'),
+                '/private': html('private'),
+            },
+            ['/', '/private'],
+            { robots: true },
+        );
+        expect(fetched.filter((p) => p === '/robots.txt' || p === '/r1')).toHaveLength(MAX_ROBOTS_REDIRECTS + 1);
+        expect(fetched).toContain('/private');
     });
 });

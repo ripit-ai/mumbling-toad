@@ -171,4 +171,35 @@ describe('CrawlEngine crawl scope', () => {
         expect(s.pages.window(sid, 0, 100).find((r) => r.url === 'http://legacy.test/x')).toMatchObject({ fetchStatus: 'ok' });
         expect(client.requestsTo('legacy.test')).toHaveLength(1);
     }, 30_000);
+
+    it('does not follow a robots.txt redirect to another domain; the crawl proceeds as allow-all', async () => {
+        const { client, row } = await crawl(
+            'http://example.test/',
+            {
+                'example.test/robots.txt': redirect('http://other.test/robots.txt'),
+                'example.test/': page('home', ['/private']),
+                'example.test/private': page('private'),
+            },
+            ['example.test'],
+            { respectRobotsTxt: true },
+        );
+        expect(client.requestsTo('other.test')).toEqual([]);
+        expect(row('http://example.test/private')).toMatchObject({ fetchStatus: 'ok' });
+    }, 20_000);
+
+    it('honours an in-scope robots.txt redirect (apex to www twin): its Disallow applies', async () => {
+        const { client, row } = await crawl(
+            'http://example.test/',
+            {
+                'example.test/robots.txt': redirect('http://www.example.test/robots.txt'),
+                'www.example.test/robots.txt': { headers: { 'content-type': 'text/plain' }, body: 'User-agent: *\nDisallow: /private' },
+                'example.test/': page('home', ['/private']),
+                'example.test/private': page('private'),
+            },
+            ['example.test', 'www.example.test'],
+            { respectRobotsTxt: true },
+        );
+        expect(client.requestsTo('www.example.test')).toEqual(['http://www.example.test/robots.txt']);
+        expect(row('http://example.test/private')).toMatchObject({ fetchStatus: 'blocked-robots' });
+    }, 20_000);
 });
