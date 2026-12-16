@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getHintsText, sessionLabel, shortenPath } from './status-bar.js';
+import { getHintsText, pauseToggleRefusal, sessionLabel, shortenPath } from './status-bar.js';
 
 describe('shortenPath', () => {
   it('replaces the home directory with ~', () => {
@@ -37,5 +37,16 @@ describe('getHintsText', () => {
     expect(idle).toContain('a Analyze');
     expect(idle).not.toContain('p Pause');
     expect('[C: 99] '.length + idle.length + 2).toBeLessThanOrEqual(100);
+  });
+});
+
+describe('pauseToggleRefusal (C6)', () => {
+  it('refuses to resume a paused crawl while an `a` analysis runs, so it never overlaps the engine analysis', () => {
+    expect(pauseToggleRefusal(true, true)).toMatch(/analysis/i);
+  });
+  it('allows pausing, and resuming once no analysis runs', () => {
+    expect(pauseToggleRefusal(false, true)).toBeNull();
+    expect(pauseToggleRefusal(true, false)).toBeNull();
+    expect(pauseToggleRefusal(false, false)).toBeNull();
   });
 });

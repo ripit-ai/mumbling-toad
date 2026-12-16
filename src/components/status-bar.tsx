@@ -56,6 +56,14 @@ export function getHintsText(isPaused: boolean, crawling = true): string {
   return `↑↓ Scroll  ←→ Cols  Tab Switch  ${pauseHint}  s Stats  c Console  o Options  e Export  q Quit`;
 }
 
+/**
+ * Why `p` may not toggle pause now, or null. A paused crawl is not resumed while an `a` analysis runs:
+ * the crawl could finish and start the engine's own analysis on top of it.
+ */
+export function pauseToggleRefusal(isPaused: boolean, analyzing: boolean): string | null {
+  return isPaused && analyzing ? 'Analysis running: resume when it finishes' : null;
+}
+
 /** `Analyzing: <label> (<index>/<total>) <pct>%`. */
 export function analysisText(p: AnalysisProgress): string {
   return `Analyzing: ${p.label} (${p.index}/${p.total}) ${p.pct}%`;

@@ -105,7 +105,7 @@ Every crawl is stored in a SQLite database as a session, so crawls survive a qui
 - **Results table** (left): one row per crawled URL. Columns that don't fit are hidden; scroll sideways with ← and →. Columns, in priority order: URL, Status, Title, Indexable, Redirect To, Canonical, Time (ms), H1, Words, Meta Desc, Content Type, Depth, Inlinks. Redirect To is the target of a redirect or meta refresh row; Inlinks is the number of hyperlinks pointing at the page, filled in by the [analysis](#analysis) (empty until it has run). While you're at the bottom of the table it follows new rows as they arrive.
 - **Statistics sidebar** (right, toggle with `s`): pages crawled, pages in queue, errors, elapsed time (excluding time spent paused), pages per second, average response time, unique URLs found, indexable and non-indexable counts, and breakdowns by status code class (`2xx`, `3xx`, ...) and content type. Hiding it gives the table the full terminal width, so more columns fit.
 - **Status bar** (bottom): key hints, export confirmations, the latest error, `Analyzing: <step> (<n>/<total>) <pct>%` while the analysis runs, and a `[C: n]` badge counting console messages. When no crawl is running, `a Analyze` replaces the pause hint.
-- **Page detail**: press Enter on a row to see every field for that page, including its inlink counts and the [redirect chain](#redirects) it belongs to. Tab switches between the Fields, Inlinks and Outlinks sections.
+- **Page detail**: press Enter on a row to see every field for that page, including its inlink counts and the [redirect chain](#redirects) it belongs to (a chain of more than 3 URLs shows its first and final URL). Tab switches between the Fields, Inlinks and Outlinks sections. The lists show every edge type in their Type column (hyperlink, canonical, redirect, meta-refresh), while the Inlinks field counts hyperlinks only.
 - **Console panel**: press `c` to show crawler log messages and anything written to the console. It keeps the last 100 messages.
 
 ## Keyboard and mouse controls
@@ -143,7 +143,7 @@ Sessions in use by another process show `(in use by <pid>)` and can't be resumed
 | Enter | Open page detail for the selected row |
 | Tab | Switch focus between the table and the sidebar (only while the sidebar is shown) |
 | `s` | Show or hide the statistics sidebar |
-| `p` | Pause or resume the crawl |
+| `p` | Pause or resume the crawl (a paused crawl can't be resumed while an `a` analysis runs) |
 | `a` | Run the [analysis](#analysis) again (when paused, finished, stopped or opened read-only; ignored while crawling) |
 | `c` | Toggle the console panel |
 | `o` | Show crawl options (read-only while a session is open; changes apply to the next session) |
@@ -156,7 +156,7 @@ Sessions in use by another process show `(in use by <pid>)` and can't be resumed
 | --- | --- |
 | Esc | Close page detail (Enter also closes it on the Fields section) |
 | Tab / Shift+Tab | Switch between the Fields, Inlinks and Outlinks sections |
-| ↑ / ↓, PgUp / PgDn | Move through an Inlinks or Outlinks list (20 rows per page) |
+| ↑ / ↓, PgUp / PgDn | Scroll the Fields section, or move through an Inlinks or Outlinks list (as many rows per page as the terminal height allows) |
 | Enter | On an Inlinks or Outlinks row, open that page's detail (or show "Not crawled") |
 | ↑ / ↓ | Choose an option |
 | Enter | Toggle an on/off option, start editing a value, or save the edit |
@@ -206,7 +206,7 @@ Non-HTML responses are always non-indexable (`non-HTML content`).
 
 ## Redirects
 
-Redirects are not followed silently. Each hop is its own row with its status code (`301`, `302`, `303`, `307`, `308`), fetch status `redirect` and its target in Redirect To. A `<meta http-equiv="refresh">` is recorded the same way, with type `meta-refresh`, on the page that carries it. Targets that are in scope (same host, passing the include/exclude patterns) are queued one level deeper than the redirect; others stay on the row only. A redirect from the start URL to another host (for example `http://example.com` to `https://www.example.com`) adopts that host as the crawl's scope.
+Redirects are not followed silently. Each hop is its own row with its status code (`301`, `302`, `303`, `307`, `308`), fetch status `redirect` and its target in Redirect To. A `<meta http-equiv="refresh">` is recorded the same way, with type `meta-refresh`, on the page that carries it. Targets that are in scope (same host, passing the include/exclude patterns) are queued one level deeper than the redirect; others stay on the row only. A redirect from the start URL to another host (for example `http://example.com` to `https://www.example.com`) adopts that host as the crawl's scope. Include patterns never apply to the start URL or its redirect chain; exclude patterns do. Restarting a session adopts the host afresh.
 
 An empty or malformed `Location` header gives a redirect row with no target and the error `invalid Location header`. Redirect loops end because every URL is fetched at most once.
 
@@ -258,7 +258,7 @@ Open with Ctrl+O (URL prompt) to set them for a new crawl. `o` on the main scree
 | Include patterns (regex) | none | Applied. When any are set, only URLs matching one are crawled. |
 | Exclude patterns (regex) | none | Applied. URLs matching any are not crawled. |
 
-Patterns are case-insensitive regular expressions matched against the full URL; they never apply to the start URL. An invalid pattern is rejected with its error when you enter it. On resume, scope options (depth, robots.txt, both User-Agents, patterns) stay as they were.
+Patterns are case-insensitive regular expressions matched against the full URL; they never apply to the start URL (include patterns don't apply to its redirect chain either). An invalid pattern is rejected with its error when you enter it, as is one longer than 500 characters or a 51st pattern in a list. Patterns are not run on URLs longer than 2,048 characters: such a URL fails any include pattern and counts as excluded when any exclude pattern is set. On resume, scope options (depth, robots.txt, both User-Agents, patterns) stay as they were.
 
 ## How the crawler behaves
 
@@ -332,6 +332,10 @@ src/
 - No JavaScript rendering; pages that build their content client-side show only the server-rendered HTML.
 - `package.json` has no `bin` entry, so the app is run through `pnpm start` or `node dist/cli.js` rather than a global `mumbling-toad` command.
 - A session's database file grows with the crawl; delete finished sessions you no longer need (`d` on the sessions screen, or `--delete-session`).
+- robots.txt is fetched without ignoring TLS errors (pages are), so a host with a broken TLS certificate has no readable robots.txt and is crawled as if it allowed everything.
+- Redirect chains are recorded for at most 100 hops.
+- Inlink counting is one blocking database UPDATE; on a very large crawl the TUI pauses briefly while it runs.
+- At most 10,000 links are kept per page, and URLs (or a `<base href>`) longer than 8,192 characters are ignored.
 
 ## License
 

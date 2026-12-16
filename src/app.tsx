@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Box, useApp, useInput, useStdout, Text as InkText } from 'ink';
 import { Prompt } from './components/prompt.js';
 import { Sidebar, type SidebarHandle } from './components/sidebar.js';
-import { StatusBar, getHintsText } from './components/status-bar.js';
+import { StatusBar, getHintsText, pauseToggleRefusal } from './components/status-bar.js';
 import { Table, type TableHandle } from './components/table.js';
 import { Options } from './components/options.js';
 import { SessionsScreen } from './components/sessions-screen.js';
@@ -375,13 +375,24 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
        setConsoleOpen(prev => !prev);
      }
      if (input === 'p' && engineRef.current) {
-       engineRef.current.togglePause();
-       setIsPaused(engineRef.current.isPaused);
+       togglePause(engineRef.current);
      }
      if (input === 'a') {
        runAnalysisNow();
      }
    }, { isActive: state !== 'prompting' && state !== 'preparing' && !optionsOpen && !detailPage });
+
+  /** `p`: pause or resume the crawl, unless an `a` analysis must finish first (pauseToggleRefusal). */
+  const togglePause = (engine: CrawlEngine) => {
+    const refusal = pauseToggleRefusal(engine.isPaused, analyzingRef.current);
+    if (refusal) {
+      setExportMessage(refusal);
+      setTimeout(() => setExportMessage(''), 3000);
+      return;
+    }
+    engine.togglePause();
+    setIsPaused(engine.isPaused);
+  };
 
   const runExport = () => {
     if (sessionId === undefined) return;
@@ -479,8 +490,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
 
         const pauseLabel = isPaused ? 'p Resume' : 'p Pause';
         if (hitLabel(pauseLabel) && engineRef.current) {
-          engineRef.current.togglePause();
-          setIsPaused(engineRef.current.isPaused);
+          togglePause(engineRef.current);
         } else if (hitLabel('s Stats')) {
           toggleStats();
         } else if (hitLabel('c Console')) {
