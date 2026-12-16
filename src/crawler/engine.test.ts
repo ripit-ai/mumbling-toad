@@ -210,7 +210,10 @@ describe('CrawlEngine (SQLite-backed)', () => {
         const run = engine.start('new');
 
         const deadline = Date.now() + 10_000;
-        while (site.requests.filter((r) => r.path.startsWith('/slow')).length < 2 && Date.now() < deadline) {
+        // Wait for both slow fetches to be in flight and for the start page's row to be flushed: a write
+        // still buffered at takeover time may land before the next heartbeat notices (accepted window).
+        const flushed = () => store!.db.prepare('SELECT COUNT(*) AS n FROM pages WHERE session_id = ?').get(sid)!['n'] === 1;
+        while ((site.requests.filter((r) => r.path.startsWith('/slow')).length < 2 || !flushed()) && Date.now() < deadline) {
             await new Promise((r) => setTimeout(r, 10));
         }
         // Another process found our heartbeat stale and took the session over.
