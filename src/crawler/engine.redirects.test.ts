@@ -4,6 +4,7 @@ import { Store } from '../storage/store.js';
 import { tmpFile } from '../storage/test-helpers.js';
 import { startFixtureSite, type FixtureRoute, type FixtureSite } from '../test-support/fixture-site.js';
 import { makeSession } from '../test-support/pages.js';
+import { getChainFor } from '../analysis/redirect-chains.js';
 import { CrawlEngine, type EngineCallbacks, type EngineTuning } from './engine.js';
 import type { CrawlOptions, CrawlStats, PageData } from './types.js';
 
@@ -92,6 +93,40 @@ describe('CrawlEngine redirects, meta refresh and error responses (F3)', () => {
         expect(Date.now() - started).toBeLessThan(10_000);
         expect(rows.filter((r) => r.fetchStatus === 'redirect')).toHaveLength(2);
         expect(hits('/loop1')).toBe(1);
+    }, 20_000);
+
+    it('runs the analyses after a natural finish, before onCrawlComplete (F5, Review Focus 1)', async () => {
+        const site = await startFixtureSite({
+            '/': page('home', ['/old', '/loop1', '/new']),
+            '/old': redirect(301, '/mid'),
+            '/mid': redirect(302, '/new'),
+            '/new': page('new', ['/']),
+            '/loop1': redirect(301, '/loop2'),
+            '/loop2': redirect(301, '/loop1'),
+        });
+        sites.push(site);
+        store = Store.open(tmpFile());
+        const s = store;
+        const sid = makeSession(s, `${site.url}/`, FAST);
+        const atComplete: { status: string | null; chains: number }[] = [];
+        const progress: number[] = [];
+        const cb: EngineCallbacks = {
+            ...callbacks().cb,
+            onAnalysisProgress: (p) => progress.push(p.index),
+            onCrawlComplete: () => {
+                const chains = (s.db.prepare('SELECT COUNT(*) AS n FROM redirect_chains WHERE session_id = ?').get(sid) as { n: number }).n;
+                atComplete.push({ status: s.sessions.get(sid)!.analysisStatus, chains });
+            },
+        };
+        await new CrawlEngine(s, sid, cb).start('new');
+        expect(atComplete).toEqual([{ status: 'done', chains: 2 }]);
+        expect(progress).toContain(2);
+        expect(getChainFor(s, sid, `${site.url}/old`)).toMatchObject({
+            finalUrl: `${site.url}/new`, hops: 2, finalStatusCode: 200, hasTemporary: true, isLoop: false,
+        });
+        expect(getChainFor(s, sid, `${site.url}/loop1`)).toMatchObject({ isLoop: true, hops: 2, startUrl: `${site.url}/loop1` });
+        expect(s.pages.getByUrl(sid, `${site.url}/new`)).toMatchObject({ inlinksCount: 1, uniqueInlinksCount: 1 });
+        expect(s.sessions.get(sid)).toMatchObject({ status: 'finished', ownerPid: null });
     }, 20_000);
 
     it('records an invalid Location as a redirect row with no target and enqueues nothing', async () => {

@@ -2,6 +2,7 @@ import React from 'react';
 import os from 'node:os';
 import { Box, Text, useStdout } from 'ink';
 import { sanitizeForTerminal } from '../utils.js';
+import type { AnalysisProgress } from '../analysis/index.js';
 
 interface StatusBarProps {
   exportMessage?: string;
@@ -13,6 +14,10 @@ interface StatusBarProps {
   /** Path of the crawl database, shown shortened with the session id. */
   dbPath?: string;
   sessionId?: number;
+  /** False when no crawl is running (finished, stopped or opened read-only): offers `a Analyze`. */
+  crawling?: boolean;
+  /** Progress of a running analysis, shown instead of the hints. */
+  analysis?: AnalysisProgress | null;
 }
 
 /** Shorten a path for display: `~` for the home directory, and `…/` for leading directories beyond `max` characters. */
@@ -41,21 +46,45 @@ export function sessionLabel(dbPath: string | undefined, sessionId: number | und
   return candidates.find((c) => c.length > 0 && c.length <= room) ?? '';
 }
 
-/** Key hints shown in the status bar; also used for mouse hit-testing in app.tsx. */
-export function getHintsText(isPaused: boolean): string {
-  const pauseHint = isPaused ? 'p Resume' : 'p Pause';
+/**
+ * Key hints shown in the status bar; also used for mouse hit-testing in app.tsx. Without a running crawl
+ * there is nothing to pause, so `a Analyze` takes the pause hint's place.
+ */
+export function getHintsText(isPaused: boolean, crawling = true): string {
+  const pauseHint = !crawling ? 'a Analyze' : isPaused ? 'p Resume' : 'p Pause';
   // Keep this short: with the console badge it must fit in a 100-column terminal.
   return `↑↓ Scroll  ←→ Cols  Tab Switch  ${pauseHint}  s Stats  c Console  o Options  e Export  q Quit`;
 }
 
-/** The status bar message: error, else export result, else the paused notice or key hints. Sanitized. */
+/** `Analyzing: <label> (<index>/<total>) <pct>%`. */
+export function analysisText(p: AnalysisProgress): string {
+  return `Analyzing: ${p.label} (${p.index}/${p.total}) ${p.pct}%`;
+}
+
+/**
+ * The status bar message: error, else export result, else analysis progress, else the paused notice or
+ * key hints. Sanitized.
+ */
 export function statusMessage({
   errorMessage = '',
   exportMessage = '',
   isPaused = false,
-}: { errorMessage?: string; exportMessage?: string; isPaused?: boolean }): string {
+  crawling = true,
+  analysis = null,
+}: {
+  errorMessage?: string;
+  exportMessage?: string;
+  isPaused?: boolean;
+  crawling?: boolean;
+  analysis?: AnalysisProgress | null;
+}): string {
   // Error messages quote crawled URLs and error text.
-  return sanitizeForTerminal(errorMessage || exportMessage || (isPaused ? 'PAUSED — press p to resume' : getHintsText(isPaused)));
+  return sanitizeForTerminal(
+    errorMessage ||
+      exportMessage ||
+      (analysis ? analysisText(analysis) : '') ||
+      (isPaused ? 'PAUSED — press p to resume, a to analyze' : getHintsText(isPaused, crawling)),
+  );
 }
 
 const BADGE_PADDING = 1;
@@ -71,10 +100,12 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   isPaused = false,
   dbPath,
   sessionId,
+  crawling = true,
+  analysis = null,
 }) => {
   const { stdout } = useStdout();
-  const displayMessage = statusMessage({ errorMessage, exportMessage, isPaused });
-  const color = errorMessage ? 'red' : isPaused ? 'yellow' : undefined;
+  const displayMessage = statusMessage({ errorMessage, exportMessage, isPaused, crawling, analysis });
+  const color = errorMessage ? 'red' : analysis ? 'cyan' : isPaused ? 'yellow' : undefined;
   const showBadge = messageCount > 0;
   const badgeColor = hasErrorMessages ? 'yellow' : 'cyan';
   // The session label only shows when it fits beside the message; the hints never give way to it.

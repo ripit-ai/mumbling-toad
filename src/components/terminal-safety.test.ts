@@ -60,6 +60,30 @@ describe('crawled strings are sanitized before they reach the terminal', () => {
         expect(fields.find((f) => f.label === 'Redirect Type')?.value).toBe('(none)');
     });
 
+    it('page detail redirect chain and inlinks', () => {
+        const page = makePage('https://e.com/a', { inlinksCount: 3, uniqueInlinksCount: 2 });
+        const fields = buildFields(page, {
+            startUrl: 'https://e.com/a', finalUrl: EVIL, hops: 2, hopUrls: ['https://e.com/a', `https://e.com/${EVIL}`, EVIL],
+            finalStatusCode: 200, isLoop: false, hasTemporary: true,
+        });
+        for (const field of fields) expect(field.value, field.label).not.toMatch(ESC_OR_BEL);
+        expect(fields.find((f) => f.label === 'Inlinks')?.value).toBe('3 (2 unique)');
+        const at = fields.findIndex((f) => f.label === 'Redirect Chain');
+        expect(fields[at]?.value).toBe('2 hops, final 200, temporary');
+        expect(fields.slice(at + 1, at + 4).map((f) => [f.label, f.value])).toEqual([
+            ['', '1. https://e.com/a'],
+            ['', '2. https://e.com/Hi�]0;pwned��[2J there'],
+            ['', '3. Hi�]0;pwned��[2J there'],
+        ]);
+        const loop = buildFields(page, {
+            startUrl: 'https://e.com/a', finalUrl: null, hops: 2, hopUrls: ['https://e.com/a', 'https://e.com/b', 'https://e.com/a'],
+            finalStatusCode: null, isLoop: true, hasTemporary: false,
+        });
+        expect(loop.find((f) => f.label === 'Redirect Chain')?.value).toBe('2 hops, loop');
+        expect(buildFields(makePage('https://e.com/')).find((f) => f.label === 'Inlinks')?.value).toBe('(not analyzed)');
+        expect(buildFields(makePage('https://e.com/')).find((f) => f.label === 'Redirect Chain')).toBeUndefined();
+    });
+
     it('console panel messages', () => {
         expect(formatConsoleMessage(`Error crawling ${EVIL}`, 200)).toBe('Error crawling Hi�]0;pwned��[2J there');
         expect(formatConsoleMessage(EVIL, 6)).toBe('Hi�]0…');
@@ -68,7 +92,10 @@ describe('crawled strings are sanitized before they reach the terminal', () => {
     it('status bar error and export messages', () => {
         expect(statusMessage({ errorMessage: `Error: ${EVIL}` })).not.toMatch(ESC_OR_BEL);
         expect(statusMessage({ exportMessage: EVIL })).not.toMatch(ESC_OR_BEL);
-        expect(statusMessage({ isPaused: true })).toBe('PAUSED — press p to resume');
+        expect(statusMessage({ analysis: { index: 1, total: 2, label: 'Redirect chains', pct: 40 } })).toBe(
+            'Analyzing: Redirect chains (1/2) 40%',
+        );
+        expect(statusMessage({ isPaused: true })).toBe('PAUSED — press p to resume, a to analyze');
     });
 
     it('sidebar content type labels', () => {

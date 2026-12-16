@@ -25,6 +25,7 @@ import { rebuildStats } from '../storage/stats.js';
 import type { Store } from '../storage/store.js';
 import type { LinkInput } from '../storage/links.js';
 import type { DebugLevel } from '../debug-logger.js';
+import { runAnalyses, type AnalysisProgress } from '../analysis/index.js';
 
 export interface EngineCallbacks {
   /** Called after each write-buffer flush that wrote pages, with the session's total page rows. */
@@ -33,6 +34,8 @@ export interface EngineCallbacks {
   onCrawlComplete: OnCrawlComplete;
   onCrawlError: OnCrawlError;
   onLogMessage?: (level: string, message: string) => void;
+  /** Progress of the post-crawl analyses run after a natural finish. */
+  onAnalysisProgress?: (progress: AnalysisProgress) => void;
   debugLevel?: DebugLevel;
 }
 
@@ -469,6 +472,14 @@ export class CrawlEngine {
       });
     } catch (err) {
       this.logError(`Failed to save the ${outcome} session`, err);
+    }
+    // Analyses run only after a natural finish, while this process still holds the lock.
+    if (outcome === 'finished') {
+      try {
+        await runAnalyses(store, sessionId, (p) => this.callbacks.onAnalysisProgress?.(p));
+      } catch (err) {
+        this.logError('Analysis failed', err);
+      }
     }
     try {
       store.sessions.releaseLock(sessionId);

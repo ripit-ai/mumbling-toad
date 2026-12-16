@@ -37,20 +37,16 @@ The recommendations, in order:
 
 | Area | Current capability |
 | --- | --- |
-| Crawling | Same-hostname crawl from one start URL with `CheerioCrawler`. Concurrency, request delay and max pages are configurable. Pause/resume. Every crawl is a session in a SQLite database (`node:sqlite`): pages and the request queue are written as the crawl runs, so sessions can be resumed, restarted, reopened read-only or deleted (`--sessions`, `--resume`, `--restart`, `--open`, `--delete-session`). |
-| Per-page data | URL, final URL, status code, title, first H1, meta description, canonical href, word count, response time, content type. |
-| Indexability | Single reason: `noindex` meta, `X-Robots-Tag: noindex`, canonical mismatch, or 4xx/5xx status. |
+| Crawling | Same-hostname crawl from one start URL with `CheerioCrawler`. Concurrency, request delay, max pages, crawl depth, robots.txt (with its own User-Agent token), the User-Agent header and include/exclude URL patterns are configurable. Redirects are not followed blindly: every hop is a row. After a natural finish a post-crawl analysis phase builds redirect chains and inlink counts (`a` re-runs it). Pause/resume. Every crawl is a session in a SQLite database (`node:sqlite`): pages and the request queue are written as the crawl runs, so sessions can be resumed, restarted, reopened read-only or deleted (`--sessions`, `--resume`, `--restart`, `--open`, `--delete-session`). |
+| Per-page data | URL, final URL, status code, title, first H1, meta description, canonical href, word count, response time, content type, crawl depth, redirect target and type, outlinks, inlinks and unique inlinks. Every page's links (hyperlinks, canonical, redirect and meta refresh edges) are stored as a link graph. |
+| Indexability | Every matching reason: `noindex` meta, `X-Robots-Tag: noindex`, canonical mismatch, 4xx/5xx status, redirect, blocked by robots.txt, non-HTML, no response. |
 | Statistics | Pages crawled/queued, errors, rate, average response time, indexable counts, status code classes, content types. |
 | UI | Live table with horizontal column scrolling, follow mode, page detail view, stats sidebar (toggle with `s`), console panel, mouse support. |
-| Export | CSV (14 columns, including canonical, fetch status and crawl depth) and JSON (`{ session, stats, pages }`), streamed from the database. |
+| Export | CSV (19 columns, including canonical, fetch status, crawl depth, redirect target and type, and link counts) and JSON (`{ session, stats, pages }`), streamed from the database. |
 
 ### Known gaps that affect the recommendations
 
-- **Options not applied.** Crawl Depth, Respect robots.txt and User-Agent are shown in Options but never reach the engine (`src/crawler/engine.ts`). Not respecting robots.txt is also a politeness and legal risk.
-- **Redirects are invisible.** The HTTP client follows redirects, so the table shows the final response. A `301` from `/old` to `/new` appears as `/old → 200`. Redirect chains, loops and redirects to errors can't be reported.
-- **No link graph.** `enqueueLinks()` adds discovered links to the queue but nothing records the source page, anchor text or link attributes. You can see that `/missing` returned 404 but not which pages link to it.
-- **One indexability reason only.** The first matching rule wins. A page that is both `noindex` and canonicalized reports only one.
-- **No post-crawl analysis.** Everything is computed per page during the crawl. Duplicates, orphan pages, sitemap comparisons and link scores need a pass over the whole crawl.
+None remain from the original list. Tier 0 (F1–F5) closed them: the depth, robots.txt and User-Agent options are applied, every redirect hop is a row, the link graph is stored, every matching indexability reason is recorded, and a post-crawl analysis phase computes redirect chains and inlink counts.
 
 ## 3. How features were ranked
 
@@ -66,11 +62,11 @@ Dependencies matter more than individual scores. The link graph and an issues en
 
 | # | Feature | Screaming Frog equivalent | Tier | Effort | Depends on |
 | --- | --- | --- | --- | --- | --- |
-| F1 | Apply depth, robots.txt and User-Agent options | Spider config: limits, robots.txt, user-agent | 0 | S | — |
-| F2 | Include/exclude URL patterns | Configuration > Include / Exclude | 0 | S | — |
-| F3 | Record every redirect hop | Response Codes tab, Redirect Chains report | 0 | M | — |
-| F4 | Link graph (inlinks/outlinks) | Inlinks / Outlinks lower-window tabs, All Inlinks export | 0 | M | — |
-| F5 | Post-crawl analysis phase | Crawl Analysis | 0 | M | F4 |
+| F1 | Apply depth, robots.txt and User-Agent options (done) | Spider config: limits, robots.txt, user-agent | 0 | S | — |
+| F2 | Include/exclude URL patterns (done) | Configuration > Include / Exclude | 0 | S | — |
+| F3 | Record every redirect hop (done) | Response Codes tab, Redirect Chains report | 0 | M | — |
+| F4 | Link graph (inlinks/outlinks) (done) | Inlinks / Outlinks lower-window tabs, All Inlinks export | 0 | M | — |
+| F5 | Post-crawl analysis phase (done) | Crawl Analysis | 0 | M | F4 |
 | F6 | Issues view with priorities | Issues tab, configurable issues (v25) | 1 | M | F5 |
 | F7 | Response code and redirect issues | Response Codes tab and filters | 1 | S | F3, F4 |
 | F8 | Broken links with source pages | Client Error (4xx) inlinks, Broken Links report | 1 | S | F4 |
@@ -90,7 +86,7 @@ Dependencies matter more than individual scores. The link graph and an issues en
 | F22 | Duplicate and thin content | Content tab: exact/near duplicates, low content | 2 | M | F5 |
 | F23 | Image checks | Images tab | 2 | M | F4 |
 | F24 | Custom search and extraction | Custom Search, Custom Extraction | 2 | M | — |
-| F25 | Disk-backed crawl storage | Database storage mode | 2 | L | — |
+| F25 | Disk-backed crawl storage (done) | Database storage mode | 2 | L | — |
 | F26 | Hreflang checks | Hreflang tab | 2 | M | F5 |
 | F27 | Structured data extraction | Structured Data tab | 2 | M | — |
 | F28 | Social meta tags | Social tab (v25) | 2 | S | — |

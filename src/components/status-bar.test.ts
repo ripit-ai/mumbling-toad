@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sessionLabel, shortenPath } from './status-bar.js';
+import { getHintsText, sessionLabel, shortenPath } from './status-bar.js';
 
 describe('shortenPath', () => {
   it('replaces the home directory with ~', () => {
@@ -26,5 +26,16 @@ describe('sessionLabel', () => {
     expect(sessionLabel(path, 3, 5)).toBe('#3');
     expect(sessionLabel(path, 3, 1)).toBe('');
     expect(sessionLabel(undefined, 3)).toBe('');
+  });
+});
+
+describe('getHintsText', () => {
+  it('offers pause while crawling and analyze otherwise, within 100 columns with the console badge', () => {
+    expect(getHintsText(false)).toContain('p Pause');
+    expect(getHintsText(false)).not.toContain('a Analyze');
+    const idle = getHintsText(false, false);
+    expect(idle).toContain('a Analyze');
+    expect(idle).not.toContain('p Pause');
+    expect('[C: 99] '.length + idle.length + 2).toBeLessThanOrEqual(100);
   });
 });

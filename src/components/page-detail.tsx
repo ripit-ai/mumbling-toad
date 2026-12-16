@@ -5,6 +5,7 @@ import type { Store } from '../storage/store.js';
 import { formatDepthCell, formatStatusCell, truncateCell } from './table-window.js';
 import { formatLinkCells, LINK_PAGE_SIZE, nextDetailSection, type DetailSection } from './detail-sections.js';
 import { sanitizeForTerminal } from '../utils.js';
+import { getChainFor, type RedirectChain } from '../analysis/redirect-chains.js';
 
 interface PageDetailProps {
   page: PageData;
@@ -22,7 +23,17 @@ interface DetailField {
   color?: string;
 }
 
-export function buildFields(page: PageData): DetailField[] {
+/** Summary line of a redirect chain: hop count, then its final status (or loop) and whether it is temporary. */
+function chainSummary(chain: RedirectChain): string {
+  const parts = [`${chain.hops} ${chain.hops === 1 ? 'hop' : 'hops'}`];
+  if (chain.isLoop) parts.push('loop');
+  else parts.push(`final ${chain.finalStatusCode ?? 'not crawled'}`);
+  if (chain.hasTemporary) parts.push('temporary');
+  return parts.join(', ');
+}
+
+/** The page's fields; `chain` (the redirect chain the page belongs to, if any) adds one row per URL. */
+export function buildFields(page: PageData, chain?: RedirectChain): DetailField[] {
   const code = page.statusCode;
   const statusColor = code === null
     ? (page.fetchStatus === 'blocked-robots' ? 'yellow' : 'red')
@@ -43,6 +54,12 @@ export function buildFields(page: PageData): DetailField[] {
     { label: 'Meta Description', value: page.metaDescription || '(empty)' },
     { label: 'Redirect To', value: page.redirectUrl ?? '(none)' },
     { label: 'Redirect Type', value: page.redirectType ?? '(none)' },
+    ...(chain
+      ? [
+          { label: 'Redirect Chain', value: chainSummary(chain), color: chain.isLoop ? 'red' : 'yellow' },
+          ...chain.hopUrls.map((url, i) => ({ label: '', value: `${i + 1}. ${url}` })),
+        ]
+      : []),
     { label: 'Canonical', value: page.canonical || '(none)' },
     { label: 'Indexable', value: page.isIndexable ? 'Yes' : 'No', color: page.isIndexable ? 'green' : 'red' },
     ...page.indexabilityReasons.map((reason, i) => ({
@@ -51,6 +68,10 @@ export function buildFields(page: PageData): DetailField[] {
       color: 'yellow' as const,
     })),
     { label: 'Crawl Depth', value: formatDepthCell(page) },
+    {
+      label: 'Inlinks',
+      value: page.inlinksCount === null ? '(not analyzed)' : `${page.inlinksCount} (${page.uniqueInlinksCount ?? 0} unique)`,
+    },
     { label: 'Word Count', value: String(page.wordCount) },
     { label: 'Response Time', value: `${page.responseTimeMs}ms` },
     { label: 'Content Type', value: page.contentType || '(none)' },
@@ -156,7 +177,7 @@ export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive,
       {listSection ? (
         <LinkList section={listSection} rows={rows} selected={selected} offset={offset} total={total} />
       ) : (
-        <FieldList page={page} />
+        <FieldList page={page} store={store} sessionId={sessionId} />
       )}
 
       {status ? (
@@ -176,20 +197,23 @@ export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive,
   );
 };
 
-const FieldList: React.FC<{ page: PageData }> = ({ page }) => (
-  <Box flexDirection="column">
-    {buildFields(page).map((field, i) => (
-      <Box key={`${i}-${field.label}`} flexDirection="row">
-        <Box width={LABEL_WIDTH}>
-          <Text bold>{field.label ? `${field.label}:` : ''}</Text>
+const FieldList: React.FC<{ page: PageData; store: Store; sessionId: number }> = ({ page, store, sessionId }) => {
+  const chain = useMemo(() => getChainFor(store, sessionId, page.url), [store, sessionId, page.url]);
+  return (
+    <Box flexDirection="column">
+      {buildFields(page, chain).map((field, i) => (
+        <Box key={`${i}-${field.label}`} flexDirection="row">
+          <Box width={LABEL_WIDTH}>
+            <Text bold>{field.label ? `${field.label}:` : ''}</Text>
+          </Box>
+          <Box flexShrink={1}>
+            <Text color={field.color} wrap="truncate">{field.value}</Text>
+          </Box>
         </Box>
-        <Box flexShrink={1}>
-          <Text color={field.color} wrap="truncate">{field.value}</Text>
-        </Box>
-      </Box>
-    ))}
-  </Box>
-);
+      ))}
+    </Box>
+  );
+};
 
 interface LinkListProps {
   section: 'inlinks' | 'outlinks';

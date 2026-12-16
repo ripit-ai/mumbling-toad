@@ -12,6 +12,7 @@ export const CSV_COLUMNS: readonly string[] = [
   'responseTimeMs', 'contentType',
   'canonical', 'fetchStatus', 'crawlDepth',
   'redirectUrl', 'redirectType', 'outlinksCount',
+  'inlinksCount', 'uniqueInlinksCount',
 ];
 
 function toRecord(page: PageData): Record<string, unknown> {

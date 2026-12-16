@@ -34,7 +34,7 @@ function exportAndRead(pages: Parameters<typeof exportToCsv>[0]): string {
 }
 
 describe('CSV_COLUMNS', () => {
-  it("is today's 11 columns (with indexabilityReasons) plus canonical, fetchStatus, crawlDepth, redirects and outlinksCount", () => {
+  it("is today's 11 columns (with indexabilityReasons) plus canonical, fetchStatus, crawlDepth, redirects and link counts", () => {
     expect(CSV_COLUMNS).toEqual([
       'url', 'finalUrl', 'statusCode', 'title',
       'isIndexable', 'indexabilityReasons',
@@ -42,6 +42,7 @@ describe('CSV_COLUMNS', () => {
       'responseTimeMs', 'contentType',
       'canonical', 'fetchStatus', 'crawlDepth',
       'redirectUrl', 'redirectType', 'outlinksCount',
+      'inlinksCount', 'uniqueInlinksCount',
     ]);
   });
 });
@@ -79,6 +80,14 @@ describe('exportToCsv', () => {
       makePage('https://example.com/b', { outlinksCount: null }),
     ])) as Record<string, string>[];
     expect(rows.map((r) => r['outlinksCount'])).toEqual(['3', '']);
+  });
+
+  it('writes inlinksCount and uniqueInlinksCount, empty before analysis', () => {
+    const rows = parse(exportAndRead([
+      makePage('https://example.com/a', { inlinksCount: 3, uniqueInlinksCount: 2 }),
+      makePage('https://example.com/b'),
+    ])) as Record<string, string>[];
+    expect(rows.map((r) => [r['inlinksCount'], r['uniqueInlinksCount']])).toEqual([['3', '2'], ['', '']]);
   });
 
   it('writes redirectUrl and redirectType, empty when absent', () => {

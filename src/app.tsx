@@ -18,6 +18,8 @@ import type { LaunchPlan } from './sessions/launch.js';
 import { countPending, createSession, prepareResume, prepareRestart, recoverFailedStart } from './sessions/lifecycle.js';
 import { normalizeUrl } from './utils.js';
 import { exportResults } from './export/index.js';
+import { runAnalyses, type AnalysisProgress } from './analysis/index.js';
+import { SessionLockedError } from './storage/sessions.js';
 import { ConsoleMessage, startCapture, stopCapture } from './console-capture.js';
 import { useMouse } from './hooks/use-mouse.js';
 import { type MouseEvent } from './mouse-parser.js';
@@ -127,6 +129,9 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
    const [focusedPanel, setFocusedPanel] = useState<'table' | 'sidebar'>('table');
    const [statsVisible, setStatsVisible] = useState(true);
    const [detailPage, setDetailPage] = useState<PageData | null>(null);
+   // Progress of a running analysis (after a natural finish, or started with `a`); null when none runs.
+   const [analysis, setAnalysis] = useState<AnalysisProgress | null>(null);
+   const analyzingRef = useRef(false);
   
    const engineRef = useRef<CrawlEngine | null>(null);
    const tableRef = useRef<TableHandle | null>(null);
@@ -163,6 +168,9 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
    const onCrawlComplete: OnCrawlComplete = (finalStats) => {
      setStats(finalStats);
      setIsPaused(false);
+     setAnalysis(null);
+     // The analyses that ran before completion changed rows (inlink counts).
+     setDataVersion(v => v + 1);
      setState('finished');
    };
 
@@ -219,6 +227,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
           onStatsUpdate,
           onCrawlComplete,
           onCrawlError,
+          onAnalysisProgress: setAnalysis,
           onLogMessage: (level, message) => {
             const normalized = level.toLowerCase();
             const mappedLevel: ConsoleMessage['level'] = normalized === 'error'
@@ -369,6 +378,9 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
        engineRef.current.togglePause();
        setIsPaused(engineRef.current.isPaused);
      }
+     if (input === 'a') {
+       runAnalysisNow();
+     }
    }, { isActive: state !== 'prompting' && state !== 'preparing' && !optionsOpen && !detailPage });
 
   const runExport = () => {
@@ -381,6 +393,35 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     } catch (err) {
       onCrawlError(err instanceof Error ? err : new Error(String(err)));
     }
+  };
+
+  /**
+   * `a`: re-run the analyses on the shown session when no crawl is fetching (paused, stopped, finished or
+   * opened read-only). Ignored while crawling unpaused or while an analysis runs. A session another live
+   * process is crawling is refused (runAnalyses throws SessionLockedError before writing anything).
+   */
+  const runAnalysisNow = () => {
+    if (sessionId === undefined || analyzingRef.current) return;
+    const engine = engineRef.current;
+    if (state === 'crawling' && !(engine?.isPaused ?? false)) return;
+    analyzingRef.current = true;
+    const id = sessionId;
+    runAnalyses(store, id, setAnalysis)
+      .then(() => {
+        setExportMessage('Analysis complete');
+        setTimeout(() => setExportMessage(''), 3000);
+      })
+      .catch((err: unknown) => {
+        const message = err instanceof SessionLockedError
+          ? `Cannot analyze: session ${id} is being crawled by process ${err.ownerPid}`
+          : `Analysis failed: ${err instanceof Error ? err.message : String(err)}`;
+        onCrawlError(new Error(message));
+      })
+      .finally(() => {
+        analyzingRef.current = false;
+        setAnalysis(null);
+        setDataVersion(v => v + 1);
+      });
   };
 
   const getRows = useCallback(
@@ -647,6 +688,8 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
          isPaused={isPaused}
          dbPath={store.path}
          sessionId={sessionId}
+         crawling={state === 'crawling'}
+         analysis={analysis}
        />
     </Box>
   );
