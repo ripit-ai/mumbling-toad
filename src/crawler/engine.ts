@@ -10,7 +10,7 @@ import type {
   OnStatsUpdate,
   OnCrawlComplete,
   OnCrawlError,
-  PageData,
+  LegacyPageData,
   CrawlStats,
 } from './types.js';
 import { extractSeoData } from './extractor.js';
@@ -20,7 +20,7 @@ import type { DebugLevel } from '../debug-logger.js';
 export class CrawlEngine {
   private crawler: CheerioCrawler | null = null;
   private statsInterval: NodeJS.Timeout | null = null;
-  private pages: PageData[] = [];
+  private pages: LegacyPageData[] = [];
   private isRunning = false;
   private _isPaused = false;
   private pausedAt = 0;
@@ -126,7 +126,7 @@ export class CrawlEngine {
 
         const isHtml = contentType.includes('text/html') || contentType.includes('application/xhtml');
 
-        let pageData: PageData;
+        let pageData: LegacyPageData;
 
         if (isHtml && $) {
           const seoData = extractSeoData($, response!, request);
@@ -137,7 +137,7 @@ export class CrawlEngine {
             responseTimeMs,
             contentType,
             ...seoData,
-          } as PageData;
+          } as LegacyPageData;
 
           await enqueueLinks({
             strategy: EnqueueStrategy.SameHostname,
@@ -185,7 +185,7 @@ export class CrawlEngine {
         if (mimeMatch) {
           const contentType = mimeMatch[1]!;
           const mimeType = contentType.split(';')[0]!.trim();
-          const pageData: PageData = {
+          const pageData: LegacyPageData = {
             url: request.url,
             finalUrl: request.loadedUrl || request.url,
             statusCode: 200,

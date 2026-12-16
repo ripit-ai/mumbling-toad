@@ -1,9 +1,9 @@
 import React from 'react';
 import { Box, Text, useInput } from 'ink';
-import { PageData } from '../crawler/types.js';
+import { LegacyPageData } from '../crawler/types.js';
 
 interface PageDetailProps {
-  page: PageData;
+  page: LegacyPageData;
   onClose: () => void;
   isActive: boolean;
 }
@@ -14,7 +14,7 @@ interface DetailField {
   color?: string;
 }
 
-function buildFields(page: PageData): DetailField[] {
+function buildFields(page: LegacyPageData): DetailField[] {
   const statusColor = page.statusCode >= 200 && page.statusCode < 300
     ? 'green'
     : page.statusCode >= 300 && page.statusCode < 400

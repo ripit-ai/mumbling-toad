@@ -1,9 +1,9 @@
 import { exportToCsv } from './csv.js';
 import { exportToJson } from './json.js';
-import { PageData, CrawlStats } from '../crawler/types.js';
+import { LegacyPageData, CrawlStats } from '../crawler/types.js';
 
 export function exportResults(
-  pages: PageData[], 
+  pages: LegacyPageData[], 
   stats: CrawlStats, 
   domain: string
 ): { csvPath: string; jsonPath: string } {

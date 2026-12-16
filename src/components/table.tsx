@@ -1,16 +1,16 @@
 import React, { useState, useEffect, useImperativeHandle, forwardRef } from 'react';
 import { Box, Text, useInput, useStdout } from 'ink';
-import { PageData } from '../crawler/types.js';
+import { LegacyPageData } from '../crawler/types.js';
 import { COLUMN_DEFINITIONS } from '../constants.js';
 import { computeScrollbar } from '../scrollbar.js';
 
 export interface TableProps {
-  pages: PageData[];
+  pages: LegacyPageData[];
   isFocused: boolean;
   /** Total width available to the table, in columns. */
   width: number;
   availableHeight?: number;
-  onSelect?: (page: PageData) => void;
+  onSelect?: (page: LegacyPageData) => void;
 }
 
 export interface TableHandle {
@@ -121,9 +121,9 @@ export const Table = forwardRef<TableHandle, TableProps>(({ pages, isFocused, wi
     }
   }), [pages.length]);
 
-  const renderCell = (page: PageData, colKey: string, width: number, isSelected: boolean) => {
+  const renderCell = (page: LegacyPageData, colKey: string, width: number, isSelected: boolean) => {
     let content: React.ReactNode = '';
-    const val = page[colKey as keyof PageData];
+    const val = page[colKey as keyof LegacyPageData];
 
     const truncate = (str: string, max: number) => {
       if (str.length <= max) return str;

@@ -4,7 +4,7 @@
 
 import type { CheerioAPI } from 'cheerio';
 import type { Request } from 'crawlee';
-import type { PageData } from './types.js';
+import type { LegacyPageData } from './types.js';
 
 /**
  * Extract SEO data from a crawled HTML page using Cheerio.
@@ -12,13 +12,13 @@ import type { PageData } from './types.js';
  * @param cheerioApi - Cheerio instance with loaded HTML
  * @param response - HTTP response object
  * @param request - Crawlee request object
- * @returns Partial PageData with extracted SEO fields
+ * @returns Partial LegacyPageData with extracted SEO fields
  */
 export function extractSeoData(
   cheerioApi: CheerioAPI,
   response: Response,
   request: Request
-): Partial<PageData> {
+): Partial<LegacyPageData> {
   const $ = cheerioApi;
   
   // Extract basic SEO fields

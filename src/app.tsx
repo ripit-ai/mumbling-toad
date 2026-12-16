@@ -8,7 +8,7 @@ import { Options } from './components/options.js';
 import { PageDetail } from './components/page-detail.js';
 import { ConsolePanel } from './components/console-panel.js';
 import { CrawlEngine } from './crawler/engine.js';
-import { CrawlStats, PageData, CrawlOptions, OnPageCrawled, OnStatsUpdate, OnCrawlComplete, OnCrawlError } from './crawler/types.js';
+import { CrawlStats, LegacyPageData, CrawlOptions, OnPageCrawled, OnStatsUpdate, OnCrawlComplete, OnCrawlError } from './crawler/types.js';
 import { DEFAULT_CRAWL_OPTIONS } from './constants.js';
 import { exportResults } from './export/index.js';
 import { ConsoleMessage, startCapture, stopCapture } from './console-capture.js';
@@ -42,7 +42,7 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
   const { stdout } = useStdout();
   const [state, setState] = useState<AppState>(initialUrl ? 'crawling' : 'prompting');
   const [stats, setStats] = useState<CrawlStats>(INITIAL_STATS);
-  const [pages, setPages] = useState<PageData[]>([]);
+  const [pages, setPages] = useState<LegacyPageData[]>([]);
   const [options, setOptions] = useState<CrawlOptions>(DEFAULT_CRAWL_OPTIONS);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [promptValue, setPromptValue] = useState('');
@@ -55,10 +55,10 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
    const [isPaused, setIsPaused] = useState(false);
    const [focusedPanel, setFocusedPanel] = useState<'table' | 'sidebar'>('table');
    const [statsVisible, setStatsVisible] = useState(true);
-   const [detailPage, setDetailPage] = useState<PageData | null>(null);
+   const [detailPage, setDetailPage] = useState<LegacyPageData | null>(null);
   
    const engineRef = useRef<CrawlEngine | null>(null);
-   const pageBuffer = useRef<PageData[]>([]);
+   const pageBuffer = useRef<LegacyPageData[]>([]);
    const flushIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
    const tableRef = useRef<TableHandle | null>(null);
    const sidebarRef = useRef<SidebarHandle | null>(null);

@@ -1,8 +1,8 @@
 import fs from 'fs';
-import { PageData, CrawlStats } from '../crawler/types.js';
+import { LegacyPageData, CrawlStats } from '../crawler/types.js';
 
 export function exportToJson(
-  pages: PageData[], 
+  pages: LegacyPageData[], 
   stats: CrawlStats, 
   outputPath: string
 ): void {

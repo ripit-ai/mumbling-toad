@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { exportResults } from './index.js';
-import type { PageData, CrawlStats } from '../crawler/types.js';
+import type { LegacyPageData, CrawlStats } from '../crawler/types.js';
 
 vi.mock('./csv.js');
 vi.mock('./json.js');
@@ -32,7 +32,7 @@ describe('exportResults', () => {
     vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
     vi.spyOn(process, 'cwd').mockReturnValue('/mock/dir');
 
-    const pages: PageData[] = [];
+    const pages: LegacyPageData[] = [];
     const stats = createMockStats();
 
     const result = exportResults(pages, stats, 'https://example.com');
@@ -48,7 +48,7 @@ describe('exportResults', () => {
     vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
     vi.spyOn(process, 'cwd').mockReturnValue('/mock/dir');
 
-    const pages: PageData[] = [];
+    const pages: LegacyPageData[] = [];
     const stats = createMockStats();
 
     const result = exportResults(pages, stats, 'https://sub.example.com');
@@ -62,7 +62,7 @@ describe('exportResults', () => {
     vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
     vi.spyOn(process, 'cwd').mockReturnValue('/mock/dir');
 
-    const pages: PageData[] = [];
+    const pages: LegacyPageData[] = [];
     const stats = createMockStats();
 
     const result = exportResults(pages, stats, 'http://EXAMPLE.COM');
@@ -76,7 +76,7 @@ describe('exportResults', () => {
     vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
     vi.spyOn(process, 'cwd').mockReturnValue('/mock/dir');
 
-    const pages: PageData[] = [];
+    const pages: LegacyPageData[] = [];
     const stats = createMockStats();
 
     const result = exportResults(pages, stats, 'https://my_site.com:8080');
@@ -90,7 +90,7 @@ describe('exportResults', () => {
     vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
     vi.spyOn(process, 'cwd').mockReturnValue('/mock/dir');
 
-    const pages: PageData[] = [];
+    const pages: LegacyPageData[] = [];
     const stats = createMockStats();
 
     const result = exportResults(pages, stats, 'https://example.com');
@@ -104,7 +104,7 @@ describe('exportResults', () => {
     vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
     vi.spyOn(process, 'cwd').mockReturnValue('/custom/working/directory');
 
-    const pages: PageData[] = [];
+    const pages: LegacyPageData[] = [];
     const stats = createMockStats();
 
     const result = exportResults(pages, stats, 'https://example.com');
@@ -120,7 +120,7 @@ describe('exportResults', () => {
     vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
     vi.spyOn(process, 'cwd').mockReturnValue('/mock/dir');
 
-    const pages: PageData[] = [
+    const pages: LegacyPageData[] = [
       {
         url: 'https://example.com',
         finalUrl: 'https://example.com',
@@ -150,7 +150,7 @@ describe('exportResults', () => {
     vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
     vi.spyOn(process, 'cwd').mockReturnValue('/mock/dir');
 
-    const pages: PageData[] = [
+    const pages: LegacyPageData[] = [
       {
         url: 'https://example.com',
         finalUrl: 'https://example.com',
@@ -178,7 +178,7 @@ describe('exportResults', () => {
     vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
     vi.spyOn(process, 'cwd').mockReturnValue('/mock/dir');
 
-    const pages: PageData[] = [];
+    const pages: LegacyPageData[] = [];
     const stats = createMockStats();
 
     const result = exportResults(pages, stats, 'https://example.com');

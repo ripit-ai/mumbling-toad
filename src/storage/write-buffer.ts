@@ -1,0 +1,76 @@
+import type { DatabaseSync } from 'node:sqlite';
+
+export interface WriteBufferOptions {
+    flushMs?: number;
+    maxOps?: number;
+    /** Called when a timer-driven flush fails; defaults to rethrowing (uncaught). */
+    onError?: (err: unknown) => void;
+}
+
+/**
+ * Batches write operations and runs them in a single `BEGIN IMMEDIATE ... COMMIT`.
+ *
+ * Rules: flush() must not be called while a transaction is already open on the connection, and
+ * queued ops must not call methods that open their own transaction (e.g. SessionRepo.acquireLock,
+ * PageRepo.clearSession). If an op throws, the whole batch is rolled back, discarded, and the error rethrown.
+ */
+export class WriteBuffer {
+    private ops: Array<() => void> = [];
+    private timer: NodeJS.Timeout | undefined;
+    private readonly flushMs: number;
+    private readonly maxOps: number;
+    private readonly onError?: (err: unknown) => void;
+
+    constructor(
+        private readonly db: DatabaseSync,
+        opts: WriteBufferOptions = {},
+    ) {
+        this.flushMs = opts.flushMs ?? 250;
+        this.maxOps = opts.maxOps ?? 500;
+        this.onError = opts.onError;
+    }
+
+    get pending(): number {
+        return this.ops.length;
+    }
+
+    enqueue(op: () => void): void {
+        this.ops.push(op);
+        if (this.ops.length >= this.maxOps) this.flush();
+    }
+
+    flush(): void {
+        if (this.ops.length === 0) return;
+        if (this.db.isTransaction) {
+            throw new Error('WriteBuffer.flush() called while a transaction is already open');
+        }
+        const batch = this.ops;
+        this.ops = [];
+        this.db.exec('BEGIN IMMEDIATE');
+        try {
+            for (const op of batch) op();
+            this.db.exec('COMMIT');
+        } catch (e) {
+            if (this.db.isTransaction) this.db.exec('ROLLBACK');
+            throw e;
+        }
+    }
+
+    start(): void {
+        if (this.timer) return;
+        this.timer = setInterval(() => {
+            try {
+                this.flush();
+            } catch (e) {
+                if (this.onError) this.onError(e);
+                else throw e;
+            }
+        }, this.flushMs);
+        this.timer.unref();
+    }
+
+    stop(): void {
+        if (this.timer) clearInterval(this.timer);
+        this.timer = undefined;
+    }
+}

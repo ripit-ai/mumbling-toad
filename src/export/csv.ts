@@ -1,8 +1,8 @@
 import { stringify } from 'csv-stringify/sync';
 import fs from 'fs';
-import { PageData } from '../crawler/types.js';
+import { LegacyPageData } from '../crawler/types.js';
 
-export function exportToCsv(pages: PageData[], outputPath: string): void {
+export function exportToCsv(pages: LegacyPageData[], outputPath: string): void {
   const csv = stringify(pages, {
     header: true,
     columns: [

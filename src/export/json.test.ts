@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { exportToJson } from './json.js';
-import type { PageData, CrawlStats } from '../crawler/types.js';
+import type { LegacyPageData, CrawlStats } from '../crawler/types.js';
 
 vi.mock('fs');
 
@@ -14,7 +14,7 @@ describe('exportToJson', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
 
-    const mockPages: PageData[] = [
+    const mockPages: LegacyPageData[] = [
       {
         url: 'https://example.com',
         finalUrl: 'https://example.com',
@@ -62,7 +62,7 @@ describe('exportToJson', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
 
-    const mockPages: PageData[] = [];
+    const mockPages: LegacyPageData[] = [];
     const mockStats: CrawlStats = {
       pagesCrawled: 0,
       pagesInQueue: 0,
@@ -89,7 +89,7 @@ describe('exportToJson', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
 
-    const mockPages: PageData[] = [
+    const mockPages: LegacyPageData[] = [
       {
         url: 'https://example.com',
         finalUrl: 'https://example.com',
@@ -133,7 +133,7 @@ describe('exportToJson', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
 
-    const mockPages: PageData[] = [];
+    const mockPages: LegacyPageData[] = [];
     const mockStats: CrawlStats = {
       pagesCrawled: 0,
       pagesInQueue: 0,
@@ -164,7 +164,7 @@ describe('exportToJson', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
 
-    const mockPages: PageData[] = [
+    const mockPages: LegacyPageData[] = [
       {
         url: 'https://test.com',
         finalUrl: 'https://test.com',
@@ -212,7 +212,7 @@ describe('exportToJson', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
 
-    const mockPages: PageData[] = [];
+    const mockPages: LegacyPageData[] = [];
     const mockStats: CrawlStats = {
       pagesCrawled: 42,
       pagesInQueue: 8,
@@ -240,7 +240,7 @@ describe('exportToJson', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
 
-    const mockPage: PageData = {
+    const mockPage: LegacyPageData = {
       url: 'https://example.com/page',
       finalUrl: 'https://example.com/page-redirected',
       statusCode: 301,

@@ -1,0 +1,68 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { openDatabase } from './db.js';
+import { WriteBuffer } from './write-buffer.js';
+
+describe('WriteBuffer', () => {
+    let db: DatabaseSync;
+    beforeEach(() => {
+        db = openDatabase(':memory:');
+        db.exec('CREATE TABLE t (v INTEGER)');
+    });
+    afterEach(() => vi.useRealTimers());
+    const count = () => (db.prepare('SELECT COUNT(*) n FROM t').get() as { n: number }).n;
+    const ins = (v: number) => () => void db.prepare('INSERT INTO t VALUES (?)').run(v);
+
+    it('flushes all ops in one transaction', () => {
+        const buf = new WriteBuffer(db, { maxOps: 100 });
+        const seen: boolean[] = [];
+        buf.enqueue(() => seen.push(db.isTransaction));
+        buf.enqueue(ins(1));
+        buf.enqueue(ins(2));
+        expect(count()).toBe(0);
+        expect(buf.pending).toBe(3);
+        buf.flush();
+        expect(count()).toBe(2);
+        expect(seen).toEqual([true]);
+        expect(buf.pending).toBe(0);
+    });
+
+    it('rolls back and rethrows when an op fails', () => {
+        const buf = new WriteBuffer(db, { maxOps: 100 });
+        buf.enqueue(ins(1));
+        buf.enqueue(ins(2));
+        buf.enqueue(() => {
+            throw new Error('boom');
+        });
+        expect(() => buf.flush()).toThrow('boom');
+        expect(count()).toBe(0);
+        expect(db.isTransaction).toBe(false);
+    });
+
+    it('auto-flushes at maxOps', () => {
+        const buf = new WriteBuffer(db, { maxOps: 2 });
+        buf.enqueue(ins(1));
+        expect(count()).toBe(0);
+        buf.enqueue(ins(2));
+        expect(count()).toBe(2);
+    });
+
+    it('flushes on a timer', () => {
+        vi.useFakeTimers();
+        const buf = new WriteBuffer(db, { flushMs: 20, maxOps: 100 });
+        buf.start();
+        buf.enqueue(ins(1));
+        vi.advanceTimersByTime(25);
+        expect(count()).toBe(1);
+        buf.stop();
+    });
+
+    it('refuses to flush inside an open transaction', () => {
+        const buf = new WriteBuffer(db);
+        buf.enqueue(ins(1));
+        db.exec('BEGIN');
+        expect(() => buf.flush()).toThrow(/transaction/);
+        db.exec('ROLLBACK');
+        expect(buf.pending).toBe(1);
+    });
+});

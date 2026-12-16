@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { exportToCsv } from './csv.js';
-import { PageData } from '../crawler/types.js';
+import { LegacyPageData } from '../crawler/types.js';
 import fs from 'fs';
 
 vi.mock('fs');
@@ -10,7 +10,7 @@ describe('exportToCsv', () => {
     vi.clearAllMocks();
   });
 
-  const mockPage: PageData = {
+  const mockPage: LegacyPageData = {
     url: 'https://example.com/page',
     finalUrl: 'https://example.com/page',
     statusCode: 200,
@@ -73,7 +73,7 @@ describe('exportToCsv', () => {
   });
 
   it('should export empty array with header only', () => {
-    const pages: PageData[] = [];
+    const pages: LegacyPageData[] = [];
     exportToCsv(pages, 'empty.csv');
 
     const [path, csv] = vi.mocked(fs.writeFileSync).mock.calls[0]!;
@@ -106,7 +106,7 @@ describe('exportToCsv', () => {
   });
 
   it('should properly escape commas in CSV fields', () => {
-    const pageWithComma: PageData = {
+    const pageWithComma: LegacyPageData = {
       ...mockPage,
       title: 'Example, Inc - Home Page',
       metaDescription: 'Welcome to Example, Inc, a testing company',
@@ -124,7 +124,7 @@ describe('exportToCsv', () => {
   });
 
   it('should properly escape quotes in CSV fields', () => {
-    const pageWithQuotes: PageData = {
+    const pageWithQuotes: LegacyPageData = {
       ...mockPage,
       title: 'The "Best" Example Page',
       metaDescription: 'This is a "great" description',
@@ -157,7 +157,7 @@ describe('exportToCsv', () => {
   });
 
   it('should handle null indexabilityReason correctly', () => {
-    const indexablePage: PageData = {
+    const indexablePage: LegacyPageData = {
       ...mockPage,
       isIndexable: true,
       indexabilityReason: null
@@ -174,7 +174,7 @@ describe('exportToCsv', () => {
   });
 
   it('should handle boolean values correctly', () => {
-    const pages: PageData[] = [
+    const pages: LegacyPageData[] = [
       { ...mockPage, isIndexable: true },
       { ...mockPage, url: 'https://example.com/page2', isIndexable: false }
     ];
@@ -189,7 +189,7 @@ describe('exportToCsv', () => {
   });
 
   it('should handle numeric values correctly', () => {
-    const pageWithNumbers: PageData = {
+    const pageWithNumbers: LegacyPageData = {
       ...mockPage,
       statusCode: 404,
       wordCount: 0,

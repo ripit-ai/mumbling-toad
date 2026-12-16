@@ -22,7 +22,7 @@ export const DEFAULT_CRAWL_OPTIONS: CrawlOptions = {
 
 /**
  * Column definition for the results table.
- * Each column specifies: key (field in PageData), label (header text), minWidth (in chars), priority (for visibility order)
+ * Each column specifies: key (field in LegacyPageData), label (header text), minWidth (in chars), priority (for visibility order)
  * Priority order determines which columns are shown first when terminal width is limited.
  */
 export interface ColumnDefinition {

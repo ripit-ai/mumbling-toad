@@ -5,7 +5,7 @@
 /**
  * Data extracted from a single crawled page.
  */
-export interface PageData {
+export interface LegacyPageData {
   /** URL of the page that was requested */
   url: string;
 
@@ -116,7 +116,7 @@ export interface CrawlOptions {
 /**
  * Callback fired when a single page has been crawled and processed.
  */
-export type OnPageCrawled = (page: PageData) => void;
+export type OnPageCrawled = (page: LegacyPageData) => void;
 
 /**
  * Callback fired periodically with updated crawl statistics.
@@ -126,9 +126,42 @@ export type OnStatsUpdate = (stats: CrawlStats) => void;
 /**
  * Callback fired when the crawl completes (either finished or stopped).
  */
-export type OnCrawlComplete = (pages: PageData[], stats: CrawlStats) => void;
+export type OnCrawlComplete = (pages: LegacyPageData[], stats: CrawlStats) => void;
 
 /**
  * Callback fired when a crawl error occurs.
  */
 export type OnCrawlError = (error: Error, url?: string) => void;
+
+export type FetchStatus = 'ok' | 'redirect' | 'http-error' | 'network-error' | 'blocked-robots' | 'non-html';
+export type RedirectType = '301' | '302' | '303' | '307' | '308' | 'meta-refresh';
+
+/** A persisted crawled page (SQLite-backed). */
+export interface PageData {
+  seq: number;
+  url: string;
+  finalUrl: string;
+  statusCode: number | null;
+  fetchStatus: FetchStatus;
+  errorMessage: string | null;
+  contentType: string;
+  responseTimeMs: number;
+  crawlDepth: number;
+  title: string;
+  metaDescription: string;
+  h1: string;
+  wordCount: number;
+  canonical: string;
+  metaRobots: string;
+  xRobotsTag: string;
+  isIndexable: boolean;
+  indexabilityReasons: string[];
+  redirectUrl: string | null;
+  redirectType: RedirectType | null;
+  inlinksCount: number | null;
+  uniqueInlinksCount: number | null;
+  outlinksCount: number | null;
+  crawledAt: number;
+}
+
+export type NewPage = Omit<PageData, 'seq' | 'inlinksCount' | 'uniqueInlinksCount'>;
