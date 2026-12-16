@@ -18,7 +18,17 @@ export class Store {
     static open(path: string): Store {
         const db = openDatabase(path);
         const urls = new UrlRepo(db);
-        return new Store(path, db, new SessionRepo(db), urls, new PageRepo(db, urls), new WriteBuffer(db));
+        const buffer = new WriteBuffer(db, { onRollback: () => urls.clearCache() });
+        return new Store(path, db, new SessionRepo(db), urls, new PageRepo(db, urls), buffer);
+    }
+
+    /**
+     * Delete a session and its data. Later code must delete sessions through this method (not
+     * `sessions.delete` directly) so the url-id cache never holds ids of removed rows.
+     */
+    deleteSession(id: number): void {
+        this.sessions.delete(id);
+        this.urls.clearCache();
     }
 
     /** Flushes and stops the buffer, then closes the database. */

@@ -65,4 +65,27 @@ describe('WriteBuffer', () => {
         db.exec('ROLLBACK');
         expect(buf.pending).toBe(1);
     });
+
+    it('keeps the batch when BEGIN fails', () => {
+        const buf = new WriteBuffer(db);
+        buf.enqueue(ins(1));
+        const spy = vi.spyOn(db, 'exec').mockImplementationOnce(() => {
+            throw new Error('database is locked');
+        });
+        expect(() => buf.flush()).toThrow('locked');
+        spy.mockRestore();
+        expect(buf.pending).toBe(1);
+        buf.flush();
+        expect(count()).toBe(1);
+    });
+
+    it('calls onRollback when a batch rolls back', () => {
+        const onRollback = vi.fn();
+        const buf = new WriteBuffer(db, { onRollback });
+        buf.enqueue(() => {
+            throw new Error('x');
+        });
+        expect(() => buf.flush()).toThrow('x');
+        expect(onRollback).toHaveBeenCalledOnce();
+    });
 });

@@ -5,6 +5,8 @@ export interface WriteBufferOptions {
     maxOps?: number;
     /** Called when a timer-driven flush fails; defaults to rethrowing (uncaught). */
     onError?: (err: unknown) => void;
+    /** Called after a batch is rolled back (e.g. to invalidate caches holding uncommitted ids). */
+    onRollback?: () => void;
 }
 
 /**
@@ -20,6 +22,7 @@ export class WriteBuffer {
     private readonly flushMs: number;
     private readonly maxOps: number;
     private readonly onError?: (err: unknown) => void;
+    private readonly onRollback?: () => void;
 
     constructor(
         private readonly db: DatabaseSync,
@@ -28,6 +31,7 @@ export class WriteBuffer {
         this.flushMs = opts.flushMs ?? 250;
         this.maxOps = opts.maxOps ?? 500;
         this.onError = opts.onError;
+        this.onRollback = opts.onRollback;
     }
 
     get pending(): number {
@@ -44,14 +48,16 @@ export class WriteBuffer {
         if (this.db.isTransaction) {
             throw new Error('WriteBuffer.flush() called while a transaction is already open');
         }
+        // BEGIN first: if it fails (e.g. SQLITE_BUSY) the batch stays queued for a retry.
+        this.db.exec('BEGIN IMMEDIATE');
         const batch = this.ops;
         this.ops = [];
-        this.db.exec('BEGIN IMMEDIATE');
         try {
             for (const op of batch) op();
             this.db.exec('COMMIT');
         } catch (e) {
             if (this.db.isTransaction) this.db.exec('ROLLBACK');
+            this.onRollback?.();
             throw e;
         }
     }
