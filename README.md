@@ -210,7 +210,7 @@ Redirects are not followed silently. Each hop is its own row with its status cod
 
 An empty or malformed `Location` header gives a redirect row with no target and the error `invalid Location header`. Redirect loops end because every URL is fetched at most once.
 
-After the crawl, the [analysis](#analysis) joins the hops into **redirect chains**: from the first URL to the page the chain ends on (which may be an error page or a URL that wasn't crawled), with the number of hops, the final status code, whether any hop is temporary (`302`, `303`, `307` or meta refresh) and whether it loops. The page detail of any URL in a chain shows the whole chain.
+After the crawl, the [analysis](#analysis) joins the hops into **redirect chains**: from the first URL to the page the chain ends on (which may be an error page or a URL that wasn't crawled), with the number of hops, the final status code, whether any hop is temporary (`302`, `303`, `307` or meta refresh) and whether it loops. The page detail of any URL in a chain shows the whole chain. A chain is recorded for at most 100 hops; a longer one stops there, with its last recorded URL as the final URL and no final status.
 
 ## Links
 

@@ -5,8 +5,14 @@ import { analysisTransaction, yieldToEventLoop } from './transaction.js';
 
 /** Page rows read per batch (by seq range) before yielding to the event loop. */
 const BATCH_SIZE = 5000;
-/** Chains walked between yields. */
+/** Hops walked between yields. */
 const WALK_BATCH = 5000;
+/**
+ * Most hops recorded per chain. A chain that reaches it stops there: not a loop, its last walked URL as
+ * the final URL, final status null. This bounds the work and memory a site with many entry points into
+ * one long chain can cause (each start's walk is at most this long).
+ */
+export const MAX_CHAIN_HOPS = 100;
 /** Hop types that make a chain temporary. */
 const TEMPORARY = new Set(['302', '303', '307', 'meta-refresh']);
 /** Share of the progress bar spent reading rows; the rest is walking and writing. */
@@ -14,13 +20,13 @@ const READ_SHARE = 70;
 
 export interface RedirectChain {
     startUrl: string;
-    /** The page the chain ends on (crawled or not); null for a loop. */
+    /** The page the chain ends on (crawled or not; the last walked URL when capped); null for a loop. */
     finalUrl: string | null;
     /** Redirects followed (hopUrls.length - 1). */
     hops: number;
     /** Every URL of the chain in order: start, each target, final (a loop ends on the URL it revisits). */
     hopUrls: string[];
-    /** The final page's status; null for an uncrawled final URL or a loop. */
+    /** The final page's status; null for an uncrawled final URL, a loop or a capped chain. */
     finalStatusCode: number | null;
     isLoop: boolean;
     /** Any hop is a 302, 303, 307 or meta refresh. */
@@ -77,7 +83,27 @@ export const redirectChains: Analysis = {
         const finalStatus = (id: number) =>
             ((statusOf.get(sessionId, id) as { status_code: number | null } | undefined)?.status_code ?? null);
         const visited = new Set<number>();
-        const walk = (start: number): ChainIds => {
+        let sinceYield = 0;
+        /** Count one hop walked; yields every WALK_BATCH hops. */
+        const tick = async () => {
+            if (++sinceYield >= WALK_BATCH) {
+                sinceYield = 0;
+                await yieldToEventLoop();
+            }
+        };
+        /**
+         * After a capped chain: mark the rest of its path visited (stopping at the first visited row), so
+         * those rows aren't taken for a pure cycle. Each row is marked once, so all of these cost O(rows).
+         */
+        const markRest = async (from: number) => {
+            let cur: number | undefined = from;
+            while (cur !== undefined && hops.has(cur) && !visited.has(cur)) {
+                visited.add(cur);
+                cur = hops.get(cur)!.target;
+                await tick();
+            }
+        };
+        const walk = async (start: number, pureCycle: boolean): Promise<ChainIds> => {
             const path = [start];
             const seen = new Set([start]);
             let hasTemporary = false;
@@ -88,31 +114,34 @@ export const redirectChains: Analysis = {
                 if (hop.type !== null && TEMPORARY.has(hop.type)) hasTemporary = true;
                 const next = hop.target;
                 path.push(next);
+                await tick();
                 if (seen.has(next)) return { start, path, final: null, finalStatus: null, isLoop: true, hasTemporary };
                 seen.add(next);
                 if (!hops.has(next)) {
                     return { start, path, final: next, finalStatus: finalStatus(next), isLoop: false, hasTemporary };
                 }
+                if (path.length - 1 >= MAX_CHAIN_HOPS) {
+                    await markRest(next);
+                    // A pure cycle is a loop by construction, even when it is longer than the cap.
+                    if (pureCycle) return { start, path, final: null, finalStatus: null, isLoop: true, hasTemporary };
+                    return { start, path, final: next, finalStatus: null, isLoop: false, hasTemporary };
+                }
                 cur = next;
             }
         };
 
+        // Memory is bounded by the cap: at most MAX_CHAIN_HOPS + 1 ids per redirect row.
         const chains: ChainIds[] = [];
-        let walked = 0;
-        const step = async () => {
-            if (++walked % WALK_BATCH === 0) await yieldToEventLoop();
-        };
         for (const id of hops.keys()) {
             if (targets.has(id)) continue;
-            chains.push(walk(id));
-            await step();
+            chains.push(await walk(id, false));
         }
         // What no start reached is a pure cycle (every row has one target, so an unreached row's
-        // predecessors never end); seq order makes the first row seen of each cycle its lowest seq.
+        // predecessors never end; capped chains marked their rest visited); seq order makes the first row
+        // seen of each cycle its lowest seq.
         for (const id of hops.keys()) {
             if (visited.has(id)) continue;
-            chains.push(walk(id));
-            await step();
+            chains.push(await walk(id, true));
         }
         progress(90);
 

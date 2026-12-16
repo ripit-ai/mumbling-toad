@@ -4,7 +4,7 @@ import { Store } from '../storage/store.js';
 import { tmpFile } from '../storage/test-helpers.js';
 import { makeNewPage, makeSession } from '../test-support/pages.js';
 import type { AnalysisContext } from './index.js';
-import { getChainFor, redirectChains } from './redirect-chains.js';
+import { getChainFor, MAX_CHAIN_HOPS, redirectChains } from './redirect-chains.js';
 
 const E = 'https://e.com';
 const u = (p: string) => `${E}/${p}`;
@@ -132,6 +132,36 @@ describe('redirect chains analysis', () => {
         expect(getChainFor(store, sid, u('c'))?.startUrl).toBe(u('a'));
         expect(getChainFor(store, sid, u('lonely'))).toBeUndefined();
         expect(getChainFor(store, sid, u('nope'))).toBeUndefined();
+    });
+
+    it('caps chains at MAX_CHAIN_HOPS: 200 starts into one 500-hop chain stay small and fast (S5)', async () => {
+        store.db.exec('BEGIN');
+        for (let i = 0; i < 500; i++) hop(`c${i}`, `c${i + 1}`);
+        final('c500');
+        for (let i = 0; i < 200; i++) hop(`s${i}`, 'c0');
+        store.db.exec('COMMIT');
+        const started = performance.now();
+        await run();
+        const elapsed = performance.now() - started;
+        const rows = store.db
+            .prepare('SELECT start_url_id, hops, is_loop, final_status_code FROM redirect_chains WHERE session_id = ?')
+            .all(sid) as { hops: number; is_loop: number; final_status_code: number | null }[];
+        // One chain per start, and the tail beyond the caps is not mistaken for pure cycles.
+        expect(rows).toHaveLength(200);
+        expect(rows.every((r) => r.hops <= MAX_CHAIN_HOPS)).toBe(true);
+        expect(getChainFor(store, sid, u('s7'))).toMatchObject({
+            hops: MAX_CHAIN_HOPS, isLoop: false, finalStatusCode: null, finalUrl: u(`c${MAX_CHAIN_HOPS - 1}`),
+        });
+        expect(elapsed).toBeLessThan(2000);
+    });
+
+    it('a pure cycle longer than the cap is still one loop chain', async () => {
+        store.db.exec('BEGIN');
+        for (let i = 0; i < 250; i++) hop(`k${i}`, `k${(i + 1) % 250}`);
+        store.db.exec('COMMIT');
+        await run();
+        expect(rowCount()).toBe(1);
+        expect(getChainFor(store, sid, u('k0'))).toMatchObject({ startUrl: u('k0'), hops: MAX_CHAIN_HOPS, isLoop: true, finalUrl: null });
     });
 
     it('reads redirect rows in batches across a large session and reports progress up to 100', async () => {

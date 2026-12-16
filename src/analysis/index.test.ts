@@ -61,6 +61,29 @@ describe('runAnalyses', () => {
         expect(store.sessions.get(sid)!.analysisStatus).toBe('failed');
     });
 
+    it('refuses the final status write once another live process has taken the lock over (m1)', async () => {
+        const takeover: Analysis = {
+            id: 'takeover', label: 'Takeover',
+            run: async () => {
+                store.db.prepare('UPDATE sessions SET owner_pid = ?, heartbeat_at = ? WHERE id = ?').run(process.ppid, Date.now(), sid);
+            },
+        };
+        await expect(runAnalyses(store, sid, () => {}, [takeover])).rejects.toBeInstanceOf(SessionLockedError);
+        // Neither 'done' nor 'failed' landed on the session the other process now owns.
+        expect(store.sessions.get(sid)!.analysisStatus).toBe('running');
+        expect(store.db.isTransaction).toBe(false);
+    });
+
+    it('stops before the next analysis when the signal is aborted', async () => {
+        const lost = new AbortController();
+        const ran: string[] = [];
+        const first: Analysis = { id: 'first', label: 'First', run: async () => { ran.push('first'); lost.abort(); } };
+        const second: Analysis = { id: 'second', label: 'Second', run: async () => { ran.push('second'); } };
+        await expect(runAnalyses(store, sid, () => {}, [first, second], lost.signal)).rejects.toThrow();
+        expect(ran).toEqual(['first']);
+        expect(store.sessions.get(sid)!.analysisStatus).toBe('failed');
+    });
+
     it('refuses a session locked by another live process and writes nothing', async () => {
         store.db.prepare('UPDATE sessions SET owner_pid = ?, heartbeat_at = ? WHERE id = ?').run(process.ppid, Date.now(), sid);
         let ran = false;

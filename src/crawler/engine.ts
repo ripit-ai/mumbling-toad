@@ -474,13 +474,7 @@ export class CrawlEngine {
       this.logError(`Failed to save the ${outcome} session`, err);
     }
     // Analyses run only after a natural finish, while this process still holds the lock.
-    if (outcome === 'finished') {
-      try {
-        await runAnalyses(store, sessionId, (p) => this.callbacks.onAnalysisProgress?.(p));
-      } catch (err) {
-        this.logError('Analysis failed', err);
-      }
-    }
+    if (outcome === 'finished') await this.analyse();
     try {
       store.sessions.releaseLock(sessionId);
     } catch (err) {
@@ -493,6 +487,30 @@ export class CrawlEngine {
   }
 
   // --- internals ----------------------------------------------------------------------------
+
+  /**
+   * Run the analyses with the heartbeat kept going, so the lock doesn't look stale to other processes
+   * however long they take. A heartbeat that finds the session taken over aborts the remaining analyses;
+   * their writes re-check the lock anyway and are refused.
+   */
+  private async analyse(): Promise<void> {
+    const { store, sessionId } = this;
+    const lost = new AbortController();
+    const beat = setInterval(() => {
+      try {
+        if (!store.sessions.heartbeat(sessionId)) lost.abort();
+      } catch (err) {
+        this.logError('Failed to update session heartbeat', err);
+      }
+    }, this.tuning.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS);
+    try {
+      await runAnalyses(store, sessionId, (p) => this.callbacks.onAnalysisProgress?.(p), undefined, lost.signal);
+    } catch (err) {
+      this.logError('Analysis failed', err);
+    } finally {
+      clearInterval(beat);
+    }
+  }
 
   /** Effective retries after the first attempt (tests may lower it). */
   private get maxRetries(): number {
