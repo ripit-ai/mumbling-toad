@@ -1,5 +1,6 @@
 import type { CrawlOptions } from '../crawler/types.js';
 import type { RuntimeOverrides } from '../sessions/lifecycle.js';
+import { presetFor } from '../crawler/user-agents.js';
 import { sanitizeForTerminal } from '../utils.js';
 
 /**
@@ -19,6 +20,7 @@ const ALL_FIELDS: (keyof CrawlOptions)[] = [
   'respectRobotsTxt',
   'renderJs',
   'userAgent',
+  'robotsUserAgent',
 ];
 
 export function editableFields(mode: OptionsMode): (keyof CrawlOptions)[] {
@@ -39,6 +41,11 @@ export function runtimeOverrides(before: CrawlOptions, after: CrawlOptions): Run
 /** An option value as shown on screen: stored options may come from someone else's database. */
 export function displayOptionValue(value: unknown): string {
   return sanitizeForTerminal(String(value));
+}
+
+/** The User-Agent field's label: the matching preset's name, or "Custom". */
+export function userAgentLabel(options: Pick<CrawlOptions, 'userAgent'>): string {
+  return `User-Agent (${presetFor(options)?.label ?? 'Custom'})`;
 }
 
 /** Note shown when a resumed session has already fetched as many pages as its max allows. */

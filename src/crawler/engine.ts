@@ -73,6 +73,10 @@ export class CrawlEngine {
   private committedPages = 0;
   /** New page rows inserted by the buffer batch being flushed (not yet committed). */
   private uncommittedPages = 0;
+  /** New robots-blocked rows inserted by the buffer batch being flushed (not yet committed). */
+  private uncommittedBlocked = 0;
+  /** URLs already recorded as robots-blocked in this run: every link to one is skipped again. */
+  private readonly blockedThisRun = new Set<string>();
   private stats: CrawlStats = emptyStats();
   private readonly options: CrawlOptions;
   private readonly startUrl: string;
@@ -190,16 +194,22 @@ export class CrawlEngine {
 
     this.committedPages = store.pages.count(sessionId);
     this.uncommittedPages = 0;
+    this.uncommittedBlocked = 0;
     this.unsubscribers.push(
       store.buffer.onFlush(() => {
         this.committedPages += this.uncommittedPages;
         this.uncommittedPages = 0;
+        this.stats.blockedByRobots += this.uncommittedBlocked;
+        this.uncommittedBlocked = 0;
         if (!this.pagesDirty) return;
         this.pagesDirty = false;
         this.callbacks.onPagesWritten(this.committedPages);
       }),
       store.buffer.onRollback(() => {
         this.uncommittedPages = 0;
+        this.uncommittedBlocked = 0;
+        // Rolled-back blocked rows may be recorded again (insertPageIfAbsent keeps that idempotent).
+        this.blockedThisRun.clear();
       }),
       store.buffer.onError((err) => {
         const message = err instanceof Error ? err.message : String(err);
@@ -229,9 +239,18 @@ export class CrawlEngine {
       // Crawlee v4 verifies TLS by default; an SEO crawler should still report
       // pages on sites with broken certificates, as v3 did.
       ignoreTlsErrors: true,
+      maxCrawlDepth: this.options.maxDepth,
+      respectRobotsTxtFile: this.options.respectRobotsTxt ? { userAgent: this.options.robotsUserAgent } : false,
+      onSkippedRequest: ({ request, reason }) => {
+        if (reason !== 'robotsTxt') return;
+        // A queued request skipped before its fetch (the start URL) gives its fetch-budget slot back.
+        if (request.id) this.requestManager?.releaseFetch(request.id);
+        this.recordPage(this.blockedByRobotsPage(request.url));
+      },
 
       preNavigationHooks: [
         async ({ request }) => {
+          request.headers = { ...request.headers, 'user-agent': this.options.userAgent };
           if (this.options.requestDelayMs > 0) {
             await new Promise(resolve => setTimeout(resolve, this.options.requestDelayMs));
           }
@@ -498,20 +517,58 @@ export class CrawlEngine {
     };
   }
 
+  /** The row of a URL that robots.txt disallowed: never requested, so no status and an unknown depth. */
+  private blockedByRobotsPage(rawUrl: string): NewPage {
+    const url = canonicalizeUrl(rawUrl);
+    return {
+      url,
+      finalUrl: url,
+      statusCode: null,
+      fetchStatus: 'blocked-robots',
+      errorMessage: null,
+      contentType: '',
+      responseTimeMs: 0,
+      crawlDepth: -1,
+      title: '',
+      metaDescription: '',
+      h1: '',
+      wordCount: 0,
+      canonical: '',
+      metaRobots: '',
+      xRobotsTag: '',
+      isIndexable: false,
+      indexabilityReasons: ['blocked by robots.txt'],
+      redirectUrl: null,
+      redirectType: null,
+      outlinksCount: null,
+      crawledAt: Date.now(),
+    };
+  }
+
   /** Buffer the page row (one op) and update the live counters. */
   private recordPage(page: NewPage): void {
     if (this.lockLost) return;
     const { store, sessionId } = this;
+    if (page.fetchStatus === 'blocked-robots') {
+      // Every link to a blocked URL is skipped (crawlee checks robots.txt before the queue dedupes), so
+      // record it once, never over an existing row, and count it when the row is actually inserted.
+      if (this.blockedThisRun.has(page.url)) return;
+      this.blockedThisRun.add(page.url);
+      this.pagesDirty = true;
+      store.buffer.enqueue(() => {
+        if (store.pages.insertPageIfAbsent(sessionId, page)) {
+          this.uncommittedPages++;
+          this.uncommittedBlocked++;
+        }
+      });
+      return;
+    }
     this.pagesDirty = true;
     store.buffer.enqueue(() => {
       if (store.pages.upsertPage(sessionId, page).inserted) this.uncommittedPages++;
     });
 
     const s = this.stats;
-    if (page.fetchStatus === 'blocked-robots') {
-      s.blockedByRobots++;
-      return;
-    }
     s.pagesCrawled++;
     if (page.fetchStatus === 'http-error' || page.fetchStatus === 'network-error') s.errors++;
     if (page.isIndexable) s.indexableCount++;

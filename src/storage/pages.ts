@@ -70,6 +70,17 @@ export class PageRepo {
      * its seq, a rolled-back insert takes its seq with it, and rows are only ever deleted all at once
      * (clearSession, or the session's cascade delete). `window` relies on this.
      */
+    /**
+     * Insert the row only if the session has no row for its URL yet; never overwrites. Returns whether a
+     * row was inserted. Used for robots-blocked rows, which must not replace a page that was fetched.
+     */
+    insertPageIfAbsent(sessionId: number, page: NewPage): boolean {
+        const urlId = this.urls.intern(sessionId, page.url);
+        const exists = this.db.prepare('SELECT 1 FROM pages WHERE session_id = ? AND url_id = ?').get(sessionId, urlId);
+        if (exists) return false;
+        return this.upsertPage(sessionId, page).inserted;
+    }
+
     upsertPage(sessionId: number, page: NewPage): { seq: number; inserted: boolean } {
         const urlId = this.urls.intern(sessionId, page.url);
         const finalId = this.urls.intern(sessionId, page.finalUrl);

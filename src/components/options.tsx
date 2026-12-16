@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { CrawlOptions } from '../crawler/types.js';
-import { displayOptionValue, editableFields, type OptionsMode } from './options-mode.js';
+import { cyclePreset } from '../crawler/user-agents.js';
+import { displayOptionValue, editableFields, userAgentLabel, type OptionsMode } from './options-mode.js';
 
 interface OptionsProps {
   options: CrawlOptions;
@@ -26,11 +27,14 @@ const FIELDS: FieldConfig[] = [
   { key: 'maxConcurrency', label: 'Concurrency Limit', type: 'number' },
   { key: 'requestDelayMs', label: 'Request Delay (ms)', type: 'number' },
   { key: 'maxPages', label: 'Max Pages', type: 'number' },
-  { key: 'maxDepth', label: 'Crawl Depth', type: 'number' },
+  { key: 'maxDepth', label: 'Crawl Depth (0 = start page only)', type: 'number' },
   { key: 'respectRobotsTxt', label: 'Respect robots.txt', type: 'boolean' },
   { key: 'renderJs', label: 'JS Rendering', type: 'disabled', suffix: ' (coming soon)' },
   { key: 'userAgent', label: 'User-Agent', type: 'text' },
+  { key: 'robotsUserAgent', label: 'robots.txt User-Agent', type: 'text' },
 ];
+
+const LABEL_WIDTH = 36;
 
 export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mode = 'edit', note }) => {
   const editable = editableFields(mode);
@@ -83,6 +87,12 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
       setSelectedIndex(prev => (prev > 0 ? prev - 1 : FIELDS.length - 1));
     } else if (key.downArrow) {
       setSelectedIndex(prev => (prev < FIELDS.length - 1 ? prev + 1 : 0));
+    } else if (key.leftArrow || key.rightArrow) {
+      // ←/→ on the User-Agent field cycles the presets (UA string and robots.txt token together).
+      const field = FIELDS[selectedIndex];
+      if (field?.key !== 'userAgent' || !editable.includes('userAgent')) return;
+      const dir = key.rightArrow ? 1 : -1;
+      setCurrentOptions(prev => ({ ...prev, ...cyclePreset(prev, dir) }));
     } else if (key.return) {
       const field = FIELDS[selectedIndex];
       
@@ -152,9 +162,9 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
                 {isSelected && <Text color="cyan">{'>'}</Text>}
               </Box>
               
-              <Box width={25}>
+              <Box width={LABEL_WIDTH}>
                 <Text color={isSelected ? 'cyan' : undefined} bold={isSelected}>
-                  {field.label}:
+                  {field.key === 'userAgent' ? userAgentLabel(currentOptions) : field.label}:
                 </Text>
               </Box>
 
@@ -176,7 +186,7 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
 
       <Box marginTop={2} borderStyle="single" borderColor="gray" paddingX={1}>
         <Text color="gray">
-          Up/Down: Navigate • Enter: Edit/Toggle • Escape: {mode === 'read-only' ? 'Close' : 'Close & Save'}
+          Up/Down: Navigate • Enter: Edit/Toggle • Left/Right: UA preset • Escape: {mode === 'read-only' ? 'Close' : 'Close & Save'}
         </Text>
       </Box>
     </Box>

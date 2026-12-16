@@ -313,6 +313,16 @@ describe('SqliteRequestManager', () => {
             expect(await rm.fetchNextRequest()).toBeNull();
         });
 
+        it('releaseFetch gives back the slot of a request skipped before its fetch', async () => {
+            setup({ maxFetches: 1 });
+            await rm.addRequestsBatched([`${BASE}/1`, `${BASE}/2`]);
+            const a = (await rm.fetchNextRequest())!;
+            rm.releaseFetch(a.id!);
+            await rm.markRequestAsHandled(a);
+            expect((await rm.fetchNextRequest())?.url).toBe(`${BASE}/2`);
+            expect(await rm.fetchNextRequest()).toBeNull();
+        });
+
         it('a budget of 0 serves nothing', async () => {
             setup({ maxFetches: 0 });
             await rm.addRequest({ url: `${BASE}/1` });

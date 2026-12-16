@@ -366,6 +366,14 @@ export class SqliteRequestManager implements IRequestManager {
         return request;
     }
 
+    /**
+     * Give back the fetch-budget slot of a request served in this run but never fetched (skipped by
+     * robots.txt before navigation). Only robots-blocked rows are exempt from max pages.
+     */
+    releaseFetch(requestId: string): void {
+        this.fetchedThisRun.delete(Number(requestId));
+    }
+
     async markRequestAsHandled(request: Request): Promise<RequestQueueOperationInfo | null> {
         if (this.disposed) return null;
         const id = this.idOf(request);

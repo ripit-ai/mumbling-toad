@@ -114,7 +114,9 @@ describe('CrawlEngine (SQLite-backed)', () => {
 
         await new CrawlEngine(store, sid, callbacks().cb).start('new');
         expect(store.pages.count(sid)).toBe(2);
-        expect(site.requests).toHaveLength(2);
+        // Page fetches only: robots.txt is fetched once per run (respectRobotsTxt defaults to true).
+        const pageRequests = () => site!.requests.filter((r) => r.path !== '/robots.txt');
+        expect(pageRequests()).toHaveLength(2);
 
         // prepare: raise maxPages via direct repo calls, then resume.
         const session = store.sessions.get(sid)!;
@@ -125,8 +127,8 @@ describe('CrawlEngine (SQLite-backed)', () => {
         const rows = store.pages.window(sid, 0, 100);
         expect(rows).toHaveLength(5);
         expect(new Set(rows.map((r) => r.url)).size).toBe(5);
-        expect(site.requests).toHaveLength(5);
-        expect(new Set(site.requests.map((r) => r.path)).size).toBe(5);
+        expect(pageRequests()).toHaveLength(5);
+        expect(new Set(pageRequests().map((r) => r.path)).size).toBe(5);
         expect(completed[0]!.pagesCrawled).toBe(5);
         expect(store.sessions.get(sid)!.status).toBe('finished');
     }, 30_000);

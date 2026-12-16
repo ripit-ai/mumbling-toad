@@ -149,6 +149,15 @@ describe('UrlRepo / PageRepo', () => {
         expect(pages.count(sid)).toBe(3);
     });
 
+    it('insertPageIfAbsent inserts a new row but never overwrites an existing one', () => {
+        expect(pages.insertPageIfAbsent(sid, page('https://e.com/a'))).toBe(true);
+        const blocked = page('https://e.com/a', { fetchStatus: 'blocked-robots', statusCode: null });
+        expect(pages.insertPageIfAbsent(sid, blocked)).toBe(false);
+        expect(pages.window(sid, 0, 10)[0]!.fetchStatus).toBe('ok');
+        expect(pages.insertPageIfAbsent(sid, page('https://e.com/b', { fetchStatus: 'blocked-robots' }))).toBe(true);
+        expect(pages.count(sid)).toBe(2);
+    });
+
     it('keeps seq contiguous 1..N per session across re-crawls, rollbacks and clearSession', () => {
         const seqs = () =>
             (db.prepare('SELECT seq FROM pages WHERE session_id = ? ORDER BY seq').all(sid) as { seq: number }[]).map(

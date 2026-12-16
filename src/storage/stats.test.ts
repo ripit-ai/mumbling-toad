@@ -47,6 +47,7 @@ describe('rebuildStats', () => {
                 respectRobotsTxt: true,
                 renderJs: false,
                 userAgent: 'x',
+                robotsUserAgent: 'x',
             },
             appVersion: '1',
             crawleeVersion: '1',

@@ -70,6 +70,9 @@ export interface CrawlOptions {
 
   /** User-Agent header value (default: "MumblingToad SEO Crawler/1.0") */
   userAgent: string;
+
+  /** Token matched against robots.txt `User-agent` groups (default: "MumblingToad") */
+  robotsUserAgent: string;
 }
 
 /**

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
 import type { CrawlOptions } from '../crawler/types.js';
 import { openDatabase } from './db.js';
 import { tmpFile } from './test-helpers.js';
@@ -18,7 +19,18 @@ describe('SessionRepo', () => {
         const repo = new SessionRepo(db);
         const s = repo.create(input);
         expect(s.status).toBe('running');
-        expect(repo.get(s.id)?.options).toEqual(options);
+        // Stored options are read over the defaults, so fields added later get their default value.
+        expect(repo.get(s.id)?.options).toEqual({ ...DEFAULT_CRAWL_OPTIONS, ...options });
+    });
+
+    it('defaults robotsUserAgent for sessions stored before it existed', () => {
+        const repo = new SessionRepo(db);
+        const older: Partial<CrawlOptions> = { ...DEFAULT_CRAWL_OPTIONS, userAgent: 'OldBot/1.0' };
+        delete older.robotsUserAgent;
+        const s = repo.create({ ...input, options: older as CrawlOptions });
+        const read = repo.get(s.id)!.options;
+        expect(read.robotsUserAgent).toBe('MumblingToad');
+        expect(read.userAgent).toBe('OldBot/1.0');
     });
 
     it('lists newest first', () => {

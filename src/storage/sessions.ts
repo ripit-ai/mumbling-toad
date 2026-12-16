@@ -1,5 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { CrawlOptions, CrawlStats, SessionStatus } from '../crawler/types.js';
+import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
 
 export type { SessionStatus };
 
@@ -52,7 +53,8 @@ function rowToSession(r: Row): SessionRecord {
     return {
         id: r['id'] as number,
         startUrl: r['start_url'] as string,
-        options: JSON.parse(r['options_json'] as string) as CrawlOptions,
+        // Over the defaults: sessions stored by an older version lack options added since (e.g. robotsUserAgent).
+        options: { ...DEFAULT_CRAWL_OPTIONS, ...(JSON.parse(r['options_json'] as string) as Partial<CrawlOptions>) },
         status: r['status'] as SessionStatus,
         scopeHost: r['scope_host'] as string | null,
         createdAt: r['created_at'] as number,

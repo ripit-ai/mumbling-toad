@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
-import { displayOptionValue, editableFields, maxPagesMessage, runtimeOverrides } from './options-mode.js';
+import { UA_PRESETS } from '../constants.js';
+import { displayOptionValue, editableFields, maxPagesMessage, runtimeOverrides, userAgentLabel } from './options-mode.js';
 
 describe('editableFields', () => {
   it('edit mode allows every field', () => {
@@ -35,5 +36,16 @@ describe('terminal-safe rendering of stored values', () => {
   });
   it('strips control characters from the max pages note', () => {
     expect(maxPagesMessage(1, evil as unknown as number)).not.toContain("\u001b");
+  });
+});
+
+describe('userAgentLabel', () => {
+  it('names the preset whose UA string is set', () => {
+    expect(userAgentLabel(DEFAULT_CRAWL_OPTIONS)).toBe('User-Agent (MumblingToad)');
+    expect(userAgentLabel({ userAgent: UA_PRESETS[2]!.userAgent })).toBe('User-Agent (Googlebot Desktop)');
+  });
+
+  it('says Custom for any other UA string', () => {
+    expect(userAgentLabel({ userAgent: 'MyBot/1.0' })).toBe('User-Agent (Custom)');
   });
 });
