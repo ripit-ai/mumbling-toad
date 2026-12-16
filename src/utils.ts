@@ -33,6 +33,18 @@ export function normalizeUrl(input: string): string {
   }
 }
 
+/**
+ * Canonical identity for a URL, used as a key in the crawl queue and urls table.
+ * Unlike normalizeUrl (prompt input), this keeps trailing slashes, query order and
+ * utm_* params distinct; it only lowercases scheme/host, drops default ports and fragments.
+ * Throws on an invalid URL.
+ */
+export function canonicalizeUrl(url: string, base?: string): string {
+  const parsed = new URL(url, base);
+  parsed.hash = '';
+  return parsed.href;
+}
+
 export function validateUrl(input: string): { valid: boolean; error?: string } {
   try {
     normalizeUrl(input);

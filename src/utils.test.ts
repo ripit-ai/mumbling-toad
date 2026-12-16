@@ -1,5 +1,25 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeUrl, validateUrl } from './utils.js';
+import { normalizeUrl, validateUrl, canonicalizeUrl } from './utils.js';
+
+describe('canonicalizeUrl', () => {
+  it('keeps trailing slash distinct', () => {
+    expect(canonicalizeUrl('https://Example.com/a/')).toBe('https://example.com/a/');
+    expect(canonicalizeUrl('https://example.com/a')).toBe('https://example.com/a');
+  });
+  it('drops fragment and default port', () => {
+    expect(canonicalizeUrl('https://example.com:443/x#top')).toBe('https://example.com/x');
+    expect(canonicalizeUrl('http://example.com:80/')).toBe('http://example.com/');
+  });
+  it('keeps query order and utm params', () => {
+    expect(canonicalizeUrl('https://e.com/?b=2&a=1&utm_source=x')).toBe('https://e.com/?b=2&a=1&utm_source=x');
+  });
+  it('resolves relative against base', () => {
+    expect(canonicalizeUrl('../c', 'https://e.com/a/b/')).toBe('https://e.com/a/c');
+  });
+  it('throws on garbage', () => {
+    expect(() => canonicalizeUrl('not a url')).toThrow();
+  });
+});
 
 describe('normalizeUrl', () => {
   describe('protocol handling', () => {
