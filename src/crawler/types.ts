@@ -2,50 +2,6 @@
  * Shared TypeScript types for the SEO crawler TUI application.
  */
 
-/**
- * Data extracted from a single crawled page.
- */
-export interface LegacyPageData {
-  /** URL of the page that was requested */
-  url: string;
-
-  /** Final URL after any redirects */
-  finalUrl: string;
-
-  /** HTTP status code (200, 404, etc.) */
-  statusCode: number;
-
-  /** Page title from <title> tag */
-  title: string;
-
-  /** Whether the page is indexable by search engines */
-  isIndexable: boolean;
-
-  /**
-   * Reason why page is not indexable (null if indexable).
-   * Examples: "noindex meta tag", "X-Robots-Tag noindex", "canonical mismatch", "HTTP 404"
-   */
-  indexabilityReason: string | null;
-
-  /** Meta description from <meta name="description" content="..."> */
-  metaDescription: string;
-
-  /** First H1 heading text */
-  h1: string;
-
-  /** Total word count of page content (excluding HTML tags) */
-  wordCount: number;
-
-  /** Time taken to fetch the page in milliseconds */
-  responseTimeMs: number;
-
-  /** Content-Type header value (e.g., "text/html; charset=utf-8") */
-  contentType: string;
-
-  /** Canonical URL from <link rel="canonical"> (empty string if not present) */
-  canonical: string;
-}
-
 /** Lifecycle status of a persisted crawl session. */
 export type SessionStatus = 'running' | 'paused' | 'interrupted' | 'stopped' | 'finished';
 
@@ -53,7 +9,7 @@ export type SessionStatus = 'running' | 'paused' | 'interrupted' | 'stopped' | '
  * Real-time crawl statistics tracking the overall crawl progress.
  */
 export interface CrawlStats {
-  /** Total pages successfully crawled */
+  /** Fetched page rows (every row where a request was made; robots-blocked rows excluded) */
   pagesCrawled: number;
 
   /** Number of pages waiting in the crawl queue */
@@ -117,11 +73,6 @@ export interface CrawlOptions {
 }
 
 /**
- * Callback fired when a single page has been crawled and processed.
- */
-export type OnPageCrawled = (page: LegacyPageData) => void;
-
-/**
  * Callback fired periodically with updated crawl statistics.
  */
 export type OnStatsUpdate = (stats: CrawlStats) => void;
@@ -129,7 +80,7 @@ export type OnStatsUpdate = (stats: CrawlStats) => void;
 /**
  * Callback fired when the crawl completes (either finished or stopped).
  */
-export type OnCrawlComplete = (pages: LegacyPageData[], stats: CrawlStats) => void;
+export type OnCrawlComplete = (stats: CrawlStats) => void;
 
 /**
  * Callback fired when a crawl error occurs.

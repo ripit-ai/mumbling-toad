@@ -1,192 +1,95 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { exportResults } from './index.js';
-import type { LegacyPageData, CrawlStats } from '../crawler/types.js';
-
-vi.mock('./csv.js');
-vi.mock('./json.js');
-
-const createMockStats = (): CrawlStats => ({
-  pagesCrawled: 0,
-  pagesInQueue: 0,
-  errors: 0,
-  blockedByRobots: 0,
-  startTime: 0,
-  uniqueUrlsFound: 0,
-  indexableCount: 0,
-  nonIndexableCount: 0,
-  statusCodes: {},
-  totalResponseTimeMs: 0
-});
+import { readFileSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Store } from '../storage/store.js';
+import { tmpDir } from '../storage/test-helpers.js';
+import { makeSession, seedPages } from '../test-support/pages.js';
+import { CSV_COLUMNS, exportResults } from './index.js';
 
 describe('exportResults', () => {
+  let store: Store;
+  let sid: number;
+  let dir: string;
+
+  beforeEach(() => {
+    store = Store.open(':memory:');
+    sid = makeSession(store, 'https://example.com/');
+    dir = tmpDir();
+  });
+
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
-    vi.clearAllMocks();
+    store.close();
   });
 
-  it('should sanitize domain by removing protocol', async () => {
-    const { exportToCsv } = await import('./csv.js');
-    const { exportToJson } = await import('./json.js');
-    
-    vi.useFakeTimers();
+  it('names files after the sanitized domain and a YYYYMMDD-HHmmss timestamp', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
-    vi.spyOn(process, 'cwd').mockReturnValue('/mock/dir');
-
-    const pages: LegacyPageData[] = [];
-    const stats = createMockStats();
-
-    const result = exportResults(pages, stats, 'https://example.com');
-
-    expect(result.csvPath).toBe('/mock/dir/example-com-20250115-103000.csv');
-    expect(result.jsonPath).toBe('/mock/dir/example-com-20250115-103000.json');
-    expect(exportToCsv).toHaveBeenCalledWith(pages, '/mock/dir/example-com-20250115-103000.csv');
-    expect(exportToJson).toHaveBeenCalledWith(pages, stats, '/mock/dir/example-com-20250115-103000.json');
-  });
-
-  it('should sanitize domain with subdomain', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
-    vi.spyOn(process, 'cwd').mockReturnValue('/mock/dir');
-
-    const pages: LegacyPageData[] = [];
-    const stats = createMockStats();
-
-    const result = exportResults(pages, stats, 'https://sub.example.com');
-
-    expect(result.csvPath).toBe('/mock/dir/sub-example-com-20250115-103000.csv');
-    expect(result.jsonPath).toBe('/mock/dir/sub-example-com-20250115-103000.json');
-  });
-
-  it('should sanitize domain to lowercase', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
-    vi.spyOn(process, 'cwd').mockReturnValue('/mock/dir');
-
-    const pages: LegacyPageData[] = [];
-    const stats = createMockStats();
-
-    const result = exportResults(pages, stats, 'http://EXAMPLE.COM');
-
-    expect(result.csvPath).toBe('/mock/dir/example-com-20250115-103000.csv');
-    expect(result.jsonPath).toBe('/mock/dir/example-com-20250115-103000.json');
-  });
-
-  it('should sanitize domain with special characters and port', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
-    vi.spyOn(process, 'cwd').mockReturnValue('/mock/dir');
-
-    const pages: LegacyPageData[] = [];
-    const stats = createMockStats();
-
-    const result = exportResults(pages, stats, 'https://my_site.com:8080');
-
-    expect(result.csvPath).toBe('/mock/dir/my-site-com-8080-20250115-103000.csv');
-    expect(result.jsonPath).toBe('/mock/dir/my-site-com-8080-20250115-103000.json');
-  });
-
-  it('should format timestamp as YYYYMMDD-HHmmss', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
-    vi.spyOn(process, 'cwd').mockReturnValue('/mock/dir');
-
-    const pages: LegacyPageData[] = [];
-    const stats = createMockStats();
-
-    const result = exportResults(pages, stats, 'https://example.com');
-
-    expect(result.csvPath).toContain('20250115-103000');
-    expect(result.jsonPath).toContain('20250115-103000');
-  });
-
-  it('should construct paths using process.cwd()', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
-    vi.spyOn(process, 'cwd').mockReturnValue('/custom/working/directory');
-
-    const pages: LegacyPageData[] = [];
-    const stats = createMockStats();
-
-    const result = exportResults(pages, stats, 'https://example.com');
-
-    expect(result.csvPath).toBe('/custom/working/directory/example-com-20250115-103000.csv');
-    expect(result.jsonPath).toBe('/custom/working/directory/example-com-20250115-103000.json');
-  });
-
-  it('should delegate to exportToCsv with correct arguments', async () => {
-    const { exportToCsv } = await import('./csv.js');
-    
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
-    vi.spyOn(process, 'cwd').mockReturnValue('/mock/dir');
-
-    const pages: LegacyPageData[] = [
-      {
-        url: 'https://example.com',
-        finalUrl: 'https://example.com',
-        statusCode: 200,
-        title: 'Test',
-        isIndexable: true,
-        indexabilityReason: null,
-        metaDescription: 'Test description',
-        h1: 'Test H1',
-        wordCount: 100,
-        responseTimeMs: 50,
-        contentType: 'text/html'
-      }
-    ];
-    const stats = createMockStats();
-
-    exportResults(pages, stats, 'https://example.com');
-
-    expect(exportToCsv).toHaveBeenCalledWith(pages, '/mock/dir/example-com-20250115-103000.csv');
-    expect(exportToCsv).toHaveBeenCalledTimes(1);
-  });
-
-  it('should delegate to exportToJson with correct arguments', async () => {
-    const { exportToJson } = await import('./json.js');
-    
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
-    vi.spyOn(process, 'cwd').mockReturnValue('/mock/dir');
-
-    const pages: LegacyPageData[] = [
-      {
-        url: 'https://example.com',
-        finalUrl: 'https://example.com',
-        statusCode: 200,
-        title: 'Test',
-        isIndexable: true,
-        indexabilityReason: null,
-        metaDescription: 'Test description',
-        h1: 'Test H1',
-        wordCount: 100,
-        responseTimeMs: 50,
-        contentType: 'text/html'
-      }
-    ];
-    const stats = createMockStats();
-
-    exportResults(pages, stats, 'https://example.com');
-
-    expect(exportToJson).toHaveBeenCalledWith(pages, stats, '/mock/dir/example-com-20250115-103000.json');
-    expect(exportToJson).toHaveBeenCalledTimes(1);
-  });
-
-  it('should return both csvPath and jsonPath', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
-    vi.spyOn(process, 'cwd').mockReturnValue('/mock/dir');
-
-    const pages: LegacyPageData[] = [];
-    const stats = createMockStats();
-
-    const result = exportResults(pages, stats, 'https://example.com');
-
-    expect(result).toEqual({
-      csvPath: '/mock/dir/example-com-20250115-103000.csv',
-      jsonPath: '/mock/dir/example-com-20250115-103000.json'
+    expect(exportResults(store, sid, 'https://my_site.com:8080', dir)).toEqual({
+      csvPath: `${dir}/my-site-com-8080-20250115-103000.csv`,
+      jsonPath: `${dir}/my-site-com-8080-20250115-103000.json`,
     });
+    expect(exportResults(store, sid, 'http://SUB.Example.COM', dir).csvPath).toBe(
+      `${dir}/sub-example-com-20250115-103000.csv`,
+    );
+  });
+
+  it('defaults to the current working directory', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
+    vi.spyOn(process, 'cwd').mockReturnValue(dir);
+    expect(exportResults(store, sid, 'https://example.com').csvPath).toBe(
+      `${dir}/example-com-20250115-103000.csv`,
+    );
+  });
+
+  it('writes a CSV whose header equals CSV_COLUMNS', () => {
+    seedPages(store, sid, 3, 'https://example.com');
+    const { csvPath } = exportResults(store, sid, 'example.com', dir);
+    const lines = readFileSync(csvPath, 'utf8').trim().split('\n');
+    expect(lines[0]).toBe(CSV_COLUMNS.join(','));
+    expect(lines).toHaveLength(4);
+  });
+
+  it('writes JSON with the session metadata, stats and pages', () => {
+    seedPages(store, sid, 3, 'https://example.com');
+    const { jsonPath } = exportResults(store, sid, 'example.com', dir);
+    const out = JSON.parse(readFileSync(jsonPath, 'utf8'));
+    expect(out.session.id).toBe(sid);
+    expect(out.session.startUrl).toBe('https://example.com/');
+    expect(out.session.options).toBeDefined();
+    expect(out.stats.pagesCrawled).toBe(3);
+    expect(out.pages).toHaveLength(3);
+  });
+
+  it('includes rows still waiting in the write buffer', () => {
+    seedPages(store, sid, 1, 'https://example.com');
+    store.buffer.enqueue(() => {
+      store.db
+        .prepare('UPDATE pages SET title = ? WHERE session_id = ?')
+        .run('buffered', sid);
+    });
+    const { jsonPath } = exportResults(store, sid, 'example.com', dir);
+    expect(JSON.parse(readFileSync(jsonPath, 'utf8')).pages[0].title).toBe('buffered');
+  });
+
+  it('streams a 12,000-row session through pages.iterate, never reading > 5,000 rows at once', () => {
+    seedPages(store, sid, 12_000, 'https://example.com');
+    const iterate = vi.spyOn(store.pages, 'iterate');
+    const window = vi.spyOn(store.pages, 'window');
+    const all = vi.spyOn(store.db, 'prepare');
+    const { csvPath, jsonPath } = exportResults(store, sid, 'example.com', dir);
+
+    expect(iterate).toHaveBeenCalled();
+    for (const call of iterate.mock.calls) expect(call[1] ?? 5000).toBeLessThanOrEqual(5000);
+    for (const call of window.mock.calls) expect(call[2]).toBeLessThanOrEqual(5000);
+    // No unbounded SELECT over all pages of the session.
+    for (const [sql] of all.mock.calls) {
+      if (/FROM pages p/.test(sql) && !/LIMIT/.test(sql) && !/u\.url = \?/.test(sql)) {
+        throw new Error(`unbounded page read: ${sql}`);
+      }
+    }
+    expect(readFileSync(csvPath, 'utf8').trim().split('\n')).toHaveLength(12_001);
+    expect(JSON.parse(readFileSync(jsonPath, 'utf8')).pages).toHaveLength(12_000);
   });
 });

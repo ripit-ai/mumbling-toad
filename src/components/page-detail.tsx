@@ -1,9 +1,10 @@
 import React from 'react';
 import { Box, Text, useInput } from 'ink';
-import { LegacyPageData } from '../crawler/types.js';
+import type { PageData } from '../crawler/types.js';
+import { formatDepthCell, formatStatusCell } from './table-window.js';
 
 interface PageDetailProps {
-  page: LegacyPageData;
+  page: PageData;
   onClose: () => void;
   isActive: boolean;
 }
@@ -14,26 +15,36 @@ interface DetailField {
   color?: string;
 }
 
-function buildFields(page: LegacyPageData): DetailField[] {
-  const statusColor = page.statusCode >= 200 && page.statusCode < 300
-    ? 'green'
-    : page.statusCode >= 300 && page.statusCode < 400
-      ? 'yellow'
-      : 'red';
+export function buildFields(page: PageData): DetailField[] {
+  const code = page.statusCode;
+  const statusColor = code === null
+    ? (page.fetchStatus === 'blocked-robots' ? 'yellow' : 'red')
+    : code >= 200 && code < 300
+      ? 'green'
+      : code >= 300 && code < 400
+        ? 'yellow'
+        : 'red';
 
   return [
     { label: 'URL', value: page.url },
     { label: 'Final URL', value: page.finalUrl },
-    { label: 'Status', value: String(page.statusCode), color: statusColor },
+    { label: 'Status', value: formatStatusCell(page), color: statusColor },
+    { label: 'Fetch Status', value: page.fetchStatus },
+    ...(page.errorMessage ? [{ label: 'Error', value: page.errorMessage, color: 'red' as const }] : []),
     { label: 'Title', value: page.title || '(empty)' },
     { label: 'H1', value: page.h1 || '(empty)' },
     { label: 'Meta Description', value: page.metaDescription || '(empty)' },
     { label: 'Canonical', value: page.canonical || '(none)' },
     { label: 'Indexable', value: page.isIndexable ? 'Yes' : 'No', color: page.isIndexable ? 'green' : 'red' },
-    ...(page.indexabilityReason ? [{ label: 'Reason', value: page.indexabilityReason, color: 'yellow' as const }] : []),
+    ...page.indexabilityReasons.map((reason, i) => ({
+      label: i === 0 ? 'Reasons' : '',
+      value: reason,
+      color: 'yellow' as const,
+    })),
+    { label: 'Crawl Depth', value: formatDepthCell(page) },
     { label: 'Word Count', value: String(page.wordCount) },
     { label: 'Response Time', value: `${page.responseTimeMs}ms` },
-    { label: 'Content Type', value: page.contentType },
+    { label: 'Content Type', value: page.contentType || '(none)' },
   ];
 }
 
@@ -64,10 +75,10 @@ export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive 
       </Box>
 
       <Box flexDirection="column">
-        {fields.map((field) => (
-          <Box key={field.label} flexDirection="row">
+        {fields.map((field, i) => (
+          <Box key={`${i}-${field.label}`} flexDirection="row">
             <Box width={LABEL_WIDTH}>
-              <Text bold>{field.label}:</Text>
+              <Text bold>{field.label ? `${field.label}:` : ''}</Text>
             </Box>
             <Box flexShrink={1}>
               <Text color={field.color} wrap="truncate">{field.value}</Text>

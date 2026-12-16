@@ -109,4 +109,37 @@ describe('WriteBuffer', () => {
         expect(a).toHaveBeenCalledTimes(2);
         expect(b).toHaveBeenCalledOnce();
     });
+
+    it('notifies flush listeners after a commit with the number of ops written', () => {
+        const buf = new WriteBuffer(db);
+        const seen: number[] = [];
+        const off = buf.onFlush((n) => seen.push(n));
+        buf.flush(); // empty: no notification
+        buf.enqueue(() => {});
+        buf.enqueue(() => {});
+        buf.flush();
+        buf.enqueue(() => {
+            throw new Error('x');
+        });
+        expect(() => buf.flush()).toThrow('x'); // rolled back: no notification
+        off();
+        buf.enqueue(() => {});
+        buf.flush();
+        expect(seen).toEqual([2]);
+    });
+
+    it('routes timer-flush errors to registered error listeners instead of throwing', async () => {
+        const buf = new WriteBuffer(db, { flushMs: 5 });
+        const errors: unknown[] = [];
+        const off = buf.onError((e) => errors.push(e));
+        buf.enqueue(() => {
+            throw new Error('timer boom');
+        });
+        buf.start();
+        await new Promise((r) => setTimeout(r, 30));
+        buf.stop();
+        off();
+        expect(errors).toHaveLength(1);
+        expect((errors[0] as Error).message).toBe('timer boom');
+    });
 });

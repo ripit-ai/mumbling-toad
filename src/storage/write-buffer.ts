@@ -21,8 +21,10 @@ export class WriteBuffer {
     private timer: NodeJS.Timeout | undefined;
     private readonly flushMs: number;
     private readonly maxOps: number;
-    private readonly onError?: (err: unknown) => void;
+    private readonly onErrorOpt?: (err: unknown) => void;
     private readonly rollbackListeners = new Set<() => void>();
+    private readonly flushListeners = new Set<(written: number) => void>();
+    private readonly errorListeners = new Set<(err: unknown) => void>();
 
     constructor(
         private readonly db: DatabaseSync,
@@ -30,7 +32,7 @@ export class WriteBuffer {
     ) {
         this.flushMs = opts.flushMs ?? 250;
         this.maxOps = opts.maxOps ?? 500;
-        this.onError = opts.onError;
+        this.onErrorOpt = opts.onError;
         if (opts.onRollback) this.rollbackListeners.add(opts.onRollback);
     }
 
@@ -60,6 +62,29 @@ export class WriteBuffer {
             for (const listener of [...this.rollbackListeners]) listener();
             throw e;
         }
+        for (const listener of [...this.flushListeners]) listener(batch.length);
+    }
+
+    /**
+     * Register a listener called after each committed batch with its op count. Listeners run after
+     * COMMIT, outside the transaction. Returns a function that unregisters it.
+     */
+    onFlush(listener: (written: number) => void): () => void {
+        this.flushListeners.add(listener);
+        return () => {
+            this.flushListeners.delete(listener);
+        };
+    }
+
+    /**
+     * Register a listener for timer-driven flush failures. While any is registered, those errors go to
+     * the listeners (and the `onError` option, if set) instead of being rethrown. Returns an unsubscribe.
+     */
+    onError(listener: (err: unknown) => void): () => void {
+        this.errorListeners.add(listener);
+        return () => {
+            this.errorListeners.delete(listener);
+        };
     }
 
     /**
@@ -79,8 +104,9 @@ export class WriteBuffer {
             try {
                 this.flush();
             } catch (e) {
-                if (this.onError) this.onError(e);
-                else throw e;
+                if (!this.onErrorOpt && this.errorListeners.size === 0) throw e;
+                this.onErrorOpt?.(e);
+                for (const listener of [...this.errorListeners]) listener(e);
             }
         }, this.flushMs);
         this.timer.unref();

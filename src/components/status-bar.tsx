@@ -1,5 +1,6 @@
 import React from 'react';
-import { Box, Text } from 'ink';
+import os from 'node:os';
+import { Box, Text, useStdout } from 'ink';
 
 interface StatusBarProps {
   exportMessage?: string;
@@ -8,6 +9,35 @@ interface StatusBarProps {
   consoleOpen?: boolean;
   hasErrorMessages?: boolean;
   isPaused?: boolean;
+  /** Path of the crawl database, shown shortened with the session id. */
+  dbPath?: string;
+  sessionId?: number;
+}
+
+/** Shorten a path for display: `~` for the home directory, and `…/` for leading directories beyond `max` characters. */
+export function shortenPath(path: string, max = 40, home: string = os.homedir()): string {
+  let p = home && (path === home || path.startsWith(`${home}/`) || path.startsWith(`${home}\\`))
+    ? `~${path.slice(home.length)}`
+    : path;
+  if (p.length > max) {
+    const parts = p.split(/[\\/]/);
+    // Drop leading directories until it fits, keeping at least the file name.
+    while (parts.length > 1 && `…/${parts.join('/')}`.length > max) parts.shift();
+    p = `…/${parts.join('/')}`;
+  }
+  return p;
+}
+
+/**
+ * The longest session label (db path and `#<sessionId>`) that fits in `room` columns, or '' if none:
+ * `~/…/crawls.db #3`, then `crawls.db #3`, then `#3`.
+ */
+export function sessionLabel(dbPath: string | undefined, sessionId: number | undefined, room = Infinity): string {
+  if (!dbPath) return '';
+  const id = sessionId === undefined ? '' : ` #${sessionId}`;
+  const file = dbPath.split(/[\\/]/).pop() ?? dbPath;
+  const candidates = [`${shortenPath(dbPath)}${id}`, `${file}${id}`, id.trim()];
+  return candidates.find((c) => c.length > 0 && c.length <= room) ?? '';
 }
 
 /** Key hints shown in the status bar; also used for mouse hit-testing in app.tsx. */
@@ -19,6 +49,7 @@ export function getHintsText(isPaused: boolean): string {
 
 const BADGE_PADDING = 1;
 const ACTIVE_BADGE_PADDING = 0;
+const LABEL_GAP = 2;
 
 export const StatusBar: React.FC<StatusBarProps> = ({
   exportMessage = '',
@@ -27,12 +58,19 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   consoleOpen = false,
   hasErrorMessages = false,
   isPaused = false,
+  dbPath,
+  sessionId,
 }) => {
+  const { stdout } = useStdout();
   const defaultHints = getHintsText(isPaused);
   const displayMessage = errorMessage || exportMessage || (isPaused ? 'PAUSED — press p to resume' : defaultHints);
   const color = errorMessage ? 'red' : isPaused ? 'yellow' : undefined;
   const showBadge = messageCount > 0;
   const badgeColor = hasErrorMessages ? 'yellow' : 'cyan';
+  // The session label only shows when it fits beside the message; the hints never give way to it.
+  const badgeWidth = showBadge ? `[C: ${messageCount}]`.length + (consoleOpen ? ACTIVE_BADGE_PADDING : BADGE_PADDING) : 0;
+  const room = (stdout?.columns ?? 0) - 2 - badgeWidth - displayMessage.length - LABEL_GAP;
+  const label = sessionLabel(dbPath, sessionId, room);
 
   return (
     <Box 
@@ -43,6 +81,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
       borderBottom={false} 
       borderColor="gray" 
       paddingX={1}
+      justifyContent="space-between"
     >
       <Text dimColor color={color}>
         {showBadge && (
@@ -61,6 +100,11 @@ export const StatusBar: React.FC<StatusBarProps> = ({
         {showBadge && <Text>{' '.repeat(consoleOpen ? ACTIVE_BADGE_PADDING : BADGE_PADDING)}</Text>}
         {displayMessage}
       </Text>
+      {label && (
+        <Box flexShrink={0} marginLeft={LABEL_GAP}>
+          <Text dimColor>{label}</Text>
+        </Box>
+      )}
     </Box>
   );
 };

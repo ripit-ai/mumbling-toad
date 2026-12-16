@@ -48,6 +48,7 @@ function buildStatRows(stats: CrawlStats): StatRow[] {
     { type: 'pair', label: 'Pages Crawled:', value: String(stats.pagesCrawled), valueColor: 'green', valueBold: true },
     { type: 'pair', label: 'Pages in Queue:', value: String(stats.pagesInQueue), valueColor: 'yellow', valueBold: true },
     { type: 'pair', label: 'Errors:', value: String(stats.errors), valueColor: stats.errors > 0 ? 'red' : 'green', valueBold: true },
+    { type: 'pair', label: 'Blocked (robots):', value: String(stats.blockedByRobots), valueColor: stats.blockedByRobots > 0 ? 'yellow' : undefined },
     { type: 'separator' },
     { type: 'pair', label: 'Elapsed Time:', value: formatDuration(elapsedMs) },
     { type: 'pair', label: 'Pages/Second:', value: pagesPerSecond },

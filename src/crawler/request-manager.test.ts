@@ -50,7 +50,7 @@ describe('SqliteRequestManager', () => {
     let sid: number;
     let rm: SqliteRequestManager;
 
-    function setup(opts?: { lockSecs?: number }) {
+    function setup(opts?: { lockSecs?: number; maxFetches?: number }) {
         store = Store.open(':memory:');
         sid = newSession(store);
         rm = new SqliteRequestManager(store, sid, opts);
@@ -269,6 +269,85 @@ describe('SqliteRequestManager', () => {
         await rm.addRequestsBatched([`${BASE}/1`, `${BASE}/2`]);
         await rm.purge();
         expect(await rm.getTotalCount()).toBe(0);
+    });
+
+    describe('fetch budget (maxFetches)', () => {
+        it('stops serving once the budget is used, but still accepts new requests', async () => {
+            setup({ maxFetches: 2 });
+            await rm.addRequestsBatched([`${BASE}/1`, `${BASE}/2`, `${BASE}/3`]);
+            const a = (await rm.fetchNextRequest())!;
+            const b = (await rm.fetchNextRequest())!;
+            expect(await rm.fetchNextRequest()).toBeNull();
+            await rm.markRequestAsHandled(a);
+            await rm.markRequestAsHandled(b);
+            expect(await rm.checkReadiness()).toEqual({ status: 'finished' });
+            const added = await rm.addRequest({ url: `${BASE}/4` });
+            expect(added.wasAlreadyPresent).toBe(false);
+            expect(await rm.getTotalCount()).toBe(4);
+            expect(await rm.fetchNextRequest()).toBeNull();
+            const pending = store.db
+                .prepare("SELECT COUNT(*) AS n FROM queue WHERE session_id = ? AND state = 'pending'")
+                .get(sid) as { n: number };
+            expect(pending.n).toBe(2);
+        });
+
+        it('waits for in-progress requests of this run before reporting finished', async () => {
+            setup({ maxFetches: 1 });
+            await rm.addRequestsBatched([`${BASE}/1`, `${BASE}/2`]);
+            const a = (await rm.fetchNextRequest())!;
+            expect((await rm.checkReadiness()).status).toBe('waiting');
+            await rm.markRequestAsHandled(a);
+            expect(await rm.checkReadiness()).toEqual({ status: 'finished' });
+        });
+
+        it('still serves retries of requests already fetched in this run', async () => {
+            setup({ maxFetches: 1 });
+            await rm.addRequestsBatched([`${BASE}/1`, `${BASE}/2`]);
+            const a = (await rm.fetchNextRequest())!;
+            a.retryCount = 1;
+            await rm.reclaimRequest(a);
+            expect((await rm.checkReadiness()).status).toBe('ready');
+            const again = (await rm.fetchNextRequest())!;
+            expect(again.id).toBe(a.id);
+            expect(again.retryCount).toBe(1);
+            expect(await rm.fetchNextRequest()).toBeNull();
+        });
+
+        it('a budget of 0 serves nothing', async () => {
+            setup({ maxFetches: 0 });
+            await rm.addRequest({ url: `${BASE}/1` });
+            expect(await rm.fetchNextRequest()).toBeNull();
+            expect(await rm.checkReadiness()).toEqual({ status: 'finished' });
+        });
+
+        it('limits a real crawl to the budget while persisting the discovered frontier', async () => {
+            log.setLevel(log.LEVELS.OFF);
+            const site = await startFixtureSite({
+                '/': { body: '<a href="/a">a</a><a href="/b">b</a><a href="/c">c</a><a href="/d">d</a>' },
+                '/a': { body: 'a' },
+                '/b': { body: 'b' },
+                '/c': { body: 'c' },
+                '/d': { body: 'd' },
+            });
+            try {
+                setup({ maxFetches: 2 });
+                await rm.addRequest({ url: `${site.url}/` });
+                await new CheerioCrawler({
+                    requestManager: rm,
+                    maxConcurrency: 1,
+                    configuration: new Configuration({ persistStorage: false }),
+                    requestHandler: async ({ enqueueLinks }) => {
+                        await enqueueLinks();
+                    },
+                }).run();
+                store.buffer.flush();
+                expect(site.requests).toHaveLength(2);
+                expect(await rm.getTotalCount()).toBe(5);
+                expect(await rm.getHandledCount()).toBe(2);
+            } finally {
+                await site.close();
+            }
+        }, 20_000);
     });
 
     it('recordPacingSignal is unsupported', () => {

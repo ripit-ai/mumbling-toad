@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Box, useApp, useInput, useStdout, Text as InkText } from 'ink';
 import { Prompt } from './components/prompt.js';
 import { Sidebar, type SidebarHandle } from './components/sidebar.js';
@@ -8,15 +8,22 @@ import { Options } from './components/options.js';
 import { PageDetail } from './components/page-detail.js';
 import { ConsolePanel } from './components/console-panel.js';
 import { CrawlEngine } from './crawler/engine.js';
-import { CrawlStats, LegacyPageData, CrawlOptions, OnPageCrawled, OnStatsUpdate, OnCrawlComplete, OnCrawlError } from './crawler/types.js';
-import { DEFAULT_CRAWL_OPTIONS } from './constants.js';
+import type { CrawlStats, PageData, CrawlOptions, OnStatsUpdate, OnCrawlComplete, OnCrawlError } from './crawler/types.js';
+import { APP_VERSION, DEFAULT_CRAWL_OPTIONS } from './constants.js';
+import type { Store } from './storage/store.js';
+import { normalizeUrl } from './utils.js';
 import { exportResults } from './export/index.js';
 import { ConsoleMessage, startCapture, stopCapture } from './console-capture.js';
 import { useMouse } from './hooks/use-mouse.js';
 import { type MouseEvent } from './mouse-parser.js';
 import { type DebugLevel, initDebugLog, closeDebugLog, writeDebugLog } from './debug-logger.js';
 
+/** crawlee version recorded on new sessions. */
+const CRAWLEE_VERSION = '4.0.0';
+
 interface AppProps {
+  /** The open crawl database. Each crawl started from the app is a new session in it. */
+  store: Store;
   initialUrl?: string;
   debugLevel?: DebugLevel;
 }
@@ -38,12 +45,15 @@ const INITIAL_STATS: CrawlStats = {
   pausedDurationMs: 0,
 };
 
-export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
+export const App: React.FC<AppProps> = ({ store, initialUrl, debugLevel }) => {
   const { exit } = useApp();
   const { stdout } = useStdout();
   const [state, setState] = useState<AppState>(initialUrl ? 'crawling' : 'prompting');
   const [stats, setStats] = useState<CrawlStats>(INITIAL_STATS);
-  const [pages, setPages] = useState<LegacyPageData[]>([]);
+  const [sessionId, setSessionId] = useState<number | undefined>(undefined);
+  // Row count and a version bumped on every write: the table reads its window from the store.
+  const [pageCount, setPageCount] = useState(0);
+  const [dataVersion, setDataVersion] = useState(0);
   const [options, setOptions] = useState<CrawlOptions>(DEFAULT_CRAWL_OPTIONS);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [promptValue, setPromptValue] = useState('');
@@ -56,11 +66,9 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
    const [isPaused, setIsPaused] = useState(false);
    const [focusedPanel, setFocusedPanel] = useState<'table' | 'sidebar'>('table');
    const [statsVisible, setStatsVisible] = useState(true);
-   const [detailPage, setDetailPage] = useState<LegacyPageData | null>(null);
+   const [detailPage, setDetailPage] = useState<PageData | null>(null);
   
    const engineRef = useRef<CrawlEngine | null>(null);
-   const pageBuffer = useRef<LegacyPageData[]>([]);
-   const flushIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
    const tableRef = useRef<TableHandle | null>(null);
    const sidebarRef = useRef<SidebarHandle | null>(null);
 
@@ -81,28 +89,10 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
     );
   }
 
-  // Batched page updates: Flush buffer every 200ms
-  useEffect(() => {
-    const interval = setInterval(() => {
-      if (pageBuffer.current.length > 0) {
-        const batch = pageBuffer.current.splice(0);
-        setPages(prev => [...prev, ...batch]);
-      }
-    }, 200);
-    
-    flushIntervalRef.current = interval;
-
-    return () => {
-      if (flushIntervalRef.current) {
-        clearInterval(flushIntervalRef.current);
-      }
-    };
-  }, []);
-
   // Engine callbacks
-  const onPageCrawled: OnPageCrawled = (page) => {
-    // Push to buffer, NOT to state
-    pageBuffer.current.push(page);
+  const onPagesWritten = (total: number) => {
+    setPageCount(total);
+    setDataVersion(v => v + 1);
   };
 
   const onStatsUpdate: OnStatsUpdate = (newStats) => {
@@ -110,25 +100,14 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
     setStats(newStats);
   };
 
-   const onCrawlComplete: OnCrawlComplete = (_pages, _stats) => {
-     // Clear the flush interval to prevent double-flush
-     if (flushIntervalRef.current) {
-       clearInterval(flushIntervalRef.current);
-       flushIntervalRef.current = null;
-     }
-     
-     // Final flush of any remaining buffered pages
-     const remaining = pageBuffer.current.splice(0);
-     if (remaining.length > 0) {
-       setPages(prev => [...prev, ...remaining]);
-     }
-     
+   const onCrawlComplete: OnCrawlComplete = (finalStats) => {
+     setStats(finalStats);
      setIsPaused(false);
      setState('finished');
    };
 
    const onCrawlError: OnCrawlError = (error, url) => {
-     const message = `Error crawling ${url}: ${error.message}`;
+     const message = url ? `Error crawling ${url}: ${error.message}` : `Error: ${error.message}`;
      writeDebugLog('error', message);
      setErrorMessage(message);
      setTimeout(() => setErrorMessage(''), 5000);
@@ -142,10 +121,27 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
   // Create and start engine when entering crawling state
   useEffect(() => {
     if (state === 'crawling' && targetUrl && !engineRef.current) {
-      engineRef.current = new CrawlEngine(
+      // A session is created when a crawl starts (not when the app opens).
+      let startUrl: string;
+      try {
+        startUrl = normalizeUrl(targetUrl);
+      } catch {
+        onCrawlError(new Error(`Invalid URL: ${targetUrl}`));
+        return;
+      }
+      const session = store.sessions.create({
+        startUrl,
         options,
+        appVersion: APP_VERSION,
+        crawleeVersion: CRAWLEE_VERSION,
+      });
+      setSessionId(session.id);
+      setPageCount(0);
+      engineRef.current = new CrawlEngine(
+        store,
+        session.id,
         {
-          onPageCrawled,
+          onPagesWritten,
           onStatsUpdate,
           onCrawlComplete,
           onCrawlError,
@@ -174,7 +170,9 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
         }
       );
 
-      engineRef.current.start(targetUrl);
+      engineRef.current.start('new').catch((err: unknown) => {
+        onCrawlError(err instanceof Error ? err : new Error(String(err)));
+      });
     }
 
     // Cleanup on unmount
@@ -184,7 +182,8 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
         engineRef.current = null;
       }
     };
-  }, [state, targetUrl, options]);
+    // Not keyed on `options`: closing Options mid-crawl must not abort and restart the crawl.
+  }, [state, targetUrl]);
 
   // Initialize start time if we start immediately
   useEffect(() => {
@@ -197,6 +196,11 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
     if (engineRef.current) {
       engineRef.current.abort();
       engineRef.current = null;
+    }
+    try {
+      store.close();
+    } catch {
+      // Exiting anyway; the abort above already flushed and saved the session.
     }
     
     exit();
@@ -274,11 +278,8 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
       if (input === 's') {
         toggleStats();
       }
-      if (input === 'e' && pages.length > 0) {
-       const { csvPath } = exportResults(pages, stats, targetUrl || 'crawl');
-       const csvName = csvPath.split('/').pop();
-       setExportMessage(`Exported to ${csvName}`);
-       setTimeout(() => setExportMessage(''), 3000);
+      if (input === 'e' && pageCount > 0) {
+       runExport();
      }
      if (input === 'o' && !optionsOpen) {
        setOptionsOpen(true);
@@ -291,6 +292,30 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
        setIsPaused(engineRef.current.isPaused);
      }
    }, { isActive: state !== 'prompting' && !optionsOpen && !detailPage });
+
+  const runExport = () => {
+    if (sessionId === undefined) return;
+    try {
+      const { csvPath } = exportResults(store, sessionId, targetUrl || 'crawl');
+      const csvName = csvPath.split('/').pop();
+      setExportMessage(`Exported to ${csvName}`);
+      setTimeout(() => setExportMessage(''), 3000);
+    } catch (err) {
+      onCrawlError(err instanceof Error ? err : new Error(String(err)));
+    }
+  };
+
+  const getRows = useCallback(
+    (offset: number, limit: number): PageData[] =>
+      sessionId === undefined ? [] : store.pages.window(sessionId, offset, limit),
+    [store, sessionId],
+  );
+
+  const openDetail = (page: PageData) => {
+    // Re-read the full row: the table's copy may predate later writes.
+    const fresh = sessionId === undefined ? undefined : store.pages.getByUrl(sessionId, page.url);
+    setDetailPage(fresh ?? page);
+  };
 
   const toggleStats = () => {
     setStatsVisible(prev => !prev);
@@ -343,11 +368,8 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
           setConsoleOpen(prev => !prev);
         } else if (hitLabel('o Options')) {
           setOptionsOpen(true);
-        } else if (hitLabel('e Export') && pages.length > 0) {
-          const { csvPath } = exportResults(pages, stats, targetUrl || 'crawl');
-          const csvName = csvPath.split('/').pop();
-          setExportMessage(`Exported to ${csvName}`);
-          setTimeout(() => setExportMessage(''), 3000);
+        } else if (hitLabel('e Export') && pageCount > 0) {
+          runExport();
         } else if (hitLabel('q Quit')) {
           handleShutdown();
         }
@@ -419,7 +441,7 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
   return (
     <Box flexDirection="column" width="100%" height={termHeight}>
       <Box flexDirection="row" flexGrow={1} overflowY="hidden">
-        <Table ref={tableRef} pages={pages} isFocused={!optionsOpen && focusedPanel === 'table'} width={statsVisible ? Math.floor(termWidth * 0.7) : termWidth} availableHeight={tableAvailableHeight} onSelect={(page) => setDetailPage(page)} />
+        <Table ref={tableRef} total={pageCount} getRows={getRows} dataVersion={dataVersion} isFocused={!optionsOpen && focusedPanel === 'table'} width={statsVisible ? Math.floor(termWidth * 0.7) : termWidth} availableHeight={tableAvailableHeight} onSelect={openDetail} />
         {statsVisible && (
           <Sidebar ref={sidebarRef} stats={stats} isFocused={focusedPanel === 'sidebar'} availableHeight={tableAvailableHeight} />
         )}
@@ -437,6 +459,8 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
          consoleOpen={consoleOpen}
          hasErrorMessages={consoleMessages.some(message => message.level === 'error')}
          isPaused={isPaused}
+         dbPath={store.path}
+         sessionId={sessionId}
        />
     </Box>
   );

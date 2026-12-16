@@ -4,6 +4,8 @@ import { render } from 'ink';
 import meow from 'meow';
 import { App } from './app.js';
 import { parseDebugLevel, type DebugLevel } from './debug-logger.js';
+import { Store } from './storage/store.js';
+import { defaultDbPath } from './storage/paths.js';
 
 const cli = meow(`
 	Usage
@@ -42,10 +44,24 @@ if (cli.flags.debug !== undefined) {
 	resolvedDebugLevel = parsed;
 }
 
+// Temporary wiring (Task 9 adds --db and session flags): every crawl is a new session in the default db.
+let store: Store;
+try {
+	store = Store.open(defaultDbPath());
+} catch (err) {
+	console.error(err instanceof Error ? err.message : String(err));
+	process.exit(1);
+}
+
 process.stdout.write('\x1B[2J\x1B[3J\x1B[H');
-const app = render(<App initialUrl={cli.input[0]} debugLevel={resolvedDebugLevel} />);
+const app = render(<App store={store} initialUrl={cli.input[0]} debugLevel={resolvedDebugLevel} />);
 
 app.waitUntilExit().then(() => {
+	try {
+		store.close();
+	} catch {
+		// Already closed by the app's shutdown path.
+	}
 	process.stdout.write('\x1b[?1003l\x1b[?1006l');
 	process.stdout.write('\x1B[2J\x1B[3J\x1B[H');
 });

@@ -28,9 +28,17 @@ const DEFAULT_BATCH_SIZE = 1000;
  *   page rows the request handler buffered. A crash loses both together; on resume the request is
  *   still `in-progress`, `resetInProgress()` makes it `pending` again, and it is crawled again.
  * - Requests are keyed by `canonicalizeUrl(url)` unless the source carries an explicit `uniqueKey`.
+ * - `maxFetches` is this run's fetch budget (crawlee's `maxRequestsPerCrawl` would drop over-budget links
+ *   before they reach the queue). Once that many distinct requests have been served, only retries of
+ *   requests already served in this run are served; adds are still persisted, so a later run can go on.
  */
 export class SqliteRequestManager implements IRequestManager {
     private lockSecs: number;
+    private readonly maxFetches: number;
+    /** Distinct ids served by fetchNextRequest in this run (counts against `maxFetches`). */
+    private readonly fetchedThisRun = new Set<number>();
+    /** Ids served in this run and not yet marked handled (in progress or reclaimed for a retry). */
+    private readonly openThisRun = new Set<number>();
     /** Ids whose handled mark is queued in the write buffer but not yet committed. */
     private readonly bufferedHandled = new Set<number>();
     /** Lowest order_key in use (≤ 0); loaded once, then maintained in memory (this process owns the session). */
@@ -52,14 +60,16 @@ export class SqliteRequestManager implements IRequestManager {
         minLock: StatementSync;
         resetInProgress: StatementSync;
         purge: StatementSync;
+        fetchableById: StatementSync;
     };
 
     constructor(
         private readonly store: Store,
         private readonly sessionId: number,
-        opts: { lockSecs?: number } = {},
+        opts: { lockSecs?: number; maxFetches?: number } = {},
     ) {
         this.lockSecs = opts.lockSecs ?? 60;
+        this.maxFetches = opts.maxFetches ?? Infinity;
         const db = store.db;
         this.stmts = {
             maxId: db.prepare('SELECT COALESCE(MAX(id), 0) AS n FROM queue WHERE session_id = ?'),
@@ -105,10 +115,18 @@ export class SqliteRequestManager implements IRequestManager {
                 "UPDATE queue SET state = 'pending', locked_until = NULL WHERE session_id = ? AND state = 'in-progress'",
             ),
             purge: db.prepare('DELETE FROM queue WHERE session_id = ?'),
+            fetchableById: db.prepare(
+                `SELECT id, order_key, request_json FROM queue
+                 WHERE session_id = ? AND id = ?
+                   AND (state = 'pending' OR (state = 'in-progress' AND locked_until < ?))`,
+            ),
         };
         // A rolled-back buffer batch discards every queued op, including our handled marks: forget them so
         // the rows (still 'in-progress') are served again once their lock expires.
-        this.offRollback = store.buffer.onRollback(() => this.bufferedHandled.clear());
+        this.offRollback = store.buffer.onRollback(() => {
+            for (const id of this.bufferedHandled) if (this.fetchedThisRun.has(id)) this.openThisRun.add(id);
+            this.bufferedHandled.clear();
+        });
     }
 
     /** Unregister from the store's write buffer. */
@@ -145,6 +163,25 @@ export class SqliteRequestManager implements IRequestManager {
         const ek = Number(expired['order_key']);
         if (pk !== ek) return pk < ek ? pending : expired;
         return Number(pending['id']) < Number(expired['id']) ? pending : expired;
+    }
+
+    /** Like nextFetchable, but once the fetch budget is used only rows already served in this run qualify. */
+    private nextWithinBudget(now: number): Row | undefined {
+        if (this.fetchedThisRun.size < this.maxFetches) return this.nextFetchable(now);
+        let best: Row | undefined;
+        for (const id of this.openThisRun) {
+            if (this.bufferedHandled.has(id)) continue;
+            const row = this.stmts.fetchableById.get(this.sessionId, id, now) as Row | undefined;
+            if (!row) continue;
+            if (
+                !best ||
+                Number(row['order_key']) < Number(best['order_key']) ||
+                (Number(row['order_key']) === Number(best['order_key']) && Number(row['id']) < Number(best['id']))
+            ) {
+                best = row;
+            }
+        }
+        return best;
     }
 
     /** Move every `in-progress` row back to `pending` (used on resume). Returns the number of rows reset. */
@@ -277,9 +314,11 @@ export class SqliteRequestManager implements IRequestManager {
     async fetchNextRequest<T extends Record<string, unknown> = Record<string, unknown>>(): Promise<Request<T> | null> {
         const now = Date.now();
         // Rows with a buffered handled mark are still 'in-progress' in the table; skip them.
-        const row = this.nextFetchable(now);
+        const row = this.nextWithinBudget(now);
         if (!row) return null;
         const id = Number(row['id']);
+        this.fetchedThisRun.add(id);
+        this.openThisRun.add(id);
         this.stmts.lock.run(now + this.lockSecs * 1000, this.sessionId, id);
         const request = Request.fromSchema(JSON.parse(row['request_json'] as string)) as Request<T>;
         request.id = String(id);
@@ -294,6 +333,7 @@ export class SqliteRequestManager implements IRequestManager {
         const json = JSON.stringify(request);
         const handledAtMs = Date.parse(handledAt) || Date.now();
         this.bufferedHandled.add(id);
+        this.openThisRun.delete(id);
         this.store.buffer.enqueue(() => {
             this.stmts.markHandled.run(handledAtMs, json, this.sessionId, id);
             // If the batch later rolls back, the row stays 'in-progress' and is re-served once its lock expires.
@@ -370,7 +410,7 @@ export class SqliteRequestManager implements IRequestManager {
     }
 
     private hasFetchable(): boolean {
-        return this.nextFetchable(Date.now()) !== undefined;
+        return this.nextWithinBudget(Date.now()) !== undefined;
     }
 
     /** Pacing is not supported; crawlee builds its own throttling wrapper when it needs one. */
@@ -384,6 +424,8 @@ export class SqliteRequestManager implements IRequestManager {
     async purge(): Promise<void> {
         this.stmts.purge.run(this.sessionId);
         this.bufferedHandled.clear();
+        this.fetchedThisRun.clear();
+        this.openThisRun.clear();
         this.minOrder = undefined;
     }
 

@@ -22,7 +22,7 @@ export const DEFAULT_CRAWL_OPTIONS: CrawlOptions = {
 
 /**
  * Column definition for the results table.
- * Each column specifies: key (field in LegacyPageData), label (header text), minWidth (in chars), priority (for visibility order)
+ * Each column specifies: key (field in PageData), label (header text), minWidth (in chars), priority (for visibility order)
  * Priority order determines which columns are shown first when terminal width is limited.
  */
 export interface ColumnDefinition {
@@ -32,7 +32,7 @@ export interface ColumnDefinition {
   priority: number;
 }
 
-/** Table column definitions (9 columns, ordered by priority for horizontal scrolling) */
+/** Table column definitions (11 columns, ordered by priority for horizontal scrolling) */
 export const COLUMN_DEFINITIONS: ColumnDefinition[] = [
   { key: "url", label: "URL", minWidth: 35, priority: 1 },
   { key: "statusCode", label: "Status", minWidth: 8, priority: 2 },
@@ -44,4 +44,5 @@ export const COLUMN_DEFINITIONS: ColumnDefinition[] = [
   { key: "wordCount", label: "Words", minWidth: 9, priority: 8 },
   { key: "metaDescription", label: "Meta Desc", minWidth: 20, priority: 9 },
   { key: "contentType", label: "Content Type", minWidth: 14, priority: 10 },
+  { key: "crawlDepth", label: "Depth", minWidth: 7, priority: 11 },
 ];

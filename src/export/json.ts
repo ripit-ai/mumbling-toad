@@ -1,15 +1,45 @@
 import fs from 'fs';
-import { LegacyPageData, CrawlStats } from '../crawler/types.js';
+import type { CrawlOptions, CrawlStats, PageData } from '../crawler/types.js';
+import { EXPORT_BATCH_SIZE } from './csv.js';
 
+export interface JsonSessionMeta {
+  id: number;
+  startUrl: string;
+  options: CrawlOptions;
+  startedAt: number | null;
+  endedAt: number | null;
+}
+
+/**
+ * Write `{ session, stats, pages: [...] }`, streaming the pages array: each batch of
+ * EXPORT_BATCH_SIZE rows is serialized and written on its own.
+ */
 export function exportToJson(
-  pages: LegacyPageData[], 
-  stats: CrawlStats, 
+  session: JsonSessionMeta,
+  stats: CrawlStats,
+  pages: Iterable<PageData>,
   outputPath: string
 ): void {
-  const data = {
-    crawlDate: new Date().toISOString(),
-    stats,
-    pages
-  };
-  fs.writeFileSync(outputPath, JSON.stringify(data, null, 2), 'utf8');
+  const fd = fs.openSync(outputPath, 'w');
+  try {
+    const head = JSON.stringify({ session, stats }, null, 2);
+    // Reopen the object to append the pages array.
+    fs.writeSync(fd, `${head.slice(0, head.lastIndexOf('}')).trimEnd()},\n  "pages": [`);
+    let batch: string[] = [];
+    let first = true;
+    const write = () => {
+      if (batch.length === 0) return;
+      fs.writeSync(fd, `${first ? '' : ','}\n    ${batch.join(',\n    ')}`);
+      first = false;
+      batch = [];
+    };
+    for (const page of pages) {
+      batch.push(JSON.stringify(page));
+      if (batch.length >= EXPORT_BATCH_SIZE) write();
+    }
+    write();
+    fs.writeSync(fd, first ? ']\n}\n' : '\n  ]\n}\n');
+  } finally {
+    fs.closeSync(fd);
+  }
 }

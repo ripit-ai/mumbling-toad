@@ -123,10 +123,19 @@ export class PageRepo {
         ).n;
     }
 
+    /**
+     * One window of pages in seq order. The OFFSET is applied in a subquery on the covering
+     * (session_id, seq) index, so deep windows (follow mode at the end of a 100k-row session) don't
+     * join every skipped row.
+     */
     window(sessionId: number, offset: number, limit: number): PageData[] {
         return this.db
-            .prepare(`${SELECT} WHERE p.session_id = ? ORDER BY p.seq LIMIT ? OFFSET ?`)
-            .all(sessionId, limit, offset)
+            .prepare(
+                `${SELECT} WHERE p.session_id = ? AND p.seq >= (
+                    SELECT seq FROM pages WHERE session_id = ? ORDER BY seq LIMIT 1 OFFSET ?
+                 ) ORDER BY p.seq LIMIT ?`,
+            )
+            .all(sessionId, sessionId, offset, limit)
             .map((r) => toPage(r as Row));
     }
 
