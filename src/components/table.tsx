@@ -66,8 +66,8 @@ export const Table = forwardRef<TableHandle, TableProps>(({ total, getRows, data
 
   // Only the visible window is read from the store; re-read when it moves or new rows are written.
   const { offset, limit } = windowRange(total, scrollOffset, VISIBLE_ROWS);
-  // getRows identity is irrelevant: dataVersion signals new data.
-  const visiblePages = useMemo(() => (limit > 0 ? getRows(offset, limit) : []), [offset, limit, dataVersion]);
+  // dataVersion signals new data; getRows changes identity when the session changes.
+  const visiblePages = useMemo(() => (limit > 0 ? getRows(offset, limit) : []), [offset, limit, dataVersion, getRows]);
 
   useInput((input, key) => {
     if (!isFocused) return;

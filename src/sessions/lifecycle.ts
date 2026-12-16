@@ -1,0 +1,134 @@
+/**
+ * Session lifecycle operations used by the CLI before the TUI renders: create, resume, restart.
+ *
+ * Lock ownership: `prepareResume` / `prepareRestart` take the session lock (refusing a session that a
+ * live process holds) before they change anything, so a second terminal is turned away up front.
+ * `CrawlEngine.start()` then re-acquires it — allowed, because it is the same pid — and from that point
+ * the engine owns the lock: it heartbeats it and releases it when the crawl finishes, stops or aborts.
+ * If the engine is never started after a successful prepare, the caller must call
+ * `store.sessions.releaseLock(id)` (a lock left by an exited process is reconciled as stale anyway).
+ */
+import { SqliteRequestManager } from '../crawler/request-manager.js';
+import type { CrawlOptions } from '../crawler/types.js';
+import { APP_VERSION } from '../constants.js';
+import type { SessionRecord } from '../storage/sessions.js';
+import type { Store } from '../storage/store.js';
+import { canonicalizeUrl } from '../utils.js';
+
+/** crawlee version recorded on new sessions. */
+export const CRAWLEE_VERSION = '4.0.0';
+
+/** The only options that may change when a session is resumed; scope options stay locked. */
+export type RuntimeOverrides = Partial<Pick<CrawlOptions, 'maxPages' | 'maxConcurrency' | 'requestDelayMs'>>;
+
+const RUNTIME_KEYS = ['maxPages', 'maxConcurrency', 'requestDelayMs'] as const;
+
+export class SessionNotFoundError extends Error {
+    constructor(readonly sessionId: number) {
+        super(`Session ${sessionId} not found`);
+        this.name = 'SessionNotFoundError';
+    }
+}
+
+function requireSession(store: Store, id: number): SessionRecord {
+    const s = store.sessions.get(id);
+    if (!s) throw new SessionNotFoundError(id);
+    return s;
+}
+
+/** Create a new `running` session. Called when a crawl starts, not when the app opens. */
+export function createSession(store: Store, startUrl: string, options: CrawlOptions): SessionRecord {
+    return store.sessions.create({ startUrl, options, appVersion: APP_VERSION, crawleeVersion: CRAWLEE_VERSION });
+}
+
+/**
+ * Take the lock on a session to continue it: apply the runtime overrides (only max pages, concurrency
+ * and request delay; anything else is ignored), put in-progress queue rows back to pending and mark it
+ * `running`. Throws SessionLockedError if another live process holds a fresh lock.
+ */
+export function prepareResume(store: Store, id: number, overrides: RuntimeOverrides = {}): SessionRecord {
+    const session = requireSession(store, id);
+    store.sessions.acquireLock(id);
+
+    const options: CrawlOptions = { ...session.options };
+    for (const key of RUNTIME_KEYS) {
+        const value = overrides[key];
+        if (value !== undefined) options[key] = value;
+    }
+
+    const rm = new SqliteRequestManager(store, id);
+    try {
+        rm.resetInProgress();
+    } finally {
+        rm.dispose();
+    }
+    store.sessions.update(id, { options, status: 'running' });
+    return requireSession(store, id);
+}
+
+/**
+ * Take the lock on a session to crawl it again from scratch under the same id: delete its pages,
+ * links, urls and queue, re-seed the start URL and reset its stats and timestamps.
+ * Throws SessionLockedError (before deleting anything) if another live process holds a fresh lock.
+ */
+export function prepareRestart(store: Store, id: number): SessionRecord {
+    const session = requireSession(store, id);
+    store.sessions.acquireLock(id);
+
+    store.pages.clearSession(id);
+    const rm = new SqliteRequestManager(store, id);
+    try {
+        // addRequest writes its row synchronously (one transaction) before the returned promise settles.
+        void rm.addRequest({ url: session.startUrl, uniqueKey: canonicalizeUrl(session.startUrl), crawlDepth: 0 });
+    } finally {
+        rm.dispose();
+    }
+    store.sessions.update(id, {
+        status: 'running',
+        startedAt: Date.now(),
+        endedAt: null,
+        stats: null,
+        pausedDurationMs: 0,
+        analysisStatus: null,
+        analysisCompletedAt: null,
+    });
+    return requireSession(store, id);
+}
+
+/** Queue rows still to crawl (pending or in-progress) for one session. */
+export function countPending(store: Store, id: number): number {
+    return (
+        store.db
+            .prepare("SELECT COUNT(*) AS n FROM queue WHERE session_id = ? AND state IN ('pending', 'in-progress')")
+            .get(id) as { n: number }
+    ).n;
+}
+
+/** Whether the session's queue has anything left to crawl. */
+export function hasPendingWork(store: Store, id: number): boolean {
+    return (
+        store.db
+            .prepare("SELECT 1 FROM queue WHERE session_id = ? AND state IN ('pending', 'in-progress') LIMIT 1")
+            .get(id) !== undefined
+    );
+}
+
+/** Per-session page row counts and pending queue counts, for the session list. */
+export function sessionCounts(store: Store): { pages: Map<number, number>; queued: Map<number, number> } {
+    const pages = new Map<number, number>();
+    for (const r of store.db.prepare('SELECT session_id AS id, COUNT(*) AS n FROM pages GROUP BY session_id').all() as {
+        id: number;
+        n: number;
+    }[]) {
+        pages.set(r.id, r.n);
+    }
+    const queued = new Map<number, number>();
+    for (const r of store.db
+        .prepare(
+            "SELECT session_id AS id, COUNT(*) AS n FROM queue WHERE state IN ('pending', 'in-progress') GROUP BY session_id",
+        )
+        .all() as { id: number; n: number }[]) {
+        queued.set(r.id, r.n);
+    }
+    return { pages, queued };
+}

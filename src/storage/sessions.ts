@@ -31,7 +31,7 @@ export class SessionLockedError extends Error {
         readonly sessionId: number,
         readonly ownerPid: number,
     ) {
-        super(`Session ${sessionId} is in use by process ${ownerPid}`);
+        super(`Session ${sessionId} is being crawled by process ${ownerPid}`);
         this.name = 'SessionLockedError';
     }
 }

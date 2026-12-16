@@ -1,0 +1,135 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { SessionLockedError } from '../storage/sessions.js';
+import { Store } from '../storage/store.js';
+import { tmpFile } from '../storage/test-helpers.js';
+import { makeSession, seedPages } from '../test-support/pages.js';
+import { SqliteRequestManager } from '../crawler/request-manager.js';
+import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
+import {
+    countPending,
+    createSession,
+    hasPendingWork,
+    prepareRestart,
+    prepareResume,
+    type RuntimeOverrides,
+} from './lifecycle.js';
+
+function queueStates(store: Store, sid: number): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const r of store.db
+        .prepare('SELECT state, COUNT(*) AS n FROM queue WHERE session_id = ? GROUP BY state')
+        .all(sid) as { state: string; n: number }[]) {
+        out[r.state] = r.n;
+    }
+    return out;
+}
+
+async function seedQueue(store: Store, sid: number, urls: string[]): Promise<SqliteRequestManager> {
+    const rm = new SqliteRequestManager(store, sid);
+    for (const url of urls) await rm.addRequest({ url });
+    return rm;
+}
+
+describe('session lifecycle', () => {
+    let store: Store;
+
+    beforeEach(() => {
+        store = Store.open(tmpFile());
+    });
+    afterEach(() => {
+        store.close();
+    });
+
+    it('createSession stores the start URL and options as a running session', () => {
+        const s = createSession(store, 'https://e.com/', { ...DEFAULT_CRAWL_OPTIONS, maxPages: 5 });
+        expect(s.status).toBe('running');
+        expect(s.startUrl).toBe('https://e.com/');
+        expect(store.sessions.get(s.id)?.options.maxPages).toBe(5);
+    });
+
+    it('prepareResume marks a stopped session running, takes the lock and resets in-progress rows', async () => {
+        const sid = makeSession(store);
+        const rm = await seedQueue(store, sid, ['https://e.com/a', 'https://e.com/b']);
+        await rm.fetchNextRequest(); // a -> in-progress
+        rm.dispose();
+        store.sessions.update(sid, { status: 'stopped' });
+        expect(queueStates(store, sid)['in-progress']).toBe(1);
+
+        const s = prepareResume(store, sid);
+        expect(s.id).toBe(sid);
+        expect(s.status).toBe('running');
+        expect(s.ownerPid).toBe(process.pid);
+        expect(queueStates(store, sid)).toEqual({ pending: 2 });
+    });
+
+    it('prepareResume refuses a session with a fresh lock held by another live process', () => {
+        const sid = makeSession(store);
+        store.sessions.update(sid, { status: 'stopped', ownerPid: process.ppid, heartbeatAt: Date.now() });
+        expect(() => prepareResume(store, sid)).toThrow(SessionLockedError);
+        try {
+            prepareResume(store, sid);
+        } catch (e) {
+            expect((e as SessionLockedError).ownerPid).toBe(process.ppid);
+            expect((e as Error).message).toBe(`Session ${sid} is being crawled by process ${process.ppid}`);
+        }
+        expect(store.sessions.get(sid)?.status).toBe('stopped');
+    });
+
+    it('prepareResume persists runtime overrides but never scope options', () => {
+        const sid = makeSession(store, 'https://e.com/', { maxPages: 10, maxDepth: 3 });
+        store.sessions.update(sid, { status: 'stopped' });
+        const overrides = { maxPages: 50, requestDelayMs: 0, maxDepth: 99 } as unknown as RuntimeOverrides;
+        const s = prepareResume(store, sid, overrides);
+        expect(s.options.maxPages).toBe(50);
+        expect(s.options.requestDelayMs).toBe(0);
+        expect(s.options.maxDepth).toBe(3);
+        const stored = store.sessions.get(sid)!.options;
+        expect(stored.maxPages).toBe(50);
+        expect(stored.maxDepth).toBe(3);
+    });
+
+    it('prepareResume throws for an unknown session', () => {
+        expect(() => prepareResume(store, 999)).toThrow(/Session 999 not found/);
+    });
+
+    it('prepareRestart clears the data, re-seeds the start URL and keeps the id', async () => {
+        const sid = makeSession(store, 'https://e.com/');
+        seedPages(store, sid, 3);
+        const rm = await seedQueue(store, sid, ['https://e.com/a', 'https://e.com/b']);
+        rm.dispose();
+        store.sessions.update(sid, { status: 'finished', endedAt: Date.now(), stats: { pagesCrawled: 3 } as never });
+
+        const s = prepareRestart(store, sid);
+        expect(s.id).toBe(sid);
+        expect(s.status).toBe('running');
+        expect(s.endedAt).toBeNull();
+        expect(s.stats).toBeNull();
+        expect(s.ownerPid).toBe(process.pid);
+        expect(store.pages.count(sid)).toBe(0);
+        expect(queueStates(store, sid)).toEqual({ pending: 1 });
+        const row = store.db.prepare('SELECT url FROM queue WHERE session_id = ?').get(sid) as { url: string };
+        expect(row.url).toBe('https://e.com/');
+    });
+
+    it('prepareRestart refuses a session locked by another live process and leaves its data', () => {
+        const sid = makeSession(store);
+        seedPages(store, sid, 2);
+        store.sessions.update(sid, { ownerPid: process.ppid, heartbeatAt: Date.now() });
+        expect(() => prepareRestart(store, sid)).toThrow(SessionLockedError);
+        expect(store.pages.count(sid)).toBe(2);
+    });
+
+    it('hasPendingWork and countPending reflect pending and in-progress queue rows', async () => {
+        const sid = makeSession(store);
+        expect(hasPendingWork(store, sid)).toBe(false);
+        const rm = await seedQueue(store, sid, ['https://e.com/a', 'https://e.com/b']);
+        expect(hasPendingWork(store, sid)).toBe(true);
+        await rm.fetchNextRequest();
+        expect(countPending(store, sid)).toBe(2);
+        const r = await rm.fetchNextRequest();
+        await rm.markRequestAsHandled(r!);
+        store.buffer.flush();
+        rm.dispose();
+        expect(countPending(store, sid)).toBe(1);
+    });
+});

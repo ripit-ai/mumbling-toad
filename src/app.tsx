@@ -9,8 +9,11 @@ import { PageDetail } from './components/page-detail.js';
 import { ConsolePanel } from './components/console-panel.js';
 import { CrawlEngine } from './crawler/engine.js';
 import type { CrawlStats, PageData, CrawlOptions, OnStatsUpdate, OnCrawlComplete, OnCrawlError } from './crawler/types.js';
-import { APP_VERSION, DEFAULT_CRAWL_OPTIONS } from './constants.js';
+import { DEFAULT_CRAWL_OPTIONS } from './constants.js';
 import type { Store } from './storage/store.js';
+import { rebuildStats } from './storage/stats.js';
+import type { LaunchPlan } from './sessions/launch.js';
+import { countPending, createSession } from './sessions/lifecycle.js';
 import { normalizeUrl } from './utils.js';
 import { exportResults } from './export/index.js';
 import { ConsoleMessage, startCapture, stopCapture } from './console-capture.js';
@@ -18,13 +21,14 @@ import { useMouse } from './hooks/use-mouse.js';
 import { type MouseEvent } from './mouse-parser.js';
 import { type DebugLevel, initDebugLog, closeDebugLog, writeDebugLog } from './debug-logger.js';
 
-/** crawlee version recorded on new sessions. */
-const CRAWLEE_VERSION = '4.0.0';
-
 interface AppProps {
-  /** The open crawl database. Each crawl started from the app is a new session in it. */
+  /** The open crawl database. */
   store: Store;
-  initialUrl?: string;
+  /**
+   * What to do at start-up. `resume` / `restart` sessions must already be prepared (locked and reset)
+   * by `prepareResume` / `prepareRestart`; the engine then takes over the lock and releases it.
+   */
+  launch: LaunchPlan;
   debugLevel?: DebugLevel;
 }
 
@@ -45,20 +49,50 @@ const INITIAL_STATS: CrawlStats = {
   pausedDurationMs: 0,
 };
 
-export const App: React.FC<AppProps> = ({ store, initialUrl, debugLevel }) => {
+/** Start-up state for a launch plan; an existing session is read once from the store. */
+function initialFromLaunch(store: Store, launch: LaunchPlan) {
+  if (launch.kind === 'new' || launch.kind === 'list' || launch.kind === 'delete') {
+    const initialUrl = launch.kind === 'new' ? launch.url : undefined;
+    return {
+      state: (initialUrl ? 'crawling' : 'prompting') as AppState,
+      sessionId: undefined,
+      targetUrl: initialUrl,
+      options: DEFAULT_CRAWL_OPTIONS,
+      stats: INITIAL_STATS,
+      pageCount: 0,
+    };
+  }
+  const session = store.sessions.get(launch.id);
+  if (!session) throw new Error(`Session ${launch.id} not found`);
+  return {
+    // `open` browses a stored session without an engine; resume and restart crawl it.
+    state: (launch.kind === 'open' ? 'finished' : 'crawling') as AppState,
+    sessionId: session.id,
+    targetUrl: session.startUrl,
+    options: session.options,
+    stats: rebuildStats(store, session.id, countPending(store, session.id)),
+    pageCount: store.pages.count(session.id),
+  };
+}
+
+export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
   const { exit } = useApp();
   const { stdout } = useStdout();
-  const [state, setState] = useState<AppState>(initialUrl ? 'crawling' : 'prompting');
-  const [stats, setStats] = useState<CrawlStats>(INITIAL_STATS);
-  const [sessionId, setSessionId] = useState<number | undefined>(undefined);
+  const [initial] = useState(() => initialFromLaunch(store, launch));
+  // Sessions created in the app are crawled from their start URL; launched sessions continue.
+  const startMode: 'new' | 'resume' = launch.kind === 'new' ? 'new' : 'resume';
+  const initialUrl = launch.kind === 'new' ? launch.url : undefined;
+  const [state, setState] = useState<AppState>(initial.state);
+  const [stats, setStats] = useState<CrawlStats>(initial.stats);
+  const [sessionId, setSessionId] = useState<number | undefined>(initial.sessionId);
   // Row count and a version bumped on every write: the table reads its window from the store.
-  const [pageCount, setPageCount] = useState(0);
+  const [pageCount, setPageCount] = useState(initial.pageCount);
   const [dataVersion, setDataVersion] = useState(0);
-  const [options, setOptions] = useState<CrawlOptions>(DEFAULT_CRAWL_OPTIONS);
+  const [options, setOptions] = useState<CrawlOptions>(initial.options);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [promptValue, setPromptValue] = useState('');
   const [promptOptionsOpen, setPromptOptionsOpen] = useState(false);
-  const [targetUrl, setTargetUrl] = useState<string | undefined>(initialUrl);
+  const [targetUrl, setTargetUrl] = useState<string | undefined>(initial.targetUrl);
    const [exportMessage, setExportMessage] = useState<string>('');
    const [errorMessage, setErrorMessage] = useState<string>('');
    const [consoleMessages, setConsoleMessages] = useState<ConsoleMessage[]>([]);
@@ -120,8 +154,11 @@ export const App: React.FC<AppProps> = ({ store, initialUrl, debugLevel }) => {
 
   // Create and start engine when entering crawling state
   useEffect(() => {
-    if (state === 'crawling' && targetUrl && !engineRef.current) {
-      // A session is created when a crawl starts (not when the app opens).
+    if (state !== 'crawling' || engineRef.current) return;
+    if (sessionId === undefined) {
+      // A new session is created when its crawl starts (not when the app opens); setting its id
+      // re-runs this effect, which then starts the engine.
+      if (!targetUrl) return;
       let startUrl: string;
       try {
         startUrl = normalizeUrl(targetUrl);
@@ -129,17 +166,15 @@ export const App: React.FC<AppProps> = ({ store, initialUrl, debugLevel }) => {
         onCrawlError(new Error(`Invalid URL: ${targetUrl}`));
         return;
       }
-      const session = store.sessions.create({
-        startUrl,
-        options,
-        appVersion: APP_VERSION,
-        crawleeVersion: CRAWLEE_VERSION,
-      });
-      setSessionId(session.id);
+      const session = createSession(store, startUrl, options);
       setPageCount(0);
+      setSessionId(session.id);
+      return;
+    }
+    try {
       engineRef.current = new CrawlEngine(
         store,
-        session.id,
+        sessionId,
         {
           onPagesWritten,
           onStatsUpdate,
@@ -170,9 +205,11 @@ export const App: React.FC<AppProps> = ({ store, initialUrl, debugLevel }) => {
         }
       );
 
-      engineRef.current.start('new').catch((err: unknown) => {
+      engineRef.current.start(startMode).catch((err: unknown) => {
         onCrawlError(err instanceof Error ? err : new Error(String(err)));
       });
+    } catch (err) {
+      onCrawlError(err instanceof Error ? err : new Error(String(err)));
     }
 
     // Cleanup on unmount
@@ -183,7 +220,7 @@ export const App: React.FC<AppProps> = ({ store, initialUrl, debugLevel }) => {
       }
     };
     // Not keyed on `options`: closing Options mid-crawl must not abort and restart the crawl.
-  }, [state, targetUrl]);
+  }, [state, sessionId]);
 
   // Initialize start time if we start immediately
   useEffect(() => {
