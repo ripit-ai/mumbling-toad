@@ -16,8 +16,8 @@ import { runExtractors } from './extractors/index.js';
 import { extractLinks } from './extractors/links.js';
 import { deriveIndexability } from './indexability.js';
 import { SqliteRequestManager } from './request-manager.js';
-import { addScopeHost, createScope, isInternal, passesPatterns, redirectFollow, type Scope } from './scope.js';
-import { ManualRedirectHttpClient, originalContentType } from './http-client.js';
+import { createScope, isInternal, passesPatterns, redirectFollow, type Scope } from './scope.js';
+import { ManualRedirectHttpClient, originalContentType, type IHttpClient } from './http-client.js';
 import { decideResponse, MAX_RETRY_AFTER_MS } from './handle-response.js';
 import { canonicalizeUrl, normalizeUrl } from '../utils.js';
 import { HEARTBEAT_INTERVAL_MS } from '../storage/sessions.js';
@@ -47,6 +47,8 @@ export interface EngineTuning {
   maxRequestRetries?: number;
   /** Default HEARTBEAT_INTERVAL_MS. */
   heartbeatIntervalMs?: number;
+  /** Test seam: the client ManualRedirectHttpClient wraps. Default impit. */
+  innerHttpClient?: IHttpClient;
 }
 
 const STATS_UI_INTERVAL_MS = 500;
@@ -266,7 +268,7 @@ export class CrawlEngine {
       navigationTimeoutSecs: timeoutSecs,
       maxRequestRetries: this.maxRetries,
       // Redirects are not followed: every hop becomes a row. Non-HTML and error bodies are not downloaded.
-      httpClient: new ManualRedirectHttpClient(undefined, { userAgent: this.options.userAgent }),
+      httpClient: new ManualRedirectHttpClient(this.tuning.innerHttpClient, { userAgent: this.options.userAgent }),
       // One session, so cookies set by a 3xx reach the redirect target. Never add 429 throttling here
       // (sameDomainDelaySecs, a throttling request manager): the handler retries 429s itself.
       // The session is never retired (errors, usage count, age): retiring it would drop its cookie jar.
@@ -612,19 +614,12 @@ export class CrawlEngine {
   }
 
   /**
-   * Whether a redirect or meta refresh target is fetched. Only in-scope targets are; the start URL's
-   * redirect chain may adopt a new host as scope (spec 5.5a; see redirectFollow for the limits), which
-   * happens here. Other targets stay on the row (and its edge) only.
+   * Whether a redirect or meta refresh target is fetched: only in-scope targets are (see redirectFollow).
+   * Other targets stay on the row (and its edge) only; the crawl never moves to another host.
    */
   private admitRedirect(context: Context, target: string): boolean {
     const startChain = context.request.userData.startChain === true;
-    const action = redirectFollow(target, this.scope, { startChain, startHost: new URL(this.startUrl).hostname });
-    if (action === 'adopt') {
-      const host = new URL(target).hostname.toLowerCase();
-      addScopeHost(this.scope, host);
-      if (!this.lockLost) this.store.sessions.update(this.sessionId, { scopeHost: host });
-    }
-    return action !== 'skip';
+    return redirectFollow(target, this.scope, { startChain }) === 'follow';
   }
 
   /** The one edge of a redirect or meta refresh row, to its target. */

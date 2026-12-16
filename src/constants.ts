@@ -70,6 +70,7 @@ export const DEFAULT_CRAWL_OPTIONS: CrawlOptions = {
   robotsUserAgent: "MumblingToad",
   include: [],
   exclude: [],
+  crawlScope: "subdomain",
 };
 
 /**

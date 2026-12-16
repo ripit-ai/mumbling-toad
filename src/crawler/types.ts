@@ -79,7 +79,16 @@ export interface CrawlOptions {
 
   /** Regex sources (case-insensitive); matching URLs are skipped (never the start URL) */
   exclude: string[];
+
+  /**
+   * Which hosts the crawl may request (default: 'subdomain'). 'subdomain': the start host and its www twin.
+   * 'domain': every host under the start host's registered domain (the start host alone when it has none).
+   */
+  crawlScope: CrawlScope;
 }
+
+/** The crawl boundary: see CrawlOptions.crawlScope. */
+export type CrawlScope = 'subdomain' | 'domain';
 
 /**
  * Callback fired periodically with updated crawl statistics.

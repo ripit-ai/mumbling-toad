@@ -2,12 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
 import { vi } from 'vitest';
 import {
-  addScopeHost, compilePatterns, createScope, isInternal, isPrivateHost, MAX_PATTERN_LENGTH, MAX_PATTERN_URL_LENGTH,
+  compilePatterns, createScope, isInternal, MAX_PATTERN_LENGTH, MAX_PATTERN_URL_LENGTH,
   MAX_PATTERNS, passesPatterns, redirectFollow, validatePattern,
 } from './scope.js';
+import type { CrawlScope } from './types.js';
 
 const scopeWith = (include: string[], exclude: string[] = [], scopeHost: string | null = null) =>
   createScope('https://example.com/', { ...DEFAULT_CRAWL_OPTIONS, include, exclude }, scopeHost);
+const scopeFor = (start: string, crawlScope: CrawlScope, scopeHost: string | null = null) =>
+  createScope(start, { ...DEFAULT_CRAWL_OPTIONS, crawlScope }, scopeHost);
 
 describe('validatePattern', () => {
   it('returns an error message for an invalid regex and null for a valid one', () => {
@@ -72,74 +75,89 @@ describe('passesPatterns', () => {
 });
 
 describe('isInternal', () => {
-  it('treats the start host and scopeHost as internal, other subdomains as external', () => {
-    const s = scopeWith([], [], 'www.example.com');
-    expect(isInternal('https://example.com/a', s)).toBe(true);
-    expect(isInternal('https://www.example.com/a', s)).toBe(true);
-    expect(isInternal('https://blog.example.com/a', s)).toBe(false);
-  });
-  it('addScopeHost adds a host', () => {
-    const s = scopeWith([]);
-    addScopeHost(s, 'WWW.Example.com');
-    expect(isInternal('https://www.example.com/', s)).toBe(true);
+  it('defaults to subdomain mode', () => {
+    expect(DEFAULT_CRAWL_OPTIONS.crawlScope).toBe('subdomain');
+    expect(isInternal('https://blog.example.com/a', scopeWith([]))).toBe(false);
   });
   it('is false for an unparseable URL', () => {
     expect(isInternal('not a url', scopeWith([]))).toBe(false);
   });
 });
 
-describe('isPrivateHost', () => {
-  it('is true for loopback, private, link-local and unique-local hosts', () => {
-    for (const host of [
-      'localhost', 'app.localhost', '127.0.0.1', '127.9.9.9', '10.1.2.3', '172.16.0.1', '172.31.255.255',
-      '192.168.1.1', '169.254.169.254', '0.0.0.0', '[::1]', '::1', '[::]', '[fc00::1]', '[fd12:3456::1]',
-      '[fe80::1]', '[febf::1]', '[::ffff:7f00:1]', '[::ffff:10.0.0.1]',
-      // Trailing dots name the same host; CGNAT 100.64.0.0/10.
-      'localhost.', 'foo.localhost.', '127.0.0.1.', '100.64.0.1', '100.127.255.255',
-    ]) {
-      expect(isPrivateHost(host), host).toBe(true);
-    }
+describe('isInternal: subdomain mode', () => {
+  it('includes the start host and its www twin, either direction', () => {
+    const s = scopeFor('https://example.com/', 'subdomain');
+    expect(isInternal('https://www.example.com/x', s)).toBe(true);
+    expect(isInternal('https://EXAMPLE.com./x', s)).toBe(true);
+    expect(isInternal('http://example.com:8080/x', s)).toBe(true);
+    const w = scopeFor('https://www.example.com/', 'subdomain');
+    expect(isInternal('https://example.com/', w)).toBe(true);
+    expect(isInternal('https://www.example.com./', w)).toBe(true);
   });
-  it('is false for public names and addresses', () => {
-    for (const host of ['example.com', '8.8.8.8', '172.32.0.1', '172.15.0.1', '192.169.0.1', '[2001:db8::1]', '[fec0::1]', 'localhost.example.com', '100.63.255.255', '100.128.0.1', 'example.com.']) {
-      expect(isPrivateHost(host), host).toBe(false);
+  it('excludes sibling subdomains and other domains', () => {
+    const s = scopeFor('https://example.com/', 'subdomain');
+    expect(isInternal('https://shop.example.com/', s)).toBe(false);
+    expect(isInternal('https://www.www.example.com/', s)).toBe(false);
+    expect(isInternal('https://example.org/', s)).toBe(false);
+    expect(isInternal('https://notexample.com/', s)).toBe(false);
+  });
+  it('still treats a stored legacy scopeHost as internal', () => {
+    const s = scopeFor('https://example.com/', 'subdomain', 'CDN.other.net');
+    expect(isInternal('https://cdn.other.net/', s)).toBe(true);
+    expect(isInternal('https://other.net/', s)).toBe(false);
+  });
+});
+
+describe('isInternal: domain mode', () => {
+  it('includes every host under the registered domain', () => {
+    const s = scopeFor('https://www.example.com/', 'domain');
+    for (const h of ['example.com', 'shop.example.com', 'a.b.example.com', 'Shop.Example.com.']) {
+      expect(isInternal(`https://${h}/`, s), h).toBe(true);
     }
+    expect(isInternal('https://example.org/', s)).toBe(false);
+    expect(isInternal('https://notexample.com/', s)).toBe(false);
+  });
+  it('respects public suffixes', () => {
+    const s = scopeFor('https://shop.example.co.uk/', 'domain');
+    expect(isInternal('https://www.example.co.uk/', s)).toBe(true);
+    expect(isInternal('https://other.co.uk/', s)).toBe(false);
+    expect(isInternal('https://co.uk/', s)).toBe(false);
+  });
+  it('falls back to the subdomain rule when the start host has no registered domain', () => {
+    expect(isInternal('http://127.0.0.2/', scopeFor('http://127.0.0.1:3000/', 'domain'))).toBe(false);
+    expect(isInternal('http://127.0.0.1:9/', scopeFor('http://127.0.0.1:3000/', 'domain'))).toBe(true);
+    expect(isInternal('http://foo.localhost/', scopeFor('http://localhost/', 'domain'))).toBe(false);
+    expect(isInternal('http://intranet/', scopeFor('http://intranet/', 'domain'))).toBe(true);
+    expect(isInternal('http://other/', scopeFor('http://intranet/', 'domain'))).toBe(false);
+    expect(isInternal('http://[::1]:8/', scopeFor('http://[::1]/', 'domain'))).toBe(true);
   });
 });
 
 describe('redirectFollow', () => {
-  const pub = { startChain: true, startHost: 'example.com' };
+  const chain = { startChain: true };
   it('follows an internal target that passes the patterns, whatever the chain', () => {
-    expect(redirectFollow('https://example.com/x', scopeWith([]), { ...pub, startChain: false })).toBe('follow');
-    expect(redirectFollow('https://example.com/x', scopeWith([]), pub)).toBe('follow');
+    expect(redirectFollow('https://example.com/x', scopeWith([]), { startChain: false })).toBe('follow');
+    expect(redirectFollow('https://example.com/x', scopeWith([]), chain)).toBe('follow');
   });
   it('skips an external target outside the start chain', () => {
-    expect(redirectFollow('https://other.com/x', scopeWith([]), { ...pub, startChain: false })).toBe('skip');
+    expect(redirectFollow('https://other.com/x', scopeWith([]), { startChain: false })).toBe('skip');
   });
-  it('adopts a new public host in the start chain', () => {
-    expect(redirectFollow('https://www.example.com/', scopeWith([]), pub)).toBe('adopt');
+  it('skips an out-of-scope target even in the start chain (no host adoption)', () => {
+    expect(redirectFollow('https://shop.example.com/', scopeFor('https://example.com/', 'subdomain'), chain)).toBe('skip');
+    expect(redirectFollow('https://other.com/', scopeFor('https://example.com/', 'domain'), chain)).toBe('skip');
+    expect(redirectFollow('http://127.0.0.1/', scopeWith([]), chain)).toBe('skip');
+  });
+  it('follows the www twin in the start chain', () => {
+    expect(redirectFollow('https://www.example.com/', scopeWith([]), chain)).toBe('follow');
   });
   it('applies exclude patterns in the start chain too', () => {
-    expect(redirectFollow('https://www.example.com/private/', scopeWith([], ['/private/']), pub)).toBe('skip');
-    expect(redirectFollow('https://example.com/private/', scopeWith([], ['/private/']), pub)).toBe('skip');
+    expect(redirectFollow('https://www.example.com/private/', scopeWith([], ['/private/']), chain)).toBe('skip');
+    expect(redirectFollow('https://example.com/private/', scopeWith([], ['/private/']), chain)).toBe('skip');
   });
   it('never applies include patterns in the start chain (they never apply to the start URL)', () => {
-    expect(redirectFollow('https://www.example.com/', scopeWith(['/blog/']), pub)).toBe('adopt');
-    expect(redirectFollow('https://example.com/home', scopeWith(['/blog/']), pub)).toBe('follow');
+    expect(redirectFollow('https://www.example.com/', scopeWith(['/blog/']), chain)).toBe('follow');
+    expect(redirectFollow('https://example.com/home', scopeWith(['/blog/']), chain)).toBe('follow');
     // Outside the start chain include still applies.
-    expect(redirectFollow('https://example.com/home', scopeWith(['/blog/']), { ...pub, startChain: false })).toBe('skip');
-    // The private-host guard still applies.
-    expect(redirectFollow('http://127.0.0.1/', scopeWith(['/blog/']), pub)).toBe('skip');
-  });
-  it('refuses to adopt a private or loopback host from a public start URL', () => {
-    for (const target of ['http://127.0.0.1/', 'http://localhost:8080/', 'http://169.254.169.254/latest/', 'http://10.0.0.5/', 'http://[::1]/', 'http://[fd00::1]/']) {
-      expect(redirectFollow(target, scopeWith([]), pub), target).toBe('skip');
-    }
-  });
-  it('adopts a private host when the start URL host is itself private (local and staging crawls)', () => {
-    const local = createScope('http://localhost:3000/', DEFAULT_CRAWL_OPTIONS, null);
-    expect(redirectFollow('http://127.0.0.1:3000/', local, { startChain: true, startHost: 'localhost' })).toBe('adopt');
-    const lan = createScope('http://192.168.1.10/', DEFAULT_CRAWL_OPTIONS, null);
-    expect(redirectFollow('http://10.0.0.2/', lan, { startChain: true, startHost: '192.168.1.10' })).toBe('adopt');
+    expect(redirectFollow('https://example.com/home', scopeWith(['/blog/']), { startChain: false })).toBe('skip');
   });
 });

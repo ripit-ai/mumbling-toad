@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Store } from '../storage/store.js';
 import { tmpFile } from '../storage/test-helpers.js';
 import { startFixtureSite, type FixtureRoute, type FixtureSite } from '../test-support/fixture-site.js';
+import { HostMapClient } from '../test-support/host-map-client.js';
 import { makeSession } from '../test-support/pages.js';
 import { getChainFor } from '../analysis/redirect-chains.js';
 import { CrawlEngine, type EngineCallbacks, type EngineTuning } from './engine.js';
@@ -45,6 +46,8 @@ describe('CrawlEngine redirects, meta refresh and error responses (F3)', () => {
             startUrl?: (site: FixtureSite) => string;
             options?: Partial<CrawlOptions>;
             tuning?: EngineTuning;
+            /** Route these host names to the fixture site (HostMapClient; routes read `x-test-host`). */
+            hosts?: string[];
         } = {},
     ) {
         const site = await startFixtureSite(routes);
@@ -52,7 +55,8 @@ describe('CrawlEngine redirects, meta refresh and error responses (F3)', () => {
         store = Store.open(tmpFile());
         const sid = makeSession(store, opts.startUrl?.(site) ?? `${site.url}/`, { ...FAST, ...opts.options });
         const { cb, completed } = callbacks();
-        await new CrawlEngine(store, sid, cb, opts.tuning).start('new');
+        const client = opts.hosts ? new HostMapClient(Object.fromEntries(opts.hosts.map((h) => [h, site.url]))) : undefined;
+        await new CrawlEngine(store, sid, cb, { ...opts.tuning, ...(client ? { innerHttpClient: client } : {}) }).start('new');
         const rows = store.pages.window(sid, 0, 1000);
         const byPath = new Map<string, PageData>(rows.map((r) => [new URL(r.url).pathname, r]));
         const hits = (path: string) => site.requests.filter((r) => r.path === path).length;
@@ -205,9 +209,9 @@ describe('CrawlEngine redirects, meta refresh and error responses (F3)', () => {
         expect(byPath.get('/landing')!.crawlDepth).toBe(refresh.crawlDepth + 1);
     }, 20_000);
 
-    it('adopts the start URL redirect host as the scope host', async () => {
+    it('does not follow a start redirect to another host (localhost → 127.0.0.1)', async () => {
         let port = '';
-        const { session, byPath, hits } = await crawl(
+        const { session, rows, hits } = await crawl(
             {
                 '/': (req) =>
                     req.headers.host?.startsWith('localhost')
@@ -222,9 +226,11 @@ describe('CrawlEngine redirects, meta refresh and error responses (F3)', () => {
                 },
             },
         );
-        expect(session.scopeHost).toBe('127.0.0.1');
-        expect(byPath.get('/linked')).toMatchObject({ fetchStatus: 'ok' });
-        expect(hits('/linked')).toBe(1);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ fetchStatus: 'redirect', redirectUrl: `http://127.0.0.1:${port}/` });
+        expect(hits('/')).toBe(1);
+        expect(hits('/linked')).toBe(0);
+        expect(session.scopeHost).toBeNull();
     }, 20_000);
 
     it('records an external redirect or meta refresh target from a non-start page, but never fetches it', async () => {
@@ -338,74 +344,49 @@ describe('CrawlEngine redirects, meta refresh and error responses (F3)', () => {
         expect(x?.headers['authorization']).toBeUndefined();
     }, 20_000);
 
-    it('applies exclude patterns to a start-chain redirect target (not fetched, host not adopted)', async () => {
-        let port = '';
-        const { session, byPath, hits } = await crawl(
+    const twin = (req: IncomingMessage) => req.headers['x-test-host'] === 'www.example.test';
+
+    it('applies exclude patterns to a start-chain redirect target (not fetched)', async () => {
+        const { byPath, hits } = await crawl(
             {
-                '/': (req) =>
-                    req.headers.host?.startsWith('localhost')
-                        ? redirect(301, `http://127.0.0.1:${port}/private/home`)
-                        : page('home'),
+                '/': (req) => (twin(req) ? page('home') : redirect(301, 'http://www.example.test/private/home')),
                 '/private/home': page('private home'),
             },
-            {
-                startUrl: (s) => ((port = new URL(s.url).port), `http://localhost:${port}/`),
-                options: { exclude: ['/private/'] },
-            },
+            { startUrl: () => 'http://example.test/', hosts: ['example.test', 'www.example.test'], options: { exclude: ['/private/'] } },
         );
-        expect(byPath.get('/')).toMatchObject({ fetchStatus: 'redirect', redirectUrl: `http://127.0.0.1:${port}/private/home` });
+        expect(byPath.get('/')).toMatchObject({ fetchStatus: 'redirect', redirectUrl: 'http://www.example.test/private/home' });
         expect(hits('/private/home')).toBe(0);
-        expect(session.scopeHost).toBeNull();
     }, 20_000);
 
     // --- final review (I1): include patterns never apply to the start URL's redirect chain -------
 
-    it('follows the start URL redirect to another host even when include patterns do not match it', async () => {
-        let port = '';
-        const { session, byPath, hits } = await crawl(
+    it('follows the start URL redirect to its www twin even when include patterns do not match it', async () => {
+        const { site, rows, hits } = await crawl(
             {
-                '/': (req) =>
-                    req.headers.host?.startsWith('localhost')
-                        ? redirect(301, `http://127.0.0.1:${port}/`)
-                        : page('home', ['/blog/a', '/shop']),
+                '/': (req) => (twin(req) ? page('home', ['/blog/a', '/shop']) : redirect(301, 'http://www.example.test/')),
                 '/blog/a': page('blog a'),
                 '/shop': page('shop'),
             },
-            {
-                startUrl: (s) => ((port = new URL(s.url).port), `http://localhost:${port}/`),
-                options: { include: ['/blog/'] },
-            },
+            { startUrl: () => 'http://example.test/', hosts: ['example.test', 'www.example.test'], options: { include: ['/blog/'] } },
         );
-        expect(session.scopeHost).toBe('127.0.0.1');
-        expect(hits('/')).toBe(2); // localhost, then 127.0.0.1
-        expect(byPath.get('/blog/a')).toMatchObject({ fetchStatus: 'ok' });
+        expect(site.requests.filter((r) => r.path === '/').map((r) => r.headers['x-test-host'])).toEqual(['example.test', 'www.example.test']);
+        expect(rows.find((r) => r.url === 'http://www.example.test/blog/a')).toMatchObject({ fetchStatus: 'ok' });
         expect(hits('/shop')).toBe(0);
     }, 20_000);
 
-    it('follows a multi-host start chain past include patterns, then crawls only included links', async () => {
-        const second = await startFixtureSite({
-            '/': page('second home', ['/blog/x', '/about']),
-            '/blog/x': page('blog x'),
-            '/about': page('about'),
-        }, '127.0.0.2');
-        sites.push(second);
-        let port = '';
-        const { session, site } = await crawl(
+    it('follows a multi-hop start chain past include patterns, then crawls only included links', async () => {
+        const { site } = await crawl(
             {
-                '/': (req) =>
-                    req.headers.host?.startsWith('localhost')
-                        ? redirect(301, `http://127.0.0.1:${port}/hop`)
-                        : page('wrong'),
-                '/hop': redirect(302, `${second.url}/`),
+                '/': (req) => (twin(req) ? page('home', ['/blog/x', '/about']) : redirect(301, 'http://www.example.test/hop')),
+                '/hop': redirect(302, 'http://www.example.test/'),
+                '/blog/x': page('blog x'),
+                '/about': page('about'),
             },
-            {
-                startUrl: (s) => ((port = new URL(s.url).port), `http://localhost:${port}/`),
-                options: { include: ['/blog/'] },
-            },
+            { startUrl: () => 'http://example.test/', hosts: ['example.test', 'www.example.test'], options: { include: ['/blog/'] } },
         );
-        expect(site.requests.map((r) => r.path)).toEqual(['/', '/hop']);
-        expect(second.requests.map((r) => r.path).sort()).toEqual(['/', '/blog/x']);
-        expect(session.scopeHost).toBe('127.0.0.2');
+        expect(site.requests.map((r) => `${String(r.headers['x-test-host'])}${r.path}`)).toEqual([
+            'example.test/', 'www.example.test/hop', 'www.example.test/', 'www.example.test/blog/x',
+        ]);
     }, 20_000);
 
     it('extracts a 200 response with no Content-Type as HTML', async () => {

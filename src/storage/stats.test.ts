@@ -50,6 +50,7 @@ describe('rebuildStats', () => {
                 robotsUserAgent: 'x',
                 include: [],
                 exclude: [],
+                crawlScope: 'subdomain',
             },
             appVersion: '1',
             crawleeVersion: '1',

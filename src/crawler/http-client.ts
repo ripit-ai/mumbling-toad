@@ -14,7 +14,7 @@ import { ImpitHttpClient } from '@crawlee/impit-client';
 import type { BasicCrawlerOptions } from 'crawlee';
 
 // `@crawlee/types` is not a direct dependency; take the interfaces from the crawler options instead.
-type IHttpClient = NonNullable<BasicCrawlerOptions['httpClient']>;
+export type IHttpClient = NonNullable<BasicCrawlerOptions['httpClient']>;
 type SendRequestOptions = Parameters<IHttpClient['sendRequest']>[1];
 
 export const ORIGINAL_CONTENT_TYPE_HEADER = 'x-mumbling-toad-content-type';
@@ -42,7 +42,7 @@ export function originalContentType(response: Response): string {
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 
 /** A `Response` that keeps the URL it was fetched from (a constructed `Response` has `url` ''). */
-class ResponseWithUrl extends Response {
+export class ResponseWithUrl extends Response {
     override readonly url: string;
     constructor(body: BodyInit | null, init: ResponseInit & { url: string }) {
         super(body, init);
