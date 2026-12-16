@@ -2,6 +2,7 @@ import React, { useState, useEffect, useImperativeHandle, forwardRef } from 'rea
 import { Box, Text, useInput } from 'ink';
 import { CrawlStats } from '../crawler/types.js';
 import { computeScrollbar } from '../scrollbar.js';
+import { sanitizeForTerminal } from '../utils.js';
 
 interface SidebarProps {
   stats: CrawlStats;
@@ -30,7 +31,7 @@ interface StatRow {
   labelDim?: boolean;
 }
 
-function buildStatRows(stats: CrawlStats): StatRow[] {
+export function buildStatRows(stats: CrawlStats): StatRow[] {
   const elapsedMs = stats.startTime > 0
     ? Date.now() - stats.startTime - stats.pausedDurationMs
     : 0;
@@ -64,7 +65,8 @@ function buildStatRows(stats: CrawlStats): StatRow[] {
 
   const contentTypeEntries = Object.entries(stats.contentTypes).sort(([, a], [, b]) => b - a);
   for (const [type, count] of contentTypeEntries) {
-    rows.push({ type: 'pair', label: type, value: String(count), valueColor: 'cyan' });
+    // Content types come from crawled responses.
+    rows.push({ type: 'pair', label: sanitizeForTerminal(type), value: String(count), valueColor: 'cyan' });
   }
 
   return rows;

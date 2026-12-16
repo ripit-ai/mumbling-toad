@@ -2,6 +2,7 @@ import React from 'react';
 import { Box, Text, useInput } from 'ink';
 import type { PageData } from '../crawler/types.js';
 import { formatDepthCell, formatStatusCell } from './table-window.js';
+import { sanitizeForTerminal } from '../utils.js';
 
 interface PageDetailProps {
   page: PageData;
@@ -25,7 +26,7 @@ export function buildFields(page: PageData): DetailField[] {
         ? 'yellow'
         : 'red';
 
-  return [
+  const fields: DetailField[] = [
     { label: 'URL', value: page.url },
     { label: 'Final URL', value: page.finalUrl },
     { label: 'Status', value: formatStatusCell(page), color: statusColor },
@@ -46,6 +47,8 @@ export function buildFields(page: PageData): DetailField[] {
     { label: 'Response Time', value: `${page.responseTimeMs}ms` },
     { label: 'Content Type', value: page.contentType || '(none)' },
   ];
+  // Values come from crawled pages, which can carry ESC/OSC sequences.
+  return fields.map((f) => ({ ...f, value: sanitizeForTerminal(f.value) }));
 }
 
 const LABEL_WIDTH = 20;

@@ -1,6 +1,7 @@
 import React from 'react';
 import os from 'node:os';
 import { Box, Text, useStdout } from 'ink';
+import { sanitizeForTerminal } from '../utils.js';
 
 interface StatusBarProps {
   exportMessage?: string;
@@ -47,6 +48,16 @@ export function getHintsText(isPaused: boolean): string {
   return `↑↓ Scroll  ←→ Cols  Tab Switch  ${pauseHint}  s Stats  c Console  o Options  e Export  q Quit`;
 }
 
+/** The status bar message: error, else export result, else the paused notice or key hints. Sanitized. */
+export function statusMessage({
+  errorMessage = '',
+  exportMessage = '',
+  isPaused = false,
+}: { errorMessage?: string; exportMessage?: string; isPaused?: boolean }): string {
+  // Error messages quote crawled URLs and error text.
+  return sanitizeForTerminal(errorMessage || exportMessage || (isPaused ? 'PAUSED — press p to resume' : getHintsText(isPaused)));
+}
+
 const BADGE_PADDING = 1;
 const ACTIVE_BADGE_PADDING = 0;
 const LABEL_GAP = 2;
@@ -62,8 +73,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   sessionId,
 }) => {
   const { stdout } = useStdout();
-  const defaultHints = getHintsText(isPaused);
-  const displayMessage = errorMessage || exportMessage || (isPaused ? 'PAUSED — press p to resume' : defaultHints);
+  const displayMessage = statusMessage({ errorMessage, exportMessage, isPaused });
   const color = errorMessage ? 'red' : isPaused ? 'yellow' : undefined;
   const showBadge = messageCount > 0;
   const badgeColor = hasErrorMessages ? 'yellow' : 'cyan';

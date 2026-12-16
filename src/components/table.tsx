@@ -3,7 +3,7 @@ import { Box, Text, useInput, useStdout } from 'ink';
 import type { PageData } from '../crawler/types.js';
 import { COLUMN_DEFINITIONS } from '../constants.js';
 import { computeScrollbar } from '../scrollbar.js';
-import { formatDepthCell, formatStatusCell, windowRange } from './table-window.js';
+import { formatCellText, formatDepthCell, formatStatusCell, windowRange } from './table-window.js';
 
 export { formatStatusCell, windowRange };
 
@@ -139,11 +139,6 @@ export const Table = forwardRef<TableHandle, TableProps>(({ total, getRows, data
     let content: React.ReactNode = '';
     const val = page[colKey as keyof PageData];
 
-    const truncate = (str: string, max: number) => {
-      if (str.length <= max) return str;
-      return str.slice(0, max - 1) + '…';
-    };
-
     const bg = isSelected ? 'blue' : undefined;
     const textProps: any = { backgroundColor: bg };
 
@@ -152,15 +147,6 @@ export const Table = forwardRef<TableHandle, TableProps>(({ total, getRows, data
     }
 
     switch (colKey) {
-      case 'url': {
-        let displayUrl = String(val);
-        try {
-          const parsed = new URL(displayUrl);
-          displayUrl = parsed.pathname + parsed.search + parsed.hash;
-        } catch {}
-        content = <Text {...textProps} wrap="truncate">{truncate(displayUrl, width)}</Text>;
-        break;
-      }
       case 'statusCode': {
         const code = page.statusCode;
         if (!isSelected) {
@@ -186,7 +172,7 @@ export const Table = forwardRef<TableHandle, TableProps>(({ total, getRows, data
         break;
       }
       default:
-        content = <Text {...textProps} wrap="truncate">{truncate(String(val), width)}</Text>;
+        content = <Text {...textProps} wrap="truncate">{formatCellText(page, colKey, width)}</Text>;
     }
 
      return (

@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest';
+import { makePage } from '../test-support/pages.js';
+import { formatConsoleMessage } from './console-panel.js';
+import { buildFields } from './page-detail.js';
+import { buildStatRows } from './sidebar.js';
+import { statusMessage } from './status-bar.js';
+import { formatCellText } from './table-window.js';
+
+// cheerio decodes `&#27;` into a raw ESC, so a crawled page can carry OSC/CSI sequences.
+const EVIL = 'Hi\u001b]0;pwned\u0007\u001b[2J there';
+const ESC_OR_BEL = /[\u0000-\u001f\u007f-\u009f]/;
+
+describe('crawled strings are sanitized before they reach the terminal', () => {
+    it('table cells', () => {
+        const page = makePage(`https://e.com/${encodeURIComponent('x')}`, {
+            title: EVIL,
+            h1: EVIL,
+            metaDescription: EVIL,
+            canonical: EVIL,
+            contentType: EVIL,
+        });
+        for (const key of ['title', 'h1', 'metaDescription', 'canonical', 'contentType', 'url']) {
+            const text = formatCellText(page, key, 200);
+            expect(text).not.toMatch(ESC_OR_BEL);
+        }
+        expect(formatCellText(page, 'title', 200)).toBe('Hi�]0;pwned��[2J there');
+        expect(formatCellText(makePage('not a url \u001b[31m'), 'url', 200)).not.toMatch(ESC_OR_BEL);
+        expect(formatCellText(page, 'title', 5)).toBe('Hi�]…');
+    });
+
+    it('page detail field values', () => {
+        const page = makePage('https://e.com/a', {
+            url: `https://e.com/${EVIL}`,
+            finalUrl: EVIL,
+            title: EVIL,
+            h1: EVIL,
+            metaDescription: EVIL,
+            canonical: EVIL,
+            contentType: EVIL,
+            errorMessage: EVIL,
+            fetchStatus: 'network-error',
+            indexabilityReasons: [EVIL],
+        });
+        for (const field of buildFields(page)) {
+            expect(field.value, field.label).not.toMatch(ESC_OR_BEL);
+        }
+    });
+
+    it('console panel messages', () => {
+        expect(formatConsoleMessage(`Error crawling ${EVIL}`, 200)).toBe('Error crawling Hi�]0;pwned��[2J there');
+        expect(formatConsoleMessage(EVIL, 6)).toBe('Hi�]0…');
+    });
+
+    it('status bar error and export messages', () => {
+        expect(statusMessage({ errorMessage: `Error: ${EVIL}` })).not.toMatch(ESC_OR_BEL);
+        expect(statusMessage({ exportMessage: EVIL })).not.toMatch(ESC_OR_BEL);
+        expect(statusMessage({ isPaused: true })).toBe('PAUSED — press p to resume');
+    });
+
+    it('sidebar content type labels', () => {
+        const rows = buildStatRows({
+            pagesCrawled: 1, pagesInQueue: 0, errors: 0, blockedByRobots: 0, startTime: 0, uniqueUrlsFound: 1,
+            indexableCount: 1, nonIndexableCount: 0, statusCodes: {}, contentTypes: { [EVIL]: 1 },
+            totalResponseTimeMs: 0, pausedDurationMs: 0,
+        });
+        for (const row of rows) {
+            expect(row.label ?? '').not.toMatch(ESC_OR_BEL);
+            expect(row.value ?? '').not.toMatch(ESC_OR_BEL);
+        }
+    });
+});
