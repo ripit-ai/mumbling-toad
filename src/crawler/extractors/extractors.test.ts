@@ -1,0 +1,245 @@
+/**
+ * Unit tests for the extractor pipeline (ported from extractor.test.ts) and
+ * the extractor-to-indexability flow.
+ */
+
+import { describe, it, expect } from 'vitest';
+import * as cheerio from 'cheerio';
+import { runExtractors, getContentType } from './index.js';
+import { deriveIndexability } from '../indexability.js';
+
+const fakeResponse = (status: number, headers: Record<string, string | string[]> = {}): Response =>
+  new Response(null, {
+    status,
+    headers: Object.entries(headers).flatMap(([name, value]) =>
+      (Array.isArray(value) ? value : [value]).map((v): [string, string] => [name, v])
+    ),
+  });
+
+/** Run extractors then derive indexability, mirroring the engine's flow. */
+function analyze(
+  html: string,
+  opts: { status?: number; headers?: Record<string, string | string[]>; url?: string; loadedUrl?: string } = {}
+) {
+  const url = opts.url ?? 'https://example.com/';
+  const finalUrl = opts.loadedUrl ?? url;
+  const status = opts.status ?? 200;
+  const response = fakeResponse(status, opts.headers);
+  const fields = runExtractors({ $: cheerio.load(html), response, url, finalUrl });
+  const indexability = deriveIndexability({
+    fields,
+    statusCode: status,
+    fetchStatus: status >= 400 ? 'http-error' : 'ok',
+    finalUrl,
+  });
+  return { fields, ...indexability };
+}
+
+describe('runExtractors', () => {
+  describe('Basic extraction', () => {
+    it('should extract title, h1, meta description, and word count', () => {
+      const r = analyze(`
+        <!DOCTYPE html>
+        <html>
+          <head>
+            <title>Test Page Title</title>
+            <meta name="description" content="This is a test description">
+          </head>
+          <body>
+            <h1>Main Heading</h1>
+            <p>This is some content with multiple words to count.</p>
+          </body>
+        </html>
+      `, { url: 'https://example.com/test' });
+
+      expect(r.fields.title).toBe('Test Page Title');
+      expect(r.fields.h1).toBe('Main Heading');
+      expect(r.fields.metaDescription).toBe('This is a test description');
+      expect(r.fields.wordCount).toBe(11);
+      expect(r.isIndexable).toBe(true);
+      expect(r.reasons[0]).toBeUndefined();
+    });
+
+    it('should extract first h1 when multiple h1 tags exist', () => {
+      const r = analyze('<body><h1>First H1</h1><h1>Second H1</h1></body>');
+      expect(r.fields.h1).toBe('First H1');
+    });
+
+    it('should return empty strings for missing title, h1, and meta description', () => {
+      const r = analyze('<body><p>Content only</p></body>');
+      expect(r.fields.title).toBe('');
+      expect(r.fields.h1).toBe('');
+      expect(r.fields.metaDescription).toBe('');
+      expect(r.fields.wordCount).toBe(2);
+    });
+
+    it('should calculate word count correctly with extra whitespace', () => {
+      const r = analyze(`
+        <body>
+          <p>  Multiple   spaces   between   words  </p>
+          <p>
+            Line breaks
+            and tabs
+          </p>
+        </body>
+      `);
+      expect(r.fields.wordCount).toBe(8);
+    });
+
+    it('should default content-type to text/html when header is missing', () => {
+      expect(getContentType(fakeResponse(200))).toBe('text/html');
+    });
+
+    it('should extract content-type from response headers', () => {
+      expect(getContentType(fakeResponse(200, { 'content-type': 'text/html; charset=utf-8' }))).toBe(
+        'text/html; charset=utf-8'
+      );
+    });
+
+    it('should lowercase robots directives and default them to empty', () => {
+      const a = analyze('<head><meta name="robots" content="NoIndex"></head><body>x</body>', {
+        headers: { 'x-robots-tag': 'NoFollow' },
+      });
+      expect(a.fields.metaRobots).toBe('noindex');
+      expect(a.fields.xRobotsTag).toBe('nofollow');
+      const b = analyze('<body>x</body>');
+      expect(b.fields.metaRobots).toBe('');
+      expect(b.fields.xRobotsTag).toBe('');
+      expect(b.fields.canonical).toBe('');
+    });
+  });
+
+  describe('Indexability: noindex meta tag', () => {
+    it('should mark page as non-indexable with noindex meta tag', () => {
+      const r = analyze('<head><meta name="robots" content="noindex"></head><body>Content</body>');
+      expect(r.isIndexable).toBe(false);
+      expect(r.reasons[0]).toBe('noindex meta tag');
+    });
+
+    it('should detect noindex in combined robots directives', () => {
+      const r = analyze('<head><meta name="robots" content="noindex, nofollow"></head><body>Content</body>');
+      expect(r.isIndexable).toBe(false);
+      expect(r.reasons[0]).toBe('noindex meta tag');
+    });
+
+    it('should be case-insensitive for noindex detection', () => {
+      const r = analyze('<head><meta name="robots" content="NoIndex"></head><body>Content</body>');
+      expect(r.isIndexable).toBe(false);
+      expect(r.reasons[0]).toBe('noindex meta tag');
+    });
+  });
+
+  describe('Indexability: X-Robots-Tag header', () => {
+    it('should mark page as non-indexable with X-Robots-Tag string header', () => {
+      const r = analyze('<body>Content</body>', { headers: { 'x-robots-tag': 'noindex' } });
+      expect(r.isIndexable).toBe(false);
+      expect(r.reasons[0]).toBe('X-Robots-Tag noindex');
+    });
+
+    it('should handle X-Robots-Tag as array of headers', () => {
+      const r = analyze('<body>Content</body>', { headers: { 'x-robots-tag': ['noindex', 'nofollow'] } });
+      expect(r.isIndexable).toBe(false);
+      expect(r.reasons[0]).toBe('X-Robots-Tag noindex');
+    });
+
+    it('should be case-insensitive for X-Robots-Tag header', () => {
+      const r = analyze('<body>Content</body>', { headers: { 'x-robots-tag': 'NoIndex' } });
+      expect(r.isIndexable).toBe(false);
+      expect(r.reasons[0]).toBe('X-Robots-Tag noindex');
+    });
+  });
+
+  describe('Indexability: canonical mismatch', () => {
+    it('should mark page as non-indexable when canonical URL differs', () => {
+      const r = analyze('<head><link rel="canonical" href="https://example.com/other-page"></head><body>Content</body>', {
+        url: 'https://example.com/this-page',
+      });
+      expect(r.isIndexable).toBe(false);
+      expect(r.reasons[0]).toBe('canonical mismatch');
+    });
+
+    it('should resolve relative canonical URLs correctly', () => {
+      const r = analyze('<head><link rel="canonical" href="/page"></head><body>Content</body>', {
+        url: 'https://example.com/page',
+      });
+      expect(r.isIndexable).toBe(true);
+      expect(r.reasons[0]).toBeUndefined();
+    });
+
+    it('should normalize URLs and ignore trailing slashes', () => {
+      const r = analyze('<head><link rel="canonical" href="https://example.com/page"></head><body>Content</body>', {
+        url: 'https://example.com/page/',
+      });
+      expect(r.isIndexable).toBe(true);
+      expect(r.reasons[0]).toBeUndefined();
+    });
+
+    it('should normalize URLs and ignore fragments', () => {
+      const r = analyze('<head><link rel="canonical" href="https://example.com/page#section"></head><body>Content</body>', {
+        url: 'https://example.com/page',
+      });
+      expect(r.isIndexable).toBe(true);
+      expect(r.reasons[0]).toBeUndefined();
+    });
+  });
+
+  describe('Indexability: HTTP status codes', () => {
+    it('should mark page as non-indexable with 404 status', () => {
+      const r = analyze('<body>Not Found</body>', { status: 404 });
+      expect(r.isIndexable).toBe(false);
+      expect(r.reasons[0]).toBe('HTTP 404');
+    });
+
+    it('should mark page as non-indexable with 500 status', () => {
+      const r = analyze('<body>Server Error</body>', { status: 500 });
+      expect(r.isIndexable).toBe(false);
+      expect(r.reasons[0]).toBe('HTTP 500');
+    });
+
+    it('should keep page indexable with 200 status', () => {
+      const r = analyze('<body>Success</body>');
+      expect(r.isIndexable).toBe(true);
+      expect(r.reasons[0]).toBeUndefined();
+    });
+
+    it('should keep page indexable with 301 redirect status', () => {
+      const r = analyze('<body>Moved</body>', { status: 301, loadedUrl: 'https://example.com/new' });
+      expect(r.isIndexable).toBe(true);
+      expect(r.reasons[0]).toBeUndefined();
+    });
+  });
+
+  describe('Indexability: priority ordering', () => {
+    it('should prioritize noindex meta over canonical mismatch', () => {
+      const r = analyze(
+        '<head><meta name="robots" content="noindex"><link rel="canonical" href="https://example.com/other"></head><body>Content</body>',
+        { url: 'https://example.com/this' }
+      );
+      expect(r.isIndexable).toBe(false);
+      expect(r.reasons[0]).toBe('noindex meta tag');
+    });
+
+    it('should prioritize X-Robots-Tag over status code', () => {
+      const r = analyze('<body>Content</body>', { status: 404, headers: { 'x-robots-tag': 'noindex' } });
+      expect(r.isIndexable).toBe(false);
+      expect(r.reasons[0]).toBe('X-Robots-Tag noindex');
+    });
+
+    it('should prioritize canonical mismatch over status code', () => {
+      const r = analyze('<head><link rel="canonical" href="https://example.com/other"></head><body>Content</body>', {
+        status: 404,
+        url: 'https://example.com/this',
+      });
+      expect(r.isIndexable).toBe(false);
+      expect(r.reasons[0]).toBe('canonical mismatch');
+    });
+
+    it('should check all conditions in order: noindex > X-Robots-Tag > canonical > status', () => {
+      const r = analyze('<head><link rel="canonical" href="https://example.com/same"></head><body>Content</body>', {
+        url: 'https://example.com/same',
+      });
+      expect(r.isIndexable).toBe(true);
+      expect(r.reasons[0]).toBeUndefined();
+    });
+  });
+});

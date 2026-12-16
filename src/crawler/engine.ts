@@ -13,7 +13,8 @@ import type {
   LegacyPageData,
   CrawlStats,
 } from './types.js';
-import { extractSeoData } from './extractor.js';
+import { runExtractors, getContentType } from './extractors/index.js';
+import { deriveIndexability } from './indexability.js';
 import { normalizeUrl } from '../utils.js';
 import type { DebugLevel } from '../debug-logger.js';
 
@@ -129,8 +130,26 @@ export class CrawlEngine {
 
         let pageData: LegacyPageData;
 
-        if (isHtml && $) {
-          const seoData = extractSeoData($, response!, request);
+        if (isHtml && typeof $ === 'function') {
+          const finalUrl = request.loadedUrl || request.url;
+          const fields = runExtractors({ $, response: response!, url: request.url, finalUrl });
+          const { isIndexable, reasons } = deriveIndexability({
+            fields,
+            statusCode,
+            fetchStatus: statusCode >= 400 ? 'http-error' : 'ok',
+            finalUrl,
+          });
+          const seoData: Partial<LegacyPageData> = {
+            title: fields.title,
+            h1: fields.h1,
+            metaDescription: fields.metaDescription,
+            wordCount: fields.wordCount,
+            canonical: fields.canonical,
+            isIndexable,
+            indexabilityReason: reasons[0] ?? null,
+            contentType: getContentType(response!),
+            statusCode: response!.status || 200,
+          };
           pageData = {
             url: request.url,
             finalUrl: request.loadedUrl || request.url,
