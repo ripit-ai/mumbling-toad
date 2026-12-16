@@ -22,7 +22,7 @@ export class WriteBuffer {
     private readonly flushMs: number;
     private readonly maxOps: number;
     private readonly onError?: (err: unknown) => void;
-    private readonly onRollback?: () => void;
+    private readonly rollbackListeners = new Set<() => void>();
 
     constructor(
         private readonly db: DatabaseSync,
@@ -31,7 +31,7 @@ export class WriteBuffer {
         this.flushMs = opts.flushMs ?? 250;
         this.maxOps = opts.maxOps ?? 500;
         this.onError = opts.onError;
-        this.onRollback = opts.onRollback;
+        if (opts.onRollback) this.rollbackListeners.add(opts.onRollback);
     }
 
     get pending(): number {
@@ -57,9 +57,20 @@ export class WriteBuffer {
             this.db.exec('COMMIT');
         } catch (e) {
             if (this.db.isTransaction) this.db.exec('ROLLBACK');
-            this.onRollback?.();
+            for (const listener of [...this.rollbackListeners]) listener();
             throw e;
         }
+    }
+
+    /**
+     * Register a listener called after a batch is rolled back (in addition to the `onRollback` option).
+     * Returns a function that unregisters it.
+     */
+    onRollback(listener: () => void): () => void {
+        this.rollbackListeners.add(listener);
+        return () => {
+            this.rollbackListeners.delete(listener);
+        };
     }
 
     start(): void {

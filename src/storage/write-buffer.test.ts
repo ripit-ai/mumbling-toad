@@ -88,4 +88,25 @@ describe('WriteBuffer', () => {
         expect(() => buf.flush()).toThrow('x');
         expect(onRollback).toHaveBeenCalledOnce();
     });
+
+    it('notifies registered rollback listeners until they unsubscribe', () => {
+        const opt = vi.fn();
+        const a = vi.fn();
+        const b = vi.fn();
+        const buf = new WriteBuffer(db, { onRollback: opt });
+        buf.onRollback(a);
+        const offB = buf.onRollback(b);
+        const fail = () =>
+            buf.enqueue(() => {
+                throw new Error('x');
+            });
+        fail();
+        expect(() => buf.flush()).toThrow('x');
+        offB();
+        fail();
+        expect(() => buf.flush()).toThrow('x');
+        expect(opt).toHaveBeenCalledTimes(2);
+        expect(a).toHaveBeenCalledTimes(2);
+        expect(b).toHaveBeenCalledOnce();
+    });
 });

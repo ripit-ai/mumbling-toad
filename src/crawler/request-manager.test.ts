@@ -125,6 +125,47 @@ describe('SqliteRequestManager', () => {
         expect(await rm.fetchNextRequest()).toBeNull();
     });
 
+    it('re-serves a request whose handled mark was in a rolled-back batch', async () => {
+        setup({ lockSecs: 0 });
+        await rm.addRequest({ url: `${BASE}/1` });
+        const a = (await rm.fetchNextRequest())!;
+        store.buffer.enqueue(() => {
+            throw new Error('boom');
+        });
+        await rm.markRequestAsHandled(a);
+        expect(() => store.buffer.flush()).toThrow('boom');
+        expect(await rm.getHandledCount()).toBe(0);
+        await new Promise((r) => setTimeout(r, 5));
+        expect((await rm.fetchNextRequest())?.id).toBe(a.id);
+        expect(await rm.getHandledCount()).toBe(0);
+    });
+
+    it('re-serves a request whose handled mark was rolled back by a maxOps auto-flush', async () => {
+        setup({ lockSecs: 0 });
+        // Fill the buffer to one below its default maxOps (500), starting with a throwing op.
+        await rm.addRequest({ url: `${BASE}/1` });
+        const a = (await rm.fetchNextRequest())!;
+        store.buffer.enqueue(() => {
+            throw new Error('boom');
+        });
+        for (let i = 0; i < 498; i++) store.buffer.enqueue(() => {});
+        await expect(rm.markRequestAsHandled(a)).rejects.toThrow('boom'); // 500th op triggers flush
+        expect(store.buffer.pending).toBe(0);
+        expect(await rm.getHandledCount()).toBe(0);
+        await new Promise((r) => setTimeout(r, 5));
+        expect((await rm.fetchNextRequest())?.id).toBe(a.id);
+    });
+
+    it('fetch queries use the state index without a temp b-tree', () => {
+        setup();
+        const plans = rm.explainFetchQueries();
+        expect(plans.length).toBeGreaterThanOrEqual(2);
+        for (const plan of plans) {
+            expect(plan).toMatch(/USING (COVERING )?INDEX queue_session_state_order/);
+            expect(plan).not.toMatch(/TEMP B-TREE/);
+        }
+    });
+
     it('does not re-serve a locked request', async () => {
         setup();
         await rm.addRequest({ url: `${BASE}/1` });

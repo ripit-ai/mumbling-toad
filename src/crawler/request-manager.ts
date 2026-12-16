@@ -33,12 +33,16 @@ export class SqliteRequestManager implements IRequestManager {
     private lockSecs: number;
     /** Ids whose handled mark is queued in the write buffer but not yet committed. */
     private readonly bufferedHandled = new Set<number>();
+    /** Lowest order_key in use (≤ 0); loaded once, then maintained in memory (this process owns the session). */
+    private minOrder: number | undefined;
+    private readonly offRollback: () => void;
     private readonly stmts: {
         maxId: StatementSync;
         minOrder: StatementSync;
         insert: StatementSync;
         byKey: StatementSync;
-        nextCandidates: StatementSync;
+        nextPending: StatementSync;
+        nextExpired: StatementSync;
         lock: StatementSync;
         markHandled: StatementSync;
         reclaim: StatementSync;
@@ -65,9 +69,15 @@ export class SqliteRequestManager implements IRequestManager {
                  VALUES (?, ?, ?, ?, ?, 'pending', ?)`,
             ),
             byKey: db.prepare('SELECT id, state FROM queue WHERE session_id = ? AND unique_key = ?'),
-            nextCandidates: db.prepare(
-                `SELECT id, request_json FROM queue
-                 WHERE session_id = ? AND (state = 'pending' OR (state = 'in-progress' AND locked_until < ?))
+            // Two queries rather than one OR so both walk the (session_id, state, order_key, id) index.
+            nextPending: db.prepare(
+                `SELECT id, order_key, request_json FROM queue
+                 WHERE session_id = ? AND state = 'pending'
+                 ORDER BY order_key, id LIMIT ?`,
+            ),
+            nextExpired: db.prepare(
+                `SELECT id, order_key, request_json FROM queue
+                 WHERE session_id = ? AND state = 'in-progress' AND locked_until < ?
                  ORDER BY order_key, id LIMIT ?`,
             ),
             lock: db.prepare(
@@ -96,6 +106,45 @@ export class SqliteRequestManager implements IRequestManager {
             ),
             purge: db.prepare('DELETE FROM queue WHERE session_id = ?'),
         };
+        // A rolled-back buffer batch discards every queued op, including our handled marks: forget them so
+        // the rows (still 'in-progress') are served again once their lock expires.
+        this.offRollback = store.buffer.onRollback(() => this.bufferedHandled.clear());
+    }
+
+    /** Unregister from the store's write buffer. */
+    dispose(): void {
+        this.offRollback();
+    }
+
+    /** EXPLAIN QUERY PLAN text of the fetch queries (one string per query), for tests. */
+    explainFetchQueries(): string[] {
+        return [this.stmts.nextPending, this.stmts.nextExpired].map((stmt) => {
+            const sql = stmt.sourceSQL;
+            const params = (sql.match(/\?/g) ?? []).map(() => 0);
+            const rows = this.store.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as Row[];
+            return rows.map((r) => String(r['detail'])).join('\n');
+        });
+    }
+
+    private nextForefrontOrder(): number {
+        if (this.minOrder === undefined) {
+            this.minOrder = (this.stmts.minOrder.get(this.sessionId) as { n: number }).n;
+        }
+        this.minOrder -= 1;
+        return this.minOrder;
+    }
+
+    /** The first fetchable row in (order_key, id) order, skipping rows with a buffered handled mark. */
+    private nextFetchable(now: number): Row | undefined {
+        const limit = this.bufferedHandled.size + 1;
+        const usable = (rows: Row[]) => rows.find((r) => !this.bufferedHandled.has(Number(r['id'])));
+        const pending = usable(this.stmts.nextPending.all(this.sessionId, limit) as Row[]);
+        const expired = usable(this.stmts.nextExpired.all(this.sessionId, now, limit) as Row[]);
+        if (!pending || !expired) return pending ?? expired;
+        const pk = Number(pending['order_key']);
+        const ek = Number(expired['order_key']);
+        if (pk !== ek) return pk < ek ? pending : expired;
+        return Number(pending['id']) < Number(expired['id']) ? pending : expired;
     }
 
     /** Move every `in-progress` row back to `pending` (used on resume). Returns the number of rows reset. */
@@ -162,10 +211,9 @@ export class SqliteRequestManager implements IRequestManager {
         db.exec('BEGIN IMMEDIATE');
         try {
             let nextId = (this.stmts.maxId.get(this.sessionId) as { n: number }).n + 1;
-            let minOrder = forefront ? (this.stmts.minOrder.get(this.sessionId) as { n: number }).n : 0;
             for (const request of requests) {
                 const id = nextId;
-                const order = forefront ? minOrder - 1 : id;
+                const order = forefront ? this.nextForefrontOrder() : id;
                 request.id = String(id);
                 const { changes } = this.stmts.insert.run(
                     this.sessionId,
@@ -177,7 +225,6 @@ export class SqliteRequestManager implements IRequestManager {
                 );
                 if (Number(changes) > 0) {
                     nextId++;
-                    if (forefront) minOrder = order;
                     results.push({
                         uniqueKey: request.uniqueKey,
                         requestId: request.id,
@@ -230,8 +277,7 @@ export class SqliteRequestManager implements IRequestManager {
     async fetchNextRequest<T extends Record<string, unknown> = Record<string, unknown>>(): Promise<Request<T> | null> {
         const now = Date.now();
         // Rows with a buffered handled mark are still 'in-progress' in the table; skip them.
-        const rows = this.stmts.nextCandidates.all(this.sessionId, now, this.bufferedHandled.size + 1) as Row[];
-        const row = rows.find((r) => !this.bufferedHandled.has(Number(r['id'])));
+        const row = this.nextFetchable(now);
         if (!row) return null;
         const id = Number(row['id']);
         this.stmts.lock.run(now + this.lockSecs * 1000, this.sessionId, id);
@@ -273,7 +319,7 @@ export class SqliteRequestManager implements IRequestManager {
         db.exec('BEGIN IMMEDIATE');
         let changes: number;
         try {
-            const order = forefront ? (this.stmts.minOrder.get(this.sessionId) as { n: number }).n - 1 : null;
+            const order = forefront ? this.nextForefrontOrder() : null;
             changes = Number(this.stmts.reclaim.run(JSON.stringify(request), order, this.sessionId, id).changes);
             db.exec('COMMIT');
         } catch (err) {
@@ -324,8 +370,7 @@ export class SqliteRequestManager implements IRequestManager {
     }
 
     private hasFetchable(): boolean {
-        const rows = this.stmts.nextCandidates.all(this.sessionId, Date.now(), this.bufferedHandled.size + 1) as Row[];
-        return rows.some((r) => !this.bufferedHandled.has(Number(r['id'])));
+        return this.nextFetchable(Date.now()) !== undefined;
     }
 
     /** Pacing is not supported; crawlee builds its own throttling wrapper when it needs one. */
@@ -339,6 +384,7 @@ export class SqliteRequestManager implements IRequestManager {
     async purge(): Promise<void> {
         this.stmts.purge.run(this.sessionId);
         this.bufferedHandled.clear();
+        this.minOrder = undefined;
     }
 
     /** Raise-only, like crawlee's RequestQueue: a short-lived consumer never shortens the lock. */
