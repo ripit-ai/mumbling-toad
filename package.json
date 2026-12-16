@@ -6,7 +6,7 @@
   "main": "dist/cli.js",
   "scripts": {
     "dev": "tsx src/cli.tsx -d debug",
-    "build": "tsup src/cli.tsx --format esm --dts",
+    "build": "tsup",
     "start": "node dist/cli.js",
     "lint": "eslint . --ext .ts,.tsx",
     "test": "vitest run"
