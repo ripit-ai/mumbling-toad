@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { MIGRATIONS, SCHEMA_VERSION } from './schema.js';
@@ -17,7 +17,7 @@ export class SchemaError extends Error {
  * Newer-version, foreign and non-SQLite files are refused without being modified.
  */
 export function openDatabase(path: string): DatabaseSync {
-    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+    if (path !== ':memory:') prepareDbFile(path);
 
     const db = new DatabaseSync(path);
     try {
@@ -57,6 +57,29 @@ export function openDatabase(path: string): DatabaseSync {
     } catch (err) {
         db.close();
         throw err;
+    }
+}
+
+/**
+ * Create the database's directory (0700) and file (0600) if they don't exist yet, so crawl data
+ * isn't readable by other users. Existing directories and files keep their modes. No modes on win32.
+ */
+function prepareDbFile(path: string): void {
+    const posix = process.platform !== 'win32';
+    const dir = dirname(path);
+    if (!existsSync(dir)) {
+        // mkdir's mode is masked by the umask; chmod the directory we created to be exact.
+        const created = mkdirSync(dir, { recursive: true, ...(posix ? { mode: 0o700 } : {}) });
+        if (posix && created !== undefined) chmodSync(dir, 0o700);
+    }
+    if (posix && !existsSync(path)) {
+        // 'wx' fails if another process created it meanwhile; that file is theirs, so leave it.
+        try {
+            closeSync(openSync(path, 'wx', 0o600));
+            chmodSync(path, 0o600);
+        } catch (err) {
+            if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+        }
     }
 }
 

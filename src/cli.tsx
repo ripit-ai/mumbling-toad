@@ -6,6 +6,7 @@ import { App } from './app.js';
 import { parseDebugLevel, type DebugLevel } from './debug-logger.js';
 import { Store } from './storage/store.js';
 import { defaultDbPath } from './storage/paths.js';
+import { validateUrl } from './utils.js';
 
 const cli = meow(`
 	Usage
@@ -44,6 +45,15 @@ if (cli.flags.debug !== undefined) {
 	resolvedDebugLevel = parsed;
 }
 
+const initialUrl = cli.input[0];
+if (initialUrl !== undefined) {
+	const validation = validateUrl(initialUrl);
+	if (!validation.valid) {
+		console.error(validation.error ?? 'Invalid URL');
+		process.exit(1);
+	}
+}
+
 // Temporary wiring (Task 9 adds --db and session flags): every crawl is a new session in the default db.
 let store: Store;
 try {
@@ -54,7 +64,7 @@ try {
 }
 
 process.stdout.write('\x1B[2J\x1B[3J\x1B[H');
-const app = render(<App store={store} initialUrl={cli.input[0]} debugLevel={resolvedDebugLevel} />);
+const app = render(<App store={store} initialUrl={initialUrl} debugLevel={resolvedDebugLevel} />);
 
 app.waitUntilExit().then(() => {
 	try {

@@ -103,4 +103,20 @@ describe('exportToCsv', () => {
     expect(rows).toHaveLength(12_000);
     expect(yielded).toBe(12_000);
   });
+
+  it('neutralizes spreadsheet formulas in scraped values', () => {
+    const page = makePage('https://example.com/f', {
+      title: '=HYPERLINK("http://evil","x")',
+      h1: '+1+cmd',
+      metaDescription: '-2+3',
+      canonical: '@SUM(A1)',
+    });
+    const [row] = parse(exportAndRead([page]));
+    expect(row!['title']).toBe(`'=HYPERLINK("http://evil","x")`);
+    expect(row!['h1']).toBe(`'+1+cmd`);
+    expect(row!['metaDescription']).toBe(`'-2+3`);
+    expect(row!['canonical']).toBe(`'@SUM(A1)`);
+    // Ordinary values are untouched.
+    expect(row!['url']).toBe('https://example.com/f');
+  });
 });

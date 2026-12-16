@@ -26,7 +26,8 @@ export function exportToCsv(pages: Iterable<PageData>, outputPath: string): void
     let batch: Record<string, unknown>[] = [];
     const write = () => {
       if (batch.length === 0) return;
-      fs.writeSync(fd, stringify(batch, { columns }));
+      // Scraped values come from arbitrary sites: neutralize =, +, -, @ (formula injection in Excel/Sheets).
+      fs.writeSync(fd, stringify(batch, { columns, escape_formulas: true }));
       batch = [];
     };
     for (const page of pages) {

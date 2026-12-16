@@ -1,3 +1,4 @@
+import { CheerioCrawler } from 'crawlee';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Store } from '../storage/store.js';
 import { tmpFile } from '../storage/test-helpers.js';
@@ -158,5 +159,34 @@ describe('CrawlEngine (SQLite-backed)', () => {
             { state: 'pending', n: 2 },
         ]);
         await Promise.race([run.catch(() => {}), new Promise((r) => setTimeout(r, 2000))]);
+    }, 20_000);
+
+    it('records a crawl whose run() fails as stopped (resumable), not finished', async () => {
+        site = await startFixtureSite(linkedSite(2));
+        store = Store.open(tmpFile());
+        const sid = makeSession(store, `${site.url}/`, FAST);
+        const { cb, errors, completed } = callbacks();
+        const logs: string[] = [];
+        cb.onLogMessage = (level, message) => logs.push(`${level} ${message}`);
+        const run = vi.spyOn(CheerioCrawler.prototype, 'run').mockRejectedValueOnce(new Error('disk I/O error'));
+        try {
+            await new CrawlEngine(store, sid, cb).start('new');
+        } finally {
+            run.mockRestore();
+        }
+
+        const session = store.sessions.get(sid)!;
+        expect(session.status).toBe('stopped');
+        expect(session.endedAt).toBeNull();
+        expect(session.ownerPid).toBeNull();
+        expect(session.heartbeatAt).toBeNull();
+        const states = store.db
+            .prepare('SELECT state, COUNT(*) AS n FROM queue WHERE session_id = ? GROUP BY state')
+            .all(sid) as { state: string; n: number }[];
+        expect(states).toEqual([{ state: 'pending', n: 1 }]);
+        expect(errors.some((e) => e.includes('disk I/O error'))).toBe(true);
+        expect(logs.some((l) => l.startsWith('ERROR') && l.includes('disk I/O error'))).toBe(true);
+        // The UI still leaves the crawling state.
+        expect(completed).toHaveLength(1);
     }, 20_000);
 });

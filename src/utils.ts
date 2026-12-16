@@ -2,6 +2,8 @@
  * URL normalization and validation utilities
  */
 
+export const CREDENTIALS_ERROR = "Credentials in URLs are not supported";
+
 export function normalizeUrl(input: string): string {
   let url = input.trim();
 
@@ -10,9 +12,18 @@ export function normalizeUrl(input: string): string {
     url = "https://" + url;
   }
 
+  let parsed: URL;
   try {
-    const parsed = new URL(url);
+    parsed = new URL(url);
+  } catch {
+    throw new Error("Invalid URL format");
+  }
+  // Authentication isn't supported yet; credentials must not end up stored in the crawl database.
+  if (parsed.username || parsed.password) {
+    throw new Error(CREDENTIALS_ERROR);
+  }
 
+  try {
     // Validate that protocol is http or https
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       throw new Error("Invalid protocol");
@@ -49,7 +60,10 @@ export function validateUrl(input: string): { valid: boolean; error?: string } {
   try {
     normalizeUrl(input);
     return { valid: true };
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.message === CREDENTIALS_ERROR) {
+      return { valid: false, error: CREDENTIALS_ERROR };
+    }
     return { valid: false, error: "Please enter a valid domain or URL" };
   }
 }

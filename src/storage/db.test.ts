@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
@@ -99,5 +99,25 @@ describe('openDatabase', () => {
         expect(db.prepare('SELECT COUNT(*) AS n FROM urls').get()).toEqual({ n: 0 });
         expect(db.prepare('SELECT COUNT(*) AS n FROM pages').get()).toEqual({ n: 0 });
         db.close();
+    });
+
+    it.skipIf(process.platform === 'win32')('creates a new db dir 0700 and db file 0600', () => {
+        const dir = join(tmpDir(), 'nested', 'mt');
+        const path = join(dir, 'crawls.db');
+        const db = openDatabase(path);
+        db.close();
+        expect(statSync(dir).mode & 0o777).toBe(0o700);
+        expect(statSync(path).mode & 0o777).toBe(0o600);
+    });
+
+    it.skipIf(process.platform === 'win32')('does not change the mode of an existing db file or dir', () => {
+        const dir = tmpDir();
+        chmodSync(dir, 0o755);
+        const path = join(dir, 'existing.db');
+        new DatabaseSync(path).close();
+        chmodSync(path, 0o644);
+        openDatabase(path).close();
+        expect(statSync(path).mode & 0o777).toBe(0o644);
+        expect(statSync(dir).mode & 0o777).toBe(0o755);
     });
 });

@@ -215,3 +215,17 @@ describe('validateUrl', () => {
     });
   });
 });
+
+describe('credentials in URLs', () => {
+  const cases = ['https://user:pass@example.com/', 'user:pass@example.com', 'https://user@example.com', 'http://:secret@example.com/x'];
+
+  it('normalizeUrl rejects userinfo with a clear message', () => {
+    for (const url of cases) expect(() => normalizeUrl(url)).toThrow('Credentials in URLs are not supported');
+  });
+
+  it('validateUrl reports the credentials error', () => {
+    for (const url of cases) {
+      expect(validateUrl(url)).toEqual({ valid: false, error: 'Credentials in URLs are not supported' });
+    }
+  });
+});

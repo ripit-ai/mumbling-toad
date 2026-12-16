@@ -148,7 +148,13 @@ export class CrawlEngine {
     try {
       await this.crawler!.run();
     } catch (err) {
-      if (this.isRunning) this.logError('Crawler stopped with an error', err);
+      if (this.isRunning) {
+        // A run that ends in an error is not a natural finish: keep the session resumable.
+        this.logError('Crawler stopped with an error', err);
+        this.callbacks.onCrawlError(err instanceof Error ? err : new Error(String(err)));
+        await this.end('stopped');
+        return;
+      }
     }
     await this.stop();
   }
@@ -368,6 +374,15 @@ export class CrawlEngine {
    * `endedAt`, release the lock and report completion.
    */
   async stop(): Promise<void> {
+    await this.end('finished');
+  }
+
+  /**
+   * Shared teardown. `finished` (natural completion) sets `endedAt`; `stopped` (the run failed) puts
+   * in-progress queue rows back to pending so the session can be resumed. Both release the lock and
+   * call onCrawlComplete so the UI leaves the crawling state.
+   */
+  private async end(outcome: 'finished' | 'stopped'): Promise<void> {
     if (!this.isRunning) {
       return;
     }
@@ -394,16 +409,21 @@ export class CrawlEngine {
     this.safeFlush();
     store.buffer.stop();
     try {
+      if (outcome === 'stopped') this.requestManager?.resetInProgress();
       await this.refreshQueueStatsAsync();
       store.sessions.update(sessionId, {
-        status: 'finished',
-        endedAt: Date.now(),
+        status: outcome,
+        ...(outcome === 'finished' ? { endedAt: Date.now() } : {}),
         stats: this.stats,
         pausedDurationMs: this.stats.pausedDurationMs,
       });
+    } catch (err) {
+      this.logError(`Failed to save the ${outcome} session`, err);
+    }
+    try {
       store.sessions.releaseLock(sessionId);
     } catch (err) {
-      this.logError('Failed to save the finished session', err);
+      this.logError('Failed to release the session lock', err);
     }
     this.detach();
 
