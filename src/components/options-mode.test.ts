@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
 import { UA_PRESETS } from '../constants.js';
-import { displayOptionValue, editableFields, maxPagesMessage, runtimeOverrides, userAgentLabel } from './options-mode.js';
+import {
+  crawlScopeLabel, displayOptionValue, editableFields, maxPagesMessage, runtimeOverrides, toggleCrawlScope, userAgentLabel,
+} from './options-mode.js';
 
 describe('editableFields', () => {
   it('edit mode allows every field', () => {
@@ -47,5 +49,17 @@ describe('userAgentLabel', () => {
 
   it('says Custom for any other UA string', () => {
     expect(userAgentLabel({ userAgent: 'MyBot/1.0' })).toBe('User-Agent (Custom)');
+  });
+});
+
+describe('crawl scope field', () => {
+  it('shows Subdomain by default and Domain after a toggle', () => {
+    expect(crawlScopeLabel(DEFAULT_CRAWL_OPTIONS.crawlScope)).toBe('Subdomain (www included)');
+    expect(crawlScopeLabel(toggleCrawlScope(DEFAULT_CRAWL_OPTIONS.crawlScope))).toBe('Domain (all subdomains)');
+    expect(toggleCrawlScope('domain')).toBe('subdomain');
+  });
+  it('is editable for a new crawl and locked on a stored session', () => {
+    expect(editableFields('edit')).toContain('crawlScope');
+    expect(editableFields('runtime-only')).not.toContain('crawlScope');
   });
 });

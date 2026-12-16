@@ -19,6 +19,7 @@ Built with [Crawlee](https://crawlee.dev) (`CheerioCrawler`) for crawling and [I
 - [Analysis](#analysis)
 - [Exporting results](#exporting-results)
 - [Crawl options](#crawl-options)
+- [Crawl scope](#crawl-scope)
 - [How the crawler behaves](#how-the-crawler-behaves)
 - [Debug logging](#debug-logging)
 - [Development](#development)
@@ -160,6 +161,7 @@ Sessions in use by another process show `(in use by <pid>)` and can't be resumed
 | Enter | On an Inlinks or Outlinks row, open that page's detail (or show "Not crawled") |
 | ↑ / ↓ | Choose an option |
 | Enter | Toggle an on/off option, start editing a value, or save the edit |
+| ← / → | On User-Agent, cycle the presets; on Crawl scope, switch between Subdomain and Domain |
 | Esc | Cancel an edit, or close the options screen (changes made so far are kept) |
 
 ### Mouse
@@ -206,7 +208,7 @@ Non-HTML responses are always non-indexable (`non-HTML content`).
 
 ## Redirects
 
-Redirects are not followed silently. Each hop is its own row with its status code (`301`, `302`, `303`, `307`, `308`), fetch status `redirect` and its target in Redirect To. A `<meta http-equiv="refresh">` is recorded the same way, with type `meta-refresh`, on the page that carries it. Targets that are in scope (same host, passing the include/exclude patterns) are queued one level deeper than the redirect; others stay on the row only. A redirect from the start URL to another host (for example `http://example.com` to `https://www.example.com`) adopts that host as the crawl's scope. Include patterns never apply to the start URL or its redirect chain; exclude patterns do. Restarting a session adopts the host afresh.
+Redirects are not followed silently. Each hop is its own row with its status code (`301`, `302`, `303`, `307`, `308`), fetch status `redirect` and its target in Redirect To. A `<meta http-equiv="refresh">` is recorded the same way, with type `meta-refresh`, on the page that carries it. Targets that are in [scope](#crawl-scope) and pass the include/exclude patterns are queued one level deeper than the redirect; others stay on the row only and are never requested. That includes the start URL: `http://example.com` redirecting to `https://www.example.com` is followed (the www twin is always in scope), but a redirect to `shop.example.com` is followed only in Domain scope, and a redirect to another domain never is. Include patterns never apply to the start URL or its redirect chain; exclude patterns do.
 
 An empty or malformed `Location` header gives a redirect row with no target and the error `invalid Location header`. Redirect loops end because every URL is fetched at most once.
 
@@ -257,12 +259,24 @@ Open with Ctrl+O (URL prompt) to set them for a new crawl. `o` on the main scree
 | robots.txt User-Agent | `MumblingToad` | Applied. The token matched against robots.txt groups; each preset sets its own. |
 | Include patterns (regex) | none | Applied. When any are set, only URLs matching one are crawled. |
 | Exclude patterns (regex) | none | Applied. URLs matching any are not crawled. |
+| Crawl scope | Subdomain | Applied. Which hosts may be requested: Subdomain or Domain (see [Crawl scope](#crawl-scope)). ←/→ or Enter toggles it. |
 
-Patterns are case-insensitive regular expressions matched against the full URL; they never apply to the start URL (include patterns don't apply to its redirect chain either). An invalid pattern is rejected with its error when you enter it, as is one longer than 500 characters or a 51st pattern in a list. Patterns are not run on URLs longer than 2,048 characters: such a URL fails any include pattern and counts as excluded when any exclude pattern is set. On resume, scope options (depth, robots.txt, both User-Agents, patterns) stay as they were.
+Patterns are case-insensitive regular expressions matched against the full URL; they never apply to the start URL (include patterns don't apply to its redirect chain either). An invalid pattern is rejected with its error when you enter it, as is one longer than 500 characters or a 51st pattern in a list. Patterns are not run on URLs longer than 2,048 characters: such a URL fails any include pattern and counts as excluded when any exclude pattern is set. On resume, scope options (crawl scope, depth, robots.txt, both User-Agents, patterns) stay as they were.
+
+## Crawl scope
+
+The crawl scope decides which hosts the crawler may send a request to. Nothing outside it is ever requested: not pages, redirect hops, meta refresh targets or robots.txt. Links and redirects to hosts outside the scope are still recorded (as external links, or as the redirect's target on its row).
+
+- **Subdomain** (default): the start URL's host and its www twin. Starting at `example.com` covers `example.com` and `www.example.com`; starting at `blog.example.com` covers `blog.example.com` and `www.blog.example.com`. Other subdomains count as external.
+- **Domain**: every host under the start URL's registered domain, found with the public suffix list. Starting at `www.example.co.uk` covers `example.co.uk`, `shop.example.co.uk` and so on, but not `other.co.uk`.
+
+A start URL on an IP address, `localhost` or a single-label intranet name has no registered domain, so Domain scope covers that exact host (and its www twin), the same as Subdomain. Ports are ignored: `example.com:8080` is the same host as `example.com`. There are no private-network restrictions, so internal and staging hosts can be crawled like any other.
+
+robots.txt redirects are followed for at most 5 hops and only within the scope; a robots.txt that redirects elsewhere is treated as missing, so everything is allowed. Sessions saved before this option existed open as Subdomain, and any host they had already moved to from the start URL's redirect stays in scope.
 
 ## How the crawler behaves
 
-- **Scope**: links are followed only on the same hostname as the start URL (or the host its redirect moved to) and only when they pass the include/exclude patterns. The port is ignored, so `example.com:8080` counts as the same host. Subdomains and external sites are not crawled.
+- **Scope**: links are followed only on hosts inside the [crawl scope](#crawl-scope) (the start host and its www twin by default, or the whole registered domain) and only when they pass the include/exclude patterns. Hosts outside the scope are never contacted.
 - **Redirects**: not followed by the HTTP client; each hop is a row (see [Redirects](#redirects)).
 - **Accepted responses**: HTML is parsed for links and SEO data. Other content types (images, PDFs, XML, ...) are recorded as non-HTML rows without downloading the body, and without counting as errors. 4xx responses are rows too; 5xx and 429 responses are retried (429 waits for `Retry-After`, up to 60 seconds) and recorded as error rows if they keep failing.
 - **Errors**: requests that still fail after Crawlee's retries count as errors and appear in the status bar and console.

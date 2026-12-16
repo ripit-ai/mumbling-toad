@@ -64,6 +64,7 @@ Dependencies matter more than individual scores. The link graph and an issues en
 | --- | --- | --- | --- | --- | --- |
 | F1 | Apply depth, robots.txt and User-Agent options (done) | Spider config: limits, robots.txt, user-agent | 0 | S | — |
 | F2 | Include/exclude URL patterns (done) | Configuration > Include / Exclude | 0 | S | — |
+| F2a | Crawl scope: subdomain or registered domain (done) | Spider > Crawl > Crawl All Subdomains | 0 | S | — |
 | F3 | Record every redirect hop (done) | Response Codes tab, Redirect Chains report | 0 | M | — |
 | F4 | Link graph (inlinks/outlinks) (done) | Inlinks / Outlinks lower-window tabs, All Inlinks export | 0 | M | — |
 | F5 | Post-crawl analysis phase (done) | Crawl Analysis | 0 | M | F4 |
@@ -135,6 +136,12 @@ Use `onSkippedRequest` to record URLs skipped for robots.txt, so they can be lis
 **How it fits:** `enqueueLinks({ include, exclude })` takes glob or regex patterns in Crawlee 4. Store patterns in `CrawlOptions` and expose a list editor in Options.
 
 **Effort:** S.
+
+### F2a. Crawl scope (done)
+
+**Screaming Frog:** crawls only the start subdomain by default; "Crawl All Subdomains" widens it to the whole domain.
+
+**Done:** `CrawlOptions.crawlScope` is `subdomain` (start host plus its www twin, the default) or `domain` (every host under the registered domain, using the public suffix list). Every request, robots.txt redirects included, stays inside the scope. There are deliberately no private-network restrictions, so staging and internal hosts can be crawled.
 
 ### F3. Record every redirect hop
 

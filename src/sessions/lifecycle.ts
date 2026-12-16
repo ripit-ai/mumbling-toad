@@ -114,7 +114,7 @@ export function prepareRestart(store: Store, id: number, overrides: RuntimeOverr
                 endedAt: null,
                 stats: null,
                 pausedDurationMs: 0,
-                // The start URL may redirect elsewhere this time: its chain adopts a host afresh.
+                // Restart crawls afresh under the current scope rules: a host older versions adopted is dropped.
                 scopeHost: null,
                 analysisStatus: null,
                 analysisCompletedAt: null,

@@ -3,7 +3,7 @@ import { Box, Text, useInput } from 'ink';
 import { CrawlOptions } from '../crawler/types.js';
 import { cyclePreset } from '../crawler/user-agents.js';
 import { PatternListEditor } from './pattern-list-editor.js';
-import { displayOptionValue, editableFields, userAgentLabel, type OptionsMode } from './options-mode.js';
+import { crawlScopeLabel, displayOptionValue, editableFields, toggleCrawlScope, userAgentLabel, type OptionsMode } from './options-mode.js';
 
 interface OptionsProps {
   options: CrawlOptions;
@@ -15,7 +15,7 @@ interface OptionsProps {
   note?: string;
 }
 
-type FieldType = 'number' | 'boolean' | 'text' | 'list' | 'disabled';
+type FieldType = 'number' | 'boolean' | 'text' | 'list' | 'scope' | 'disabled';
 
 interface FieldConfig {
   key: keyof CrawlOptions;
@@ -33,6 +33,7 @@ const FIELDS: FieldConfig[] = [
   { key: 'renderJs', label: 'JS Rendering', type: 'disabled', suffix: ' (coming soon)' },
   { key: 'userAgent', label: 'User-Agent', type: 'text' },
   { key: 'robotsUserAgent', label: 'robots.txt User-Agent', type: 'text' },
+  { key: 'crawlScope', label: 'Crawl scope', type: 'scope' },
   { key: 'include', label: 'Include patterns (regex)', type: 'list' },
   { key: 'exclude', label: 'Exclude patterns (regex)', type: 'list' },
 ];
@@ -92,8 +93,12 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
     } else if (key.downArrow) {
       setSelectedIndex(prev => (prev < FIELDS.length - 1 ? prev + 1 : 0));
     } else if (key.leftArrow || key.rightArrow) {
-      // ←/→ on the User-Agent field cycles the presets (UA string and robots.txt token together).
       const field = FIELDS[selectedIndex];
+      if (field?.type === 'scope') {
+        if (editable.includes('crawlScope')) setCurrentOptions(prev => ({ ...prev, crawlScope: toggleCrawlScope(prev.crawlScope) }));
+        return;
+      }
+      // ←/→ on the User-Agent field cycles the presets (UA string and robots.txt token together).
       if (field?.key !== 'userAgent' || !editable.includes('userAgent')) return;
       const dir = key.rightArrow ? 1 : -1;
       setCurrentOptions(prev => ({ ...prev, ...cyclePreset(prev, dir) }));
@@ -105,6 +110,8 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
 
         if (field.type === 'list') {
           setListField(field.key as 'include' | 'exclude');
+        } else if (field.type === 'scope') {
+          setCurrentOptions(prev => ({ ...prev, crawlScope: toggleCrawlScope(prev.crawlScope) }));
         } else if (field.type === 'boolean') {
           setCurrentOptions(prev => ({
             ...prev,
@@ -180,6 +187,9 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
           if (field.type === 'disabled') {
               displayValue = 'No' + (field.suffix || '');
           }
+          if (field.type === 'scope') {
+            displayValue = crawlScopeLabel(currentOptions.crawlScope);
+          }
 
           return (
             <Box key={field.key} flexDirection="row">
@@ -211,7 +221,7 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
 
       <Box marginTop={2} borderStyle="single" borderColor="gray" paddingX={1}>
         <Text color="gray">
-          Up/Down: Navigate • Enter: Edit/Toggle • Left/Right: UA preset • Escape: {mode === 'read-only' ? 'Close' : 'Close & Save'}
+          Up/Down: Navigate • Enter: Edit/Toggle • Left/Right: UA preset / scope • Escape: {mode === 'read-only' ? 'Close' : 'Close & Save'}
         </Text>
       </Box>
     </Box>

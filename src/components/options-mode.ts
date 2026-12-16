@@ -1,4 +1,4 @@
-import type { CrawlOptions } from '../crawler/types.js';
+import type { CrawlOptions, CrawlScope } from '../crawler/types.js';
 import type { RuntimeOverrides } from '../sessions/lifecycle.js';
 import { presetFor } from '../crawler/user-agents.js';
 import { sanitizeForTerminal } from '../utils.js';
@@ -21,6 +21,7 @@ const ALL_FIELDS: (keyof CrawlOptions)[] = [
   'renderJs',
   'userAgent',
   'robotsUserAgent',
+  'crawlScope',
   'include',
   'exclude',
 ];
@@ -29,6 +30,16 @@ export function editableFields(mode: OptionsMode): (keyof CrawlOptions)[] {
   if (mode === 'edit') return [...ALL_FIELDS];
   if (mode === 'runtime-only') return [...RUNTIME_FIELDS];
   return [];
+}
+
+/** The Options screen's value for the crawl scope field. */
+export function crawlScopeLabel(scope: CrawlScope): string {
+  return scope === 'domain' ? 'Domain (all subdomains)' : 'Subdomain (www included)';
+}
+
+/** The other crawl scope (the field has two values, so ←, → and Enter all toggle). */
+export function toggleCrawlScope(scope: CrawlScope): CrawlScope {
+  return scope === 'domain' ? 'subdomain' : 'domain';
 }
 
 /** The runtime values that differ between two option sets, as overrides for resume/restart. */

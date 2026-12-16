@@ -7,6 +7,7 @@ import { SqliteRequestManager } from '../crawler/request-manager.js';
 import { CrawlEngine } from '../crawler/engine.js';
 import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
 import { startFixtureSite } from '../test-support/fixture-site.js';
+import { HostMapClient } from '../test-support/host-map-client.js';
 import {
     countPending,
     createSession,
@@ -128,29 +129,30 @@ describe('session lifecycle', () => {
         expect(JSON.parse(row.request_json).userData).toMatchObject({ startChain: true });
     });
 
-    it('a restarted crawl adopts the start URL redirect host again (start chain marked, stale host gone)', async () => {
-        let port = '';
+    it('a restarted crawl drops a stale stored host and follows the start redirect to its www twin (start chain marked)', async () => {
         const site = await startFixtureSite({
             '/': (req) =>
-                req.headers.host?.startsWith('localhost')
-                    ? { status: 301, headers: { location: `http://127.0.0.1:${port}/` } }
+                req.headers['x-test-host'] === 'example.test'
+                    ? { status: 301, headers: { location: 'http://www.example.test/' } }
                     : { body: '<html><body><a href="/linked">x</a></body></html>' },
             '/linked': { body: '<html><body>linked</body></html>' },
         });
         try {
-            port = new URL(site.url).port;
-            const sid = makeSession(store, `http://localhost:${port}/`, { requestDelayMs: 0, respectRobotsTxt: false });
+            const client = new HostMapClient({ 'example.test': site.url, 'www.example.test': site.url });
+            // The include pattern matches neither the start URL nor www.example.test/: the redirect is followed only
+            // because restart marks the start URL as the start of the chain (include never applies there).
+            const sid = makeSession(store, 'http://example.test/', { requestDelayMs: 0, respectRobotsTxt: false, include: ['/linked'] });
             store.sessions.update(sid, { status: 'finished', scopeHost: 'stale.example' });
 
             prepareRestart(store, sid);
             const engine = new CrawlEngine(store, sid, {
                 onPagesWritten: () => {}, onStatsUpdate: () => {}, onCrawlComplete: () => {}, onCrawlError: () => {},
-            });
+            }, { innerHttpClient: client });
             expect(engine.scope.hosts.has('stale.example')).toBe(false);
             await engine.start('resume');
 
-            expect(store.sessions.get(sid)!.scopeHost).toBe('127.0.0.1');
-            expect(site.requests.filter((r) => r.path === '/linked')).toHaveLength(1);
+            expect(store.sessions.get(sid)!.scopeHost).toBeNull();
+            expect(client.requestsTo('www.example.test')).toEqual(['http://www.example.test/', 'http://www.example.test/linked']);
         } finally {
             await site.close();
         }
