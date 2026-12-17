@@ -1,0 +1,45 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { openDatabase } from './db.js';
+import { LinkRepo } from './links.js';
+import { PageRepo } from './pages.js';
+import { SessionRepo } from './sessions.js';
+import { UrlRepo } from './urls.js';
+import { WriteBuffer } from './write-buffer.js';
+
+export class Store {
+    private constructor(
+        readonly path: string,
+        readonly db: DatabaseSync,
+        readonly sessions: SessionRepo,
+        readonly urls: UrlRepo,
+        readonly pages: PageRepo,
+        readonly buffer: WriteBuffer,
+        readonly links: LinkRepo,
+    ) {}
+
+    static open(path: string): Store {
+        const db = openDatabase(path);
+        const urls = new UrlRepo(db);
+        const buffer = new WriteBuffer(db, { onRollback: () => urls.clearCache() });
+        return new Store(path, db, new SessionRepo(db), urls, new PageRepo(db, urls), buffer, new LinkRepo(db, urls));
+    }
+
+    /**
+     * Delete a session and its data. Later code must delete sessions through this method (not
+     * `sessions.delete` directly) so the url-id cache never holds ids of removed rows.
+     */
+    deleteSession(id: number): void {
+        this.sessions.delete(id);
+        this.urls.clearCache();
+    }
+
+    /** Flushes and stops the buffer, then closes the database. */
+    close(): void {
+        this.buffer.stop();
+        try {
+            this.buffer.flush();
+        } finally {
+            this.db.close();
+        }
+    }
+}

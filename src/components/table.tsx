@@ -1,11 +1,19 @@
-import React, { useState, useEffect, useImperativeHandle, forwardRef } from 'react';
+import React, { useState, useEffect, useImperativeHandle, useMemo, forwardRef } from 'react';
 import { Box, Text, useInput, useStdout } from 'ink';
-import { PageData } from '../crawler/types.js';
+import type { PageData } from '../crawler/types.js';
 import { COLUMN_DEFINITIONS } from '../constants.js';
 import { computeScrollbar } from '../scrollbar.js';
+import { formatCellText, formatDepthCell, formatStatusCell, windowRange } from './table-window.js';
+
+export { formatStatusCell, windowRange };
 
 export interface TableProps {
-  pages: PageData[];
+  /** Total number of rows in the session. */
+  total: number;
+  /** Reads one window of rows (in crawl order). Only the visible window is ever requested. */
+  getRows: (offset: number, limit: number) => PageData[];
+  /** Bumped whenever new rows were written, so the visible window is re-read. */
+  dataVersion: number;
   isFocused: boolean;
   /** Total width available to the table, in columns. */
   width: number;
@@ -17,7 +25,7 @@ export interface TableHandle {
   adjustScroll: (delta: number) => void;
 }
 
-export const Table = forwardRef<TableHandle, TableProps>(({ pages, isFocused, width, availableHeight, onSelect }, ref) => {
+export const Table = forwardRef<TableHandle, TableProps>(({ total, getRows, dataVersion, isFocused, width, availableHeight, onSelect }, ref) => {
   const { stdout } = useStdout();
   const [selectedRowIndex, setSelectedRowIndex] = useState(0);
   const [columnOffset, setColumnOffset] = useState(0);
@@ -32,7 +40,7 @@ export const Table = forwardRef<TableHandle, TableProps>(({ pages, isFocused, wi
   const urlColDef = COLUMN_DEFINITIONS.find(c => c.priority === 1)!;
   const otherCols = COLUMN_DEFINITIONS.filter(c => c.priority !== 1);
   
-  const contentWidth = TABLE_WIDTH - (pages.length > VISIBLE_ROWS ? SCROLLBAR_WIDTH : 0);
+  const contentWidth = TABLE_WIDTH - (total > VISIBLE_ROWS ? SCROLLBAR_WIDTH : 0);
   const availableForOthers = Math.max(0, contentWidth - urlColDef.minWidth);
   let usedByOthers = 0;
   const visibleOtherCols = [];
@@ -56,6 +64,11 @@ export const Table = forwardRef<TableHandle, TableProps>(({ pages, isFocused, wi
   const urlCol = { ...urlColDef, minWidth: urlColWidth };
   const visibleColumns = [urlCol, ...visibleOtherCols];
 
+  // Only the visible window is read from the store; re-read when it moves or new rows are written.
+  const { offset, limit } = windowRange(total, scrollOffset, VISIBLE_ROWS);
+  // dataVersion signals new data; getRows changes identity when the session changes.
+  const visiblePages = useMemo(() => (limit > 0 ? getRows(offset, limit) : []), [offset, limit, dataVersion, getRows]);
+
   useInput((input, key) => {
     if (!isFocused) return;
 
@@ -65,8 +78,8 @@ export const Table = forwardRef<TableHandle, TableProps>(({ pages, isFocused, wi
     }
     else if (key.downArrow) {
       setSelectedRowIndex(prev => {
-        const next = Math.min(pages.length - 1, prev + 1);
-        if (next >= pages.length - 1) setAutoFollow(true);
+        const next = Math.min(total - 1, prev + 1);
+        if (next >= total - 1) setAutoFollow(true);
         return next;
       });
     }
@@ -84,14 +97,15 @@ export const Table = forwardRef<TableHandle, TableProps>(({ pages, isFocused, wi
     }
     else if (input === 'G') {
       setAutoFollow(true);
-      setSelectedRowIndex(pages.length - 1);
+      setSelectedRowIndex(total - 1);
     }
     else if (input === 'f' && !autoFollow) {
       setAutoFollow(true);
-      setSelectedRowIndex(pages.length - 1);
+      setSelectedRowIndex(total - 1);
     }
-    else if (key.return && pages[selectedRowIndex] && onSelect) {
-      onSelect(pages[selectedRowIndex]);
+    else if (key.return && onSelect) {
+      const page = visiblePages[selectedRowIndex - offset];
+      if (page) onSelect(page);
     }
   }, { isActive: isFocused });
 
@@ -105,30 +119,25 @@ export const Table = forwardRef<TableHandle, TableProps>(({ pages, isFocused, wi
 
   // Auto-follow: snap to bottom when new pages arrive
   useEffect(() => {
-    if (autoFollow && pages.length > 0) {
-      setSelectedRowIndex(pages.length - 1);
+    if (autoFollow && total > 0) {
+      setSelectedRowIndex(total - 1);
     }
-  }, [autoFollow, pages.length]);
+  }, [autoFollow, total]);
 
   useImperativeHandle(ref, () => ({
     adjustScroll: (delta: number) => {
       if (delta < 0) setAutoFollow(false);
       setSelectedRowIndex(prev => {
-        const next = Math.max(0, Math.min(pages.length - 1, prev + delta));
-        if (next >= pages.length - 1) setAutoFollow(true);
+        const next = Math.max(0, Math.min(total - 1, prev + delta));
+        if (next >= total - 1) setAutoFollow(true);
         return next;
       });
     }
-  }), [pages.length]);
+  }), [total]);
 
   const renderCell = (page: PageData, colKey: string, width: number, isSelected: boolean) => {
     let content: React.ReactNode = '';
     const val = page[colKey as keyof PageData];
-
-    const truncate = (str: string, max: number) => {
-      if (str.length <= max) return str;
-      return str.slice(0, max - 1) + '…';
-    };
 
     const bg = isSelected ? 'blue' : undefined;
     const textProps: any = { backgroundColor: bg };
@@ -138,24 +147,20 @@ export const Table = forwardRef<TableHandle, TableProps>(({ pages, isFocused, wi
     }
 
     switch (colKey) {
-      case 'url': {
-        let displayUrl = String(val);
-        try {
-          const parsed = new URL(displayUrl);
-          displayUrl = parsed.pathname + parsed.search + parsed.hash;
-        } catch {}
-        content = <Text {...textProps} wrap="truncate">{truncate(displayUrl, width)}</Text>;
-        break;
-      }
       case 'statusCode': {
-        const code = Number(val);
+        const code = page.statusCode;
         if (!isSelected) {
-            if (code >= 200 && code < 300) textProps.color = 'green';
+            if (code === null) textProps.color = page.fetchStatus === 'blocked-robots' ? 'yellow' : 'red';
+            else if (code >= 200 && code < 300) textProps.color = 'green';
             else if (code >= 300 && code < 400) textProps.color = 'yellow';
             else if (code >= 400) textProps.color = 'red';
             else textProps.color = 'white';
         }
-        content = <Text {...textProps} wrap="truncate">{val}</Text>;
+        content = <Text {...textProps} wrap="truncate">{formatStatusCell(page)}</Text>;
+        break;
+      }
+      case 'crawlDepth': {
+        content = <Text {...textProps} wrap="truncate">{formatDepthCell(page)}</Text>;
         break;
       }
       case 'isIndexable': {
@@ -167,7 +172,7 @@ export const Table = forwardRef<TableHandle, TableProps>(({ pages, isFocused, wi
         break;
       }
       default:
-        content = <Text {...textProps} wrap="truncate">{truncate(String(val), width)}</Text>;
+        content = <Text {...textProps} wrap="truncate">{formatCellText(page, colKey, width)}</Text>;
     }
 
      return (
@@ -177,9 +182,9 @@ export const Table = forwardRef<TableHandle, TableProps>(({ pages, isFocused, wi
       );
   };
 
-  const visiblePages = pages.slice(scrollOffset, scrollOffset + VISIBLE_ROWS);
+
   const emptyRows = Math.max(0, VISIBLE_ROWS - visiblePages.length);
-  const showScrollbar = pages.length > VISIBLE_ROWS;
+  const showScrollbar = total > VISIBLE_ROWS;
 
   return (
     <Box flexDirection="column" width={TABLE_WIDTH} height={TABLE_HEIGHT} overflowY="hidden">
@@ -198,11 +203,11 @@ export const Table = forwardRef<TableHandle, TableProps>(({ pages, isFocused, wi
         </Box>
 
        {visiblePages.map((page, idx) => {
-         const globalIndex = scrollOffset + idx;
+         const globalIndex = offset + idx;
          const isSelected = globalIndex === selectedRowIndex;
          
          return (
-            <Box key={page.url} height={1}>
+            <Box key={page.seq} height={1}>
              <Box flexGrow={1}>
                {visibleColumns.map(col => renderCell(page, col.key, col.minWidth, isSelected))}
              </Box>
@@ -210,9 +215,9 @@ export const Table = forwardRef<TableHandle, TableProps>(({ pages, isFocused, wi
                <Box width={SCROLLBAR_WIDTH}>
                  {(() => {
                    const scrollbar = computeScrollbar({
-                     totalRows: pages.length,
+                     totalRows: total,
                      visibleRows: VISIBLE_ROWS,
-                     scrollOffset,
+                     scrollOffset: offset,
                      trackHeight: VISIBLE_ROWS
                    });
                    const char = idx >= scrollbar.thumbStart && idx < scrollbar.thumbEnd ? '█' : '░';
@@ -234,7 +239,7 @@ export const Table = forwardRef<TableHandle, TableProps>(({ pages, isFocused, wi
       <Box marginTop={1} justifyContent="space-between">
         <Text dimColor>
           {hasHiddenLeft ? '◄ ' : '  '}
-          {visiblePages.length > 0 ? `${scrollOffset + 1}-${Math.min(pages.length, scrollOffset + VISIBLE_ROWS)} of ${pages.length}` : 'No pages'}
+          {visiblePages.length > 0 ? `${offset + 1}-${Math.min(total, offset + VISIBLE_ROWS)} of ${total}` : 'No pages'}
           {hasHiddenRight ? ' ►' : '  '}
         </Text>
         {autoFollow ? <Text color="cyan">⬇ Following</Text> : <Text dimColor>f Follow</Text>}

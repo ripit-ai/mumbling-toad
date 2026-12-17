@@ -1,207 +1,151 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { exportToCsv } from './csv.js';
-import { PageData } from '../crawler/types.js';
-import fs from 'fs';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { tmpDir } from '../storage/test-helpers.js';
+import { makePage } from '../test-support/pages.js';
+import { CSV_COLUMNS, exportToCsv } from './csv.js';
 
-vi.mock('fs');
+/** Minimal RFC 4180 parser (test-only; no csv-parse dependency). Returns records keyed by header. */
+function parse(csv: string): Record<string, string>[] {
+  const records: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let quoted = false;
+  for (let i = 0; i < csv.length; i++) {
+    const c = csv[i]!;
+    if (quoted) {
+      if (c === '"' && csv[i + 1] === '"') { field += '"'; i++; }
+      else if (c === '"') quoted = false;
+      else field += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ',') { row.push(field); field = ''; }
+    else if (c === '\n') { row.push(field); records.push(row); row = []; field = ''; }
+    else if (c !== '\r') field += c;
+  }
+  if (field !== '' || row.length > 0) { row.push(field); records.push(row); }
+  const [header = [], ...data] = records;
+  return data.map((r) => Object.fromEntries(header.map((h, i) => [h, r[i] ?? ''])));
+}
+
+function exportAndRead(pages: Parameters<typeof exportToCsv>[0]): string {
+  const path = join(tmpDir(), 'out.csv');
+  exportToCsv(pages, path);
+  return readFileSync(path, 'utf8');
+}
+
+describe('CSV_COLUMNS', () => {
+  it("is today's 11 columns (with indexabilityReasons) plus canonical, fetchStatus, crawlDepth, redirects and link counts", () => {
+    expect(CSV_COLUMNS).toEqual([
+      'url', 'finalUrl', 'statusCode', 'title',
+      'isIndexable', 'indexabilityReasons',
+      'metaDescription', 'h1', 'wordCount',
+      'responseTimeMs', 'contentType',
+      'canonical', 'fetchStatus', 'crawlDepth',
+      'redirectUrl', 'redirectType', 'outlinksCount',
+      'inlinksCount', 'uniqueInlinksCount',
+    ]);
+  });
+});
 
 describe('exportToCsv', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
+  it('writes a header equal to CSV_COLUMNS', () => {
+    const csv = exportAndRead([]);
+    expect(csv.trim()).toBe(CSV_COLUMNS.join(','));
   });
 
-  const mockPage: PageData = {
-    url: 'https://example.com/page',
-    finalUrl: 'https://example.com/page',
-    statusCode: 200,
-    title: 'Example Page',
-    isIndexable: true,
-    indexabilityReason: null,
-    metaDescription: 'A test page',
-    h1: 'Main Heading',
-    wordCount: 500,
-    responseTimeMs: 150,
-    contentType: 'text/html; charset=utf-8'
-  };
-
-  it('should export single page with header and one data row', () => {
-    const pages = [mockPage];
-    exportToCsv(pages, 'output.csv');
-
-    expect(fs.writeFileSync).toHaveBeenCalledTimes(1);
-    const call = vi.mocked(fs.writeFileSync).mock.calls[0];
-    expect(call).toBeDefined();
-    const [path, csv] = call!;
-    expect(path).toBe('output.csv');
-    expect(csv).toContain('url,finalUrl,statusCode,title,isIndexable,indexabilityReason,metaDescription,h1,wordCount,responseTimeMs,contentType');
-    expect(csv).toContain('https://example.com/page');
-    expect(csv).toContain('Example Page');
-    
-    // Count rows: header + 1 data row
-    const rows = (csv as string).trim().split('\n');
-    expect(rows.length).toBe(2);
+  it('writes one row per page', () => {
+    const pages = [1, 2, 3].map((i) => makePage(`https://example.com/p${i}`, { seq: i }));
+    const rows = parse(exportAndRead(pages)) as Record<string, string>[];
+    expect(rows.map((r) => r['url'])).toEqual(pages.map((p) => p.url));
   });
 
-  it('should export multiple pages with correct row count', () => {
-    const pages = [
-      mockPage,
-      {
-        ...mockPage,
-        url: 'https://example.com/page2',
-        finalUrl: 'https://example.com/page2',
-        title: 'Second Page',
-        isIndexable: false,
-        indexabilityReason: 'noindex meta tag'
-      },
-      {
-        ...mockPage,
-        url: 'https://example.com/page3',
-        finalUrl: 'https://example.com/page3',
-        title: 'Third Page',
-        statusCode: 404
+  it('joins indexability reasons with "; " and writes the new columns', () => {
+    const page = makePage('https://example.com/a', {
+      isIndexable: false,
+      indexabilityReasons: ['noindex meta tag', 'canonical mismatch'],
+      canonical: 'https://example.com/b',
+      fetchStatus: 'ok',
+      crawlDepth: 2,
+    });
+    const [row] = parse(exportAndRead([page])) as Record<string, string>[];
+    expect(row!['indexabilityReasons']).toBe('noindex meta tag; canonical mismatch');
+    expect(row!['canonical']).toBe('https://example.com/b');
+    expect(row!['fetchStatus']).toBe('ok');
+    expect(row!['crawlDepth']).toBe('2');
+  });
+
+  it('writes outlinksCount, empty when unknown', () => {
+    const rows = parse(exportAndRead([
+      makePage('https://example.com/a', { outlinksCount: 3 }),
+      makePage('https://example.com/b', { outlinksCount: null }),
+    ])) as Record<string, string>[];
+    expect(rows.map((r) => r['outlinksCount'])).toEqual(['3', '']);
+  });
+
+  it('writes inlinksCount and uniqueInlinksCount, empty before analysis', () => {
+    const rows = parse(exportAndRead([
+      makePage('https://example.com/a', { inlinksCount: 3, uniqueInlinksCount: 2 }),
+      makePage('https://example.com/b'),
+    ])) as Record<string, string>[];
+    expect(rows.map((r) => [r['inlinksCount'], r['uniqueInlinksCount']])).toEqual([['3', '2'], ['', '']]);
+  });
+
+  it('writes redirectUrl and redirectType, empty when absent', () => {
+    const hop = makePage('https://example.com/old', {
+      statusCode: 301, fetchStatus: 'redirect', redirectUrl: 'https://example.com/new', redirectType: '301',
+    });
+    const [hopRow, plainRow] = parse(exportAndRead([hop, makePage('https://example.com/new')])) as Record<string, string>[];
+    expect(hopRow!['redirectUrl']).toBe('https://example.com/new');
+    expect(hopRow!['redirectType']).toBe('301');
+    expect(plainRow!['redirectUrl']).toBe('');
+    expect(plainRow!['redirectType']).toBe('');
+  });
+
+  it('writes an empty status code for rows without a response', () => {
+    const page = makePage('https://example.com/x', {
+      statusCode: null,
+      fetchStatus: 'network-error',
+      errorMessage: 'ETIMEDOUT',
+    });
+    const [row] = parse(exportAndRead([page])) as Record<string, string>[];
+    expect(row!['statusCode']).toBe('');
+    expect(row!['fetchStatus']).toBe('network-error');
+  });
+
+  it('escapes commas and quotes', () => {
+    const page = makePage('https://example.com/q', { title: 'Hello, "world"' });
+    const csv = exportAndRead([page]);
+    expect(csv).toContain('"Hello, ""world"""');
+    const [row] = parse(csv) as Record<string, string>[];
+    expect(row!['title']).toBe('Hello, "world"');
+  });
+
+  it('consumes a generator lazily in batches', () => {
+    let yielded = 0;
+    function* gen() {
+      for (let i = 0; i < 12_000; i++) {
+        yielded++;
+        yield makePage(`https://example.com/p${i}`, { seq: i + 1 });
       }
-    ];
-    
-    exportToCsv(pages, 'output.csv');
-
-    const [, csv] = vi.mocked(fs.writeFileSync).mock.calls[0]!;
-    const rows = (csv as string).trim().split('\n');
-    expect(rows.length).toBe(4); // header + 3 data rows
-    expect(csv).toContain('Second Page');
-    expect(csv).toContain('Third Page');
-    expect(csv).toContain('noindex meta tag');
+    }
+    const rows = parse(exportAndRead(gen())) as unknown[];
+    expect(rows).toHaveLength(12_000);
+    expect(yielded).toBe(12_000);
   });
 
-  it('should export empty array with header only', () => {
-    const pages: PageData[] = [];
-    exportToCsv(pages, 'empty.csv');
-
-    const [path, csv] = vi.mocked(fs.writeFileSync).mock.calls[0]!;
-    expect(path).toBe('empty.csv');
-    
-    const rows = (csv as string).trim().split('\n');
-    expect(rows.length).toBe(1); // header only
-    expect(csv).toBe('url,finalUrl,statusCode,title,isIndexable,indexabilityReason,metaDescription,h1,wordCount,responseTimeMs,contentType\n');
-  });
-
-  it('should have header with all 11 columns in correct order', () => {
-    const pages = [mockPage];
-    exportToCsv(pages, 'output.csv');
-
-    const [, csv] = vi.mocked(fs.writeFileSync).mock.calls[0]!;
-    const csvString = csv as string;
-    const header = csvString.split('\n')[0]!;
-    
-    expect(header).toBe('url,finalUrl,statusCode,title,isIndexable,indexabilityReason,metaDescription,h1,wordCount,responseTimeMs,contentType');
-    
-    // Verify order by column position
-    const columns = header.split(',');
-    expect(columns).toEqual([
-      'url', 'finalUrl', 'statusCode', 'title',
-      'isIndexable', 'indexabilityReason',
-      'metaDescription', 'h1', 'wordCount',
-      'responseTimeMs', 'contentType'
-    ]);
-    expect(columns.length).toBe(11);
-  });
-
-  it('should properly escape commas in CSV fields', () => {
-    const pageWithComma: PageData = {
-      ...mockPage,
-      title: 'Example, Inc - Home Page',
-      metaDescription: 'Welcome to Example, Inc, a testing company',
-      h1: 'Hello, World'
-    };
-    
-    exportToCsv([pageWithComma], 'output.csv');
-
-    const [, csv] = vi.mocked(fs.writeFileSync).mock.calls[0]!;
-    
-    // csv-stringify wraps fields with commas in quotes
-    expect(csv).toContain('"Example, Inc - Home Page"');
-    expect(csv).toContain('"Welcome to Example, Inc, a testing company"');
-    expect(csv).toContain('"Hello, World"');
-  });
-
-  it('should properly escape quotes in CSV fields', () => {
-    const pageWithQuotes: PageData = {
-      ...mockPage,
-      title: 'The "Best" Example Page',
-      metaDescription: 'This is a "great" description',
-      h1: 'Say "Hello"'
-    };
-    
-    exportToCsv([pageWithQuotes], 'output.csv');
-
-    const [, csv] = vi.mocked(fs.writeFileSync).mock.calls[0]!;
-    
-    // csv-stringify escapes quotes by doubling them and wrapping in quotes
-    expect(csv).toContain('"The ""Best"" Example Page"');
-    expect(csv).toContain('"This is a ""great"" description"');
-    expect(csv).toContain('"Say ""Hello"""');
-  });
-
-  it('should call fs.writeFileSync with correct parameters', () => {
-    const pages = [mockPage];
-    const outputPath = '/path/to/output.csv';
-    
-    exportToCsv(pages, outputPath);
-
-    expect(fs.writeFileSync).toHaveBeenCalledTimes(1);
-    const [path, csv, encoding] = vi.mocked(fs.writeFileSync).mock.calls[0]!;
-    
-    expect(path).toBe(outputPath);
-    expect(typeof csv).toBe('string');
-    expect(csv).toContain('url,finalUrl'); // has CSV content
-    expect(encoding).toBe('utf8');
-  });
-
-  it('should handle null indexabilityReason correctly', () => {
-    const indexablePage: PageData = {
-      ...mockPage,
-      isIndexable: true,
-      indexabilityReason: null
-    };
-    
-    exportToCsv([indexablePage], 'output.csv');
-
-    const [, csv] = vi.mocked(fs.writeFileSync).mock.calls[0]!;
-    const rows = (csv as string).trim().split('\n');
-    const dataRow = rows[1];
-    
-    // csv-stringify outputs empty field for null, boolean as 1
-    expect(dataRow).toContain(',1,,'); // isIndexable=1 (true), indexabilityReason=empty
-  });
-
-  it('should handle boolean values correctly', () => {
-    const pages: PageData[] = [
-      { ...mockPage, isIndexable: true },
-      { ...mockPage, url: 'https://example.com/page2', isIndexable: false }
-    ];
-    
-    exportToCsv(pages, 'output.csv');
-
-    const [, csv] = vi.mocked(fs.writeFileSync).mock.calls[0]!;
-    
-    // csv-stringify outputs booleans as 1/0 not true/false
-    expect(csv).toContain(',1,');
-    expect(csv).toContain(',,'); // false outputs as empty between commas (0)
-  });
-
-  it('should handle numeric values correctly', () => {
-    const pageWithNumbers: PageData = {
-      ...mockPage,
-      statusCode: 404,
-      wordCount: 0,
-      responseTimeMs: 1234
-    };
-    
-    exportToCsv([pageWithNumbers], 'output.csv');
-
-    const [, csv] = vi.mocked(fs.writeFileSync).mock.calls[0]!;
-    
-    expect(csv).toContain(',404,');
-    expect(csv).toContain(',0,');
-    expect(csv).toContain(',1234,');
+  it('neutralizes spreadsheet formulas in scraped values', () => {
+    const page = makePage('https://example.com/f', {
+      title: '=HYPERLINK("http://evil","x")',
+      h1: '+1+cmd',
+      metaDescription: '-2+3',
+      canonical: '@SUM(A1)',
+    });
+    const [row] = parse(exportAndRead([page]));
+    expect(row!['title']).toBe(`'=HYPERLINK("http://evil","x")`);
+    expect(row!['h1']).toBe(`'+1+cmd`);
+    expect(row!['metaDescription']).toBe(`'-2+3`);
+    expect(row!['canonical']).toBe(`'@SUM(A1)`);
+    // Ordinary values are untouched.
+    expect(row!['url']).toBe('https://example.com/f');
   });
 });

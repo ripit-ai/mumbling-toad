@@ -1,0 +1,152 @@
+/**
+ * HTTP client wrapper for the CheerioCrawler (spec 5.6).
+ *
+ * Page requests are re-issued with `redirect: 'manual'`, so 3xx responses reach the request handler with
+ * their status, `Location` and `Set-Cookie` intact. Responses crawlee would throw on or download for
+ * nothing (3xx, 429, 5xx, non-HTML) are replaced by an empty `text/html` response with the same status and
+ * headers; the original content type travels in {@link ORIGINAL_CONTENT_TYPE_HEADER}.
+ *
+ * robots.txt fetches made by crawlee itself keep their real text/plain body (RobotsTxtFile needs it) and
+ * get the forced user-agent. Their redirects are followed here, at most {@link MAX_ROBOTS_REDIRECTS} hops
+ * and only where `allowRedirect` agrees (the crawl scope), so robots.txt never takes the crawler off scope.
+ */
+
+import { ImpitHttpClient } from '@crawlee/impit-client';
+import type { BasicCrawlerOptions } from 'crawlee';
+import { resolveHttpUrl } from '../utils.js';
+
+// `@crawlee/types` is not a direct dependency; take the interfaces from the crawler options instead.
+export type IHttpClient = NonNullable<BasicCrawlerOptions['httpClient']>;
+type SendRequestOptions = Parameters<IHttpClient['sendRequest']>[1];
+
+export const ORIGINAL_CONTENT_TYPE_HEADER = 'x-mumbling-toad-content-type';
+
+/** Most redirect hops a robots.txt fetch follows; one more is answered as "no robots.txt" (a 404). */
+export const MAX_ROBOTS_REDIRECTS = 5;
+
+/**
+ * True for `text/html` and `application/xhtml+xml`, ignoring case and parameters. A missing or empty
+ * content type also counts as HTML (the crawler's long-standing default).
+ */
+export function isHtmlType(contentType: string): boolean {
+    const type = contentType.split(';')[0]!.trim().toLowerCase();
+    return type === '' || type === 'text/html' || type === 'application/xhtml+xml';
+}
+
+/** Responses the shim replaces: redirects, 429, 5xx and anything that isn't HTML. */
+export function needsShim(status: number, contentType: string): boolean {
+    return (status >= 300 && status < 400) || status === 429 || status >= 500 || !isHtmlType(contentType);
+}
+
+/** The content type the server sent: the shim header if present, else `content-type`, else ''. */
+export function originalContentType(response: Response): string {
+    return response.headers.get(ORIGINAL_CONTENT_TYPE_HEADER) ?? response.headers.get('content-type') ?? '';
+}
+
+/** Statuses a `Response` may not be constructed with a body for (304 is a redirect-range status we shim). */
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
+
+/** A `Response` that keeps the URL it was fetched from (a constructed `Response` has `url` ''). */
+export class ResponseWithUrl extends Response {
+    override readonly url: string;
+    constructor(body: BodyInit | null, init: ResponseInit & { url: string }) {
+        super(body, init);
+        this.url = init.url;
+    }
+}
+
+/** crawlee's own robots.txt fetch (`RobotsTxtFile.find`): no cookie jar, path `/robots.txt`, no query. */
+function isRobotsTxtFetch(request: Request, options: SendRequestOptions): boolean {
+    if (options?.cookieJar) return false;
+    const url = new URL(request.url);
+    return url.pathname === '/robots.txt' && url.search === '';
+}
+
+/** The user-agent client hints impit's Chrome impersonation profiles send. */
+const CLIENT_HINT_HEADERS = ['sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform'];
+
+export interface ManualRedirectHttpClientOptions {
+    /** Sent as `user-agent` on every request, robots.txt included, overriding any other value. */
+    userAgent?: string;
+    /**
+     * Whether a robots.txt redirect to this (http(s), credential-free) URL is followed. Default: only to the
+     * hostname the robots.txt request was for. The engine passes its crawl scope.
+     */
+    allowRedirect?: (url: string) => boolean;
+}
+
+export class ManualRedirectHttpClient implements IHttpClient {
+    private readonly inner: IHttpClient;
+    private readonly userAgent: string | undefined;
+    private readonly allowRedirect: ((url: string) => boolean) | undefined;
+
+    constructor(inner?: IHttpClient, opts: ManualRedirectHttpClientOptions = {}) {
+        this.inner = inner ?? new ImpitHttpClient();
+        this.userAgent = opts.userAgent;
+        this.allowRedirect = opts.allowRedirect;
+    }
+
+    async sendRequest(request: Request, options?: SendRequestOptions): Promise<Response> {
+        const robots = isRobotsTxtFetch(request, options);
+        const headers = new Headers(request.headers);
+        if (this.userAgent) {
+            headers.set('user-agent', this.userAgent);
+            // impit's Chrome profiles add client hints naming Chrome, which contradict a bot user-agent.
+            // An empty value makes impit drop its default header (it sends nothing, not an empty header).
+            for (const hint of CLIENT_HINT_HEADERS) headers.set(hint, '');
+        }
+        const init: RequestInit & { duplex?: 'half' } = { headers, duplex: 'half', redirect: 'manual' };
+        if (robots) return this.fetchRobotsTxt(request, init, options);
+        const response = await this.inner.sendRequest(new Request(request, init), options);
+
+        const contentType = response.headers.get('content-type') ?? '';
+        if (!needsShim(response.status, contentType)) {
+            if (contentType.trim() !== '') return response;
+            // No content type counts as HTML, but crawlee would reject it: label it text/html, keep the body,
+            // and record the original (empty) type.
+            const labeled = new Headers(response.headers);
+            labeled.set(ORIGINAL_CONTENT_TYPE_HEADER, contentType);
+            labeled.set('content-type', 'text/html');
+            return new ResponseWithUrl(response.body, {
+                status: response.status,
+                statusText: response.statusText,
+                headers: labeled,
+                url: response.url,
+            });
+        }
+
+        await response.body?.cancel().catch(() => {});
+        const shimHeaders = new Headers(response.headers);
+        // content-length is kept on purpose: it is the size the server declared for the skipped body.
+        if (contentType !== 'text/html') shimHeaders.set(ORIGINAL_CONTENT_TYPE_HEADER, contentType);
+        shimHeaders.set('content-type', 'text/html');
+        return new ResponseWithUrl(NULL_BODY_STATUSES.has(response.status) ? null : '', {
+            status: response.status,
+            statusText: response.statusText,
+            headers: shimHeaders,
+            url: response.url,
+        });
+    }
+
+    /**
+     * Fetch robots.txt, following redirects one hop at a time: each target must be http(s) and allowed by
+     * `allowRedirect`. A refused hop, or one past MAX_ROBOTS_REDIRECTS, is answered as a 404 (crawlee then
+     * treats robots.txt as missing and allows everything).
+     */
+    private async fetchRobotsTxt(request: Request, init: RequestInit, options?: SendRequestOptions): Promise<Response> {
+        const originHost = new URL(request.url).hostname;
+        const allow = this.allowRedirect ?? ((url: string) => new URL(url).hostname === originHost);
+        let url = request.url;
+        for (let hop = 0; ; hop++) {
+            const response = await this.inner.sendRequest(new Request(url, { ...init, method: request.method }), options);
+            const location = response.status >= 300 && response.status < 400 ? response.headers.get('location') : null;
+            if (location === null) return response;
+            await response.body?.cancel().catch(() => {});
+            const target = resolveHttpUrl(location, url);
+            if (hop >= MAX_ROBOTS_REDIRECTS || target === null || !allow(target)) {
+                return new ResponseWithUrl('', { status: 404, statusText: 'Not Found', url });
+            }
+            url = target;
+        }
+    }
+}

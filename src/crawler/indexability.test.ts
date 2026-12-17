@@ -1,0 +1,38 @@
+import { describe, it, expect } from 'vitest';
+import { deriveIndexability } from './indexability.js';
+import type { FetchStatus } from './types.js';
+
+const base = { canonical: '', metaRobots: '', xRobotsTag: '' };
+const run = (
+  fields: Partial<typeof base> = {},
+  statusCode: number | null = 200,
+  fetchStatus: FetchStatus = 'ok',
+  finalUrl = 'https://example.com/this'
+) => deriveIndexability({ fields: { ...base, ...fields }, statusCode, fetchStatus, finalUrl });
+
+describe('deriveIndexability', () => {
+  it('is indexable with no reasons for a clean page', () => {
+    expect(run()).toEqual({ isIndexable: true, reasons: [] });
+  });
+
+  it('reports noindex + canonical mismatch in order', () => {
+    const r = run({ metaRobots: 'noindex', canonical: 'https://example.com/other' });
+    expect(r.isIndexable).toBe(false);
+    expect(r.reasons).toEqual(['noindex meta tag', 'canonical mismatch']);
+  });
+
+  it('reports 404 + noindex together', () => {
+    const r = run({ metaRobots: 'noindex', xRobotsTag: 'noindex' }, 404, 'http-error');
+    expect(r.reasons).toEqual(['noindex meta tag', 'X-Robots-Tag noindex', 'HTTP 404']);
+  });
+
+  it('reports no response for network-error', () => {
+    expect(run({}, null, 'network-error')).toEqual({ isIndexable: false, reasons: ['no response'] });
+  });
+
+  it('reports redirect, robots block and non-HTML', () => {
+    expect(run({}, 301, 'redirect').reasons).toEqual(['redirect']);
+    expect(run({}, null, 'blocked-robots').reasons).toEqual(['blocked by robots.txt']);
+    expect(run({}, 200, 'non-html').reasons).toEqual(['non-HTML content']);
+  });
+});

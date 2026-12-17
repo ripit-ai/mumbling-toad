@@ -2,6 +2,8 @@
  * URL normalization and validation utilities
  */
 
+export const CREDENTIALS_ERROR = "Credentials in URLs are not supported";
+
 export function normalizeUrl(input: string): string {
   let url = input.trim();
 
@@ -10,9 +12,18 @@ export function normalizeUrl(input: string): string {
     url = "https://" + url;
   }
 
+  let parsed: URL;
   try {
-    const parsed = new URL(url);
+    parsed = new URL(url);
+  } catch {
+    throw new Error("Invalid URL format");
+  }
+  // Authentication isn't supported yet; credentials must not end up stored in the crawl database.
+  if (parsed.username || parsed.password) {
+    throw new Error(CREDENTIALS_ERROR);
+  }
 
+  try {
     // Validate that protocol is http or https
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       throw new Error("Invalid protocol");
@@ -33,11 +44,52 @@ export function normalizeUrl(input: string): string {
   }
 }
 
+/**
+ * Canonical identity for a URL, used as a key in the crawl queue and urls table.
+ * Unlike normalizeUrl (prompt input), this keeps trailing slashes, query order and
+ * utm_* params distinct; it only lowercases scheme/host, drops default ports and fragments.
+ * Throws on an invalid URL.
+ */
+export function canonicalizeUrl(url: string, base?: string): string {
+  const parsed = new URL(url, base);
+  parsed.hash = '';
+  return parsed.href;
+}
+
+/**
+ * A redirect or meta refresh target as a canonical URL: resolved against `base`, http(s) only, with any
+ * username/password removed (never stored, shown, exported or requested). null when unusable.
+ */
+export function resolveHttpUrl(raw: string, base: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw, base);
+  } catch {
+    return null;
+  }
+  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) return null;
+  parsed.username = '';
+  parsed.password = '';
+  return canonicalizeUrl(parsed.href);
+}
+
 export function validateUrl(input: string): { valid: boolean; error?: string } {
   try {
     normalizeUrl(input);
     return { valid: true };
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.message === CREDENTIALS_ERROR) {
+      return { valid: false, error: CREDENTIALS_ERROR };
+    }
     return { valid: false, error: "Please enter a valid domain or URL" };
   }
+}
+
+/**
+ * Make a string safe to print to a terminal: replaces C0, DEL and C1 control characters with U+FFFD,
+ * so values read from a (possibly crafted) database can't carry ANSI/OSC escape sequences.
+ */
+export function sanitizeForTerminal(s: string): string {
+  // eslint-disable-next-line no-control-regex
+  return s.replace(/[\u0000-\u001f\u007f-\u009f]/g, '�');
 }

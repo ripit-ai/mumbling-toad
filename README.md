@@ -9,12 +9,17 @@ Built with [Crawlee](https://crawlee.dev) (`CheerioCrawler`) for crawling and [I
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Usage](#usage)
+- [Sessions and databases](#sessions-and-databases)
 - [The interface](#the-interface)
 - [Keyboard and mouse controls](#keyboard-and-mouse-controls)
 - [What gets collected](#what-gets-collected)
 - [Indexability rules](#indexability-rules)
+- [Redirects](#redirects)
+- [Links](#links)
+- [Analysis](#analysis)
 - [Exporting results](#exporting-results)
 - [Crawl options](#crawl-options)
+- [Crawl scope](#crawl-scope)
 - [How the crawler behaves](#how-the-crawler-behaves)
 - [Debug logging](#debug-logging)
 - [Development](#development)
@@ -65,7 +70,25 @@ The URL is normalized before crawling. `https://` is added if you leave out the 
 | --- | --- |
 | `[domain]` | Site to crawl. If omitted, the app asks for it. |
 | `--debug`, `-d [level]` | Write a debug log to `./mumbling-toad-debug.log`. Levels: `debug`, `info`, `warning` (the default when no level is given), `error`. |
+| `--db <path>` | Crawl database to use. See [Sessions and databases](#sessions-and-databases). |
+| `--sessions` | Print the sessions in the database and exit. |
+| `--resume <id>` | Continue a session. |
+| `--restart <id>` | Clear a session's data and crawl it again. |
+| `--open <id>` | Browse a session read-only (and export it). |
+| `--delete-session <id>` | Delete a session (asks y/N unless `--yes`). |
 | `--help` | Show help. |
+
+### Sessions and databases
+
+Every crawl is stored in a SQLite database as a session, so crawls survive a quit or crash and can be reopened, resumed, exported and deleted later.
+
+- **Default path**: Linux `$XDG_DATA_HOME/mumbling-toad/crawls.db` (else `~/.local/share/mumbling-toad/crawls.db`); macOS `~/Library/Application Support/mumbling-toad/crawls.db`; Windows `%LOCALAPPDATA%\mumbling-toad\crawls.db`. Use `--db <path>` to keep a project's crawls in its own file. Files that aren't this app's database (or are from a newer version) are refused and left untouched.
+- **New session**: created when a crawl starts, so cancelling the URL prompt leaves nothing behind.
+- **Resume** (`--resume <id>`, or `r` on the sessions screen) continues from the stored queue. Pages already crawled are kept and URLs that were in flight are crawled again. Before it starts you see the Options screen with only Max Pages, Concurrency Limit and Request Delay editable; the rest (scope, depth, robots.txt, User-Agent) stay as they were. A session that has reached its Max Pages opens the same step so you can raise it; if you don't, it opens read-only.
+- **Restart** (`--restart <id>`, or `R`) deletes the session's pages and queue and crawls it again from its start URL under the same id, with the same runtime-only Options step. Its start URL, crawl scope and other settings stay as they were: crawling a different host needs a new crawl.
+- **Open** (`--open <id>`, or `v`) browses a session without crawling. Export works as usual.
+- **Locking**: a session being crawled by another live process can't be resumed, restarted or deleted ("session N is being crawled by process P"). A `running` or `paused` session with no heartbeat for 30 seconds, or whose process is gone, is shown as `interrupted` and can be resumed.
+- **Sessions screen**: press Ctrl+S at the URL prompt. Up/Down select, `r` resume, `R` restart (asks y/N), `v` view read-only, `d` delete (asks y/N), Esc back.
 
 ## The interface
 
@@ -77,13 +100,13 @@ The URL is normalized before crawling. `https://` is added if you leave out the 
 │ /old-page                   404     Not Found   No        ││ Errors:          0  │
 │ ...                                                       ││ ...                 │
 └──────────────────────────────────────────────────────────┘└─────────────────────┘
- ↑↓ Scroll  ←→ Cols  Tab Switch  p Pause  s Stats  c Console  o Options  e Export  q Quit
+ ↑↓ Scroll  ←→ Cols  Tab Switch  p Pause  s Stats  c Console  o Options  e Export  q Back
 ```
 
-- **Results table** (left): one row per crawled URL. Columns that don't fit are hidden; scroll sideways with ← and →. Columns, in priority order: URL, Status, Title, Indexable, Canonical, Time (ms), H1, Words, Meta Desc, Content Type. While you're at the bottom of the table it follows new rows as they arrive.
+- **Results table** (left): one row per crawled URL. Columns that don't fit are hidden; scroll sideways with ← and →. Columns, in priority order: URL, Status, Title, Indexable, Redirect To, Canonical, Time (ms), H1, Words, Meta Desc, Content Type, Depth, Inlinks. Redirect To is the target of a redirect or meta refresh row; Inlinks is the number of hyperlinks pointing at the page, filled in by the [analysis](#analysis) (empty until it has run). While you're at the bottom of the table it follows new rows as they arrive.
 - **Statistics sidebar** (right, toggle with `s`): pages crawled, pages in queue, errors, elapsed time (excluding time spent paused), pages per second, average response time, unique URLs found, indexable and non-indexable counts, and breakdowns by status code class (`2xx`, `3xx`, ...) and content type. Hiding it gives the table the full terminal width, so more columns fit.
-- **Status bar** (bottom): key hints, export confirmations, the latest error, and a `[C: n]` badge counting console messages.
-- **Page detail**: press Enter on a row to see every field for that page.
+- **Status bar** (bottom): key hints, export confirmations, the latest error, `Analyzing: <step> (<n>/<total>) <pct>%` while the analysis runs, and a `[C: n]` badge counting console messages. When no crawl is running, `a Analyze` replaces the pause hint.
+- **Page detail**: press Enter on a row to see every field for that page, including its inlink counts and the [redirect chain](#redirects) it belongs to (a chain of more than 3 URLs shows its first and final URL). Tab switches between the Fields, Inlinks and Outlinks sections. The lists show every edge type in their Type column (hyperlink, canonical, redirect, meta-refresh), while the Inlinks field counts hyperlinks only.
 - **Console panel**: press `c` to show crawler log messages and anything written to the console. It keeps the last 100 messages.
 
 ## Keyboard and mouse controls
@@ -94,7 +117,21 @@ The URL is normalized before crawling. `https://` is added if you leave out the 
 | --- | --- |
 | Enter | Start crawling the entered URL |
 | Ctrl+O | Open crawl options |
+| Ctrl+S | Open the sessions screen |
 | Esc | Quit |
+
+### Sessions screen
+
+| Key | Action |
+| --- | --- |
+| ↑ / ↓ | Select a session |
+| `r` | Resume (shows the Max Pages / Concurrency / Request Delay step first) |
+| `R` | Restart, after a y/N confirmation |
+| `v` | View read-only |
+| `d` | Delete, after a y/N confirmation |
+| Esc | Back |
+
+Sessions in use by another process show `(in use by <pid>)` and can't be resumed, restarted or deleted.
 
 ### Main screen
 
@@ -107,25 +144,31 @@ The URL is normalized before crawling. `https://` is added if you leave out the 
 | Enter | Open page detail for the selected row |
 | Tab | Switch focus between the table and the sidebar (only while the sidebar is shown) |
 | `s` | Show or hide the statistics sidebar |
-| `p` | Pause or resume the crawl |
+| `p` | Pause or resume the crawl (a paused crawl can't be resumed while an `a` analysis runs) |
+| `a` | Run the [analysis](#analysis) again (when paused, finished, stopped or opened read-only; ignored while crawling) |
 | `c` | Toggle the console panel |
-| `o` | Open crawl options |
+| `o` | Show crawl options (read-only while a session is open; changes apply to the next session) |
 | `e` | Export results to CSV and JSON |
-| `q`, Ctrl+C | Quit immediately |
+| `q` | Back to the URL prompt; a running crawl is stopped and saved (resume it from the sessions screen) |
+| Ctrl+C | Quit immediately |
 
 ### Page detail and options
 
 | Key | Action |
 | --- | --- |
-| Esc / Enter | Close page detail |
+| Esc | Close page detail (Enter also closes it on the Fields section) |
+| Tab / Shift+Tab | Switch between the Fields, Inlinks and Outlinks sections |
+| ↑ / ↓, PgUp / PgDn | Scroll the Fields section, or move through an Inlinks or Outlinks list (as many rows per page as the terminal height allows) |
+| Enter | On an Inlinks or Outlinks row, open that page's detail (or show "Not crawled") |
 | ↑ / ↓ | Choose an option |
 | Enter | Toggle an on/off option, start editing a value, or save the edit |
+| ← / → | On User-Agent, cycle the presets; on Crawl scope, switch between Subdomain and Domain |
 | Esc | Cancel an edit, or close the options screen (changes made so far are kept) |
 
 ### Mouse
 
 - The scroll wheel scrolls whichever panel has focus.
-- While a crawl is running, clicking a hint in the status bar (`p Pause`, `s Stats`, `c Console`, `o Options`, `e Export`, `q Quit`) does the same as pressing its key.
+- While a crawl is running, clicking a hint in the status bar (`p Pause`, `s Stats`, `c Console`, `o Options`, `e Export`, `q Back`) does the same as pressing its key.
 
 ## What gets collected
 
@@ -133,7 +176,7 @@ For each page:
 
 | Field | Source |
 | --- | --- |
-| URL / Final URL | The requested URL and the URL after redirects |
+| URL / Final URL | The requested URL (redirects are not followed, so the final URL is the same; see [Redirects](#redirects)) |
 | Status | HTTP status code |
 | Title | `<title>` text |
 | H1 | Text of the first `<h1>` |
@@ -142,20 +185,48 @@ For each page:
 | Words | Number of whitespace-separated words in `<body>` |
 | Time (ms) | Time from just before the request until the handler ran |
 | Content Type | `Content-Type` response header |
-| Indexable / reason | See [Indexability rules](#indexability-rules) |
+| Indexable / reasons | See [Indexability rules](#indexability-rules) |
+| Depth | Link distance from the start URL (0 for the start URL; a redirect target is one deeper than the redirect) |
+| Redirect To / type | Target and type (`301`, `302`, `303`, `307`, `308`, `meta-refresh`) of a redirect row |
+| Outlinks | Number of hyperlinks on the page |
+| Inlinks / unique inlinks | Hyperlinks pointing at the page, and the number of distinct pages they come from (set by the [analysis](#analysis)) |
 
 Only HTML (`text/html`, `application/xhtml+xml`) is parsed. Other responses are still listed, with an indexability reason of `non-HTML content` and empty SEO fields.
 
 ## Indexability rules
 
-A page is indexable unless one of these applies. Only the first matching reason is recorded.
+A page is indexable unless one of these applies. Every matching reason is recorded.
 
 1. **`noindex meta tag`**: `<meta name="robots">` contains `noindex`.
 2. **`X-Robots-Tag noindex`**: the `X-Robots-Tag` response header contains `noindex` (case-insensitive).
 3. **`canonical mismatch`**: the page has a canonical link, and it points to a different URL. Both URLs are compared after resolving the canonical against the page URL and removing fragments and trailing slashes.
 4. **`HTTP <code>`**: the status code is 400 or higher.
+5. **`redirect`**: the row is a redirect hop.
+6. **`blocked by robots.txt`**: robots.txt disallows the URL, so it was never requested.
+7. **`no response`**: the request failed (network error, timeout).
 
 Non-HTML responses are always non-indexable (`non-HTML content`).
+
+## Redirects
+
+Redirects are not followed silently. Each hop is its own row with its status code (`301`, `302`, `303`, `307`, `308`), fetch status `redirect` and its target in Redirect To. A `<meta http-equiv="refresh">` is recorded the same way, with type `meta-refresh`, on the page that carries it. Targets that are in [scope](#crawl-scope) and pass the include/exclude patterns are queued one level deeper than the redirect; others stay on the row only and are never requested. That includes the start URL: `http://example.com` redirecting to `https://www.example.com` is followed (the www twin is always in scope), but a redirect to `shop.example.com` is followed only in Domain scope, and a redirect to another domain never is. Include patterns never apply to the start URL or its redirect chain; exclude patterns do.
+
+An empty or malformed `Location` header gives a redirect row with no target and the error `invalid Location header`. Redirect loops end because every URL is fetched at most once.
+
+After the crawl, the [analysis](#analysis) joins the hops into **redirect chains**: from the first URL to the page the chain ends on (which may be an error page or a URL that wasn't crawled), with the number of hops, the final status code, whether any hop is temporary (`302`, `303`, `307` or meta refresh) and whether it loops. The page detail of any URL in a chain shows the whole chain. A chain is recorded for at most 100 hops; a longer one stops there, with its last recorded URL as the final URL and no final status.
+
+## Links
+
+Every fetched page's links are stored as a link graph: hyperlinks (with anchor text, `rel`, nofollow and whether the target is internal), the canonical link, and the redirect or meta refresh edge. The page detail's Inlinks and Outlinks sections list them a page at a time, so a page with thousands of links stays quick to open. Nofollow links are still followed. Only internal links that pass the include/exclude patterns are crawled; external hosts are never contacted.
+
+## Analysis
+
+Some data needs the whole crawl: after a crawl finishes on its own (not when it is stopped or quit), MumblingToad runs an analysis phase before it reports the crawl complete:
+
+1. **Redirect chains** (see [Redirects](#redirects)).
+2. **Inlink counts**: Inlinks and unique inlinks for every page. Only hyperlinks count; canonical and redirect edges don't. Pages nobody links to get 0.
+
+The status bar shows the progress, and the table refreshes when it is done. Press `a` to run it again, for example after pausing, on a stopped session, or on a session opened read-only. A session that another process is crawling is refused with a message. Re-running replaces the earlier results.
 
 ## Exporting results
 
@@ -168,35 +239,53 @@ example-com-20261215-093012.json
 
 The name is the target URL with the scheme removed and other non-alphanumeric characters replaced by `-`, followed by a UTC timestamp.
 
-- **CSV**: one row per page with `url`, `finalUrl`, `statusCode`, `title`, `isIndexable`, `indexabilityReason`, `metaDescription`, `h1`, `wordCount`, `responseTimeMs`, `contentType`.
-- **JSON**: `{ crawlDate, stats, pages }`, where `pages` has every collected field (including `canonical`) and `stats` is the same data the sidebar shows.
+- **CSV**: one row per page with `url`, `finalUrl`, `statusCode`, `title`, `isIndexable`, `indexabilityReasons` (joined with `; `), `metaDescription`, `h1`, `wordCount`, `responseTimeMs`, `contentType`, `canonical`, `fetchStatus`, `crawlDepth`, `redirectUrl`, `redirectType`, `outlinksCount`, `inlinksCount`, `uniqueInlinksCount`. The inlink columns are empty until the [analysis](#analysis) has run. Cells that start with `=`, `+`, `-` or `@` are escaped so spreadsheets don't run them as formulas.
+- **JSON**: `{ session, stats, pages }`, where `session` is the session's `id`, `startUrl`, `options`, `startedAt` and `endedAt`, `stats` is the same data the sidebar shows, and `pages` has every collected field.
 
-You can export mid-crawl; the files contain the pages crawled so far.
+You can export mid-crawl (the files contain the pages crawled so far) and from a session opened read-only with `v` or `--open`. Pages are read from the database in batches of 5,000 rows, so exporting a very large session doesn't load it all into memory.
 
 ## Crawl options
 
-Open with `o` (main screen) or Ctrl+O (URL prompt).
+Open with Ctrl+O (URL prompt) to set them for a new crawl. `o` on the main screen shows them read-only: closing it never touches the crawl. When resuming or restarting a stored session only Concurrency Limit, Request Delay and Max Pages can be changed.
 
 | Option | Default | Status |
 | --- | --- | --- |
 | Concurrency Limit | 5 | Applied. Maximum parallel requests. |
 | Request Delay (ms) | 200 | Applied. Wait before each request. |
 | Max Pages | 10000 | Applied. The crawl stops after this many requests. |
-| Crawl Depth | 10 | **Not applied yet.** Shown, but the crawler doesn't limit depth. |
-| Respect robots.txt | on | **Not applied yet.** robots.txt is currently not checked. |
+| Crawl Depth | 10 | Applied. Links followed from the start URL; 0 crawls the start URL only. A redirect target counts as one level deeper. |
+| Respect robots.txt | on | Applied. Disallowed URLs are recorded as `blocked by robots.txt` rows without being requested. |
 | JS Rendering | off | Not available (marked "coming soon"). |
-| User-Agent | `MumblingToad SEO Crawler/1.0` | **Not applied yet.** Requests use the HTTP client's default headers. |
+| User-Agent | `MumblingToad SEO Crawler/1.0` | Applied to every request, robots.txt included. ←/→ cycles presets (MumblingToad, Googlebot Smartphone/Desktop, Bingbot, Chrome Desktop). |
+| robots.txt User-Agent | `MumblingToad` | Applied. The token matched against robots.txt groups; each preset sets its own. |
+| Include patterns (regex) | none | Applied. When any are set, only URLs matching one are crawled. |
+| Exclude patterns (regex) | none | Applied. URLs matching any are not crawled. |
+| Crawl scope | Subdomain | Applied. Which hosts may be requested: Subdomain or Domain (see [Crawl scope](#crawl-scope)). ←/→ or Enter toggles it. |
+
+Patterns are case-insensitive regular expressions matched against the full URL; they never apply to the start URL (include patterns don't apply to its redirect chain either). An invalid pattern is rejected with its error when you enter it, as is one longer than 500 characters or a 51st pattern in a list. Patterns are not run on URLs longer than 2,048 characters: such a URL fails any include pattern and counts as excluded when any exclude pattern is set. On resume, scope options (crawl scope, depth, robots.txt, both User-Agents, patterns) stay as they were.
+
+## Crawl scope
+
+The crawl scope decides which hosts the crawler may send a request to. Nothing outside it is ever requested: not pages, redirect hops, meta refresh targets or robots.txt. Links and redirects to hosts outside the scope are still recorded (as external links, or as the redirect's target on its row).
+
+- **Subdomain** (default): the start URL's host and its www twin. Starting at `example.com` covers `example.com` and `www.example.com`; starting at `blog.example.com` covers `blog.example.com` and `www.blog.example.com`. Other subdomains count as external.
+- **Domain**: every host under the start URL's registered domain, found with the public suffix list. Starting at `www.example.co.uk` covers `example.co.uk`, `shop.example.co.uk` and so on, but not `other.co.uk`. Hosting platforms on the list's private section count as suffixes too, so `alice.github.io` and `bob.github.io` (or two `netlify.app` sites) are separate domains. Wildcard-DNS services that aren't on the list, such as `nip.io`, are not: Domain scope there spans every `*.nip.io` host.
+
+A start URL on an IP address, `localhost` or a single-label intranet name has no registered domain, so Domain scope covers that exact host (and its www twin), the same as Subdomain. Ports are ignored: `example.com:8080` is the same host as `example.com`. There are no private-network restrictions, so internal and staging hosts can be crawled like any other.
+
+robots.txt redirects are followed for at most 5 hops and only within the scope; a robots.txt that redirects elsewhere is treated as missing, so everything is allowed. Sessions saved before this option existed open as Subdomain, and any host they had already moved to from the start URL's redirect stays in scope.
 
 ## How the crawler behaves
 
-- **Scope**: links are followed only on the same hostname as the start URL. The port is ignored, so `example.com:8080` counts as the same host. Subdomains and external sites are not crawled.
-- **Accepted responses**: HTML is parsed for links and SEO data. XML and JSON are downloaded and recorded. Other content types (images, PDFs, ...) are recorded as non-HTML from the error Crawlee raises when it rejects them, without counting as errors.
+- **Scope**: links are followed only on hosts inside the [crawl scope](#crawl-scope) (the start host and its www twin by default, or the whole registered domain) and only when they pass the include/exclude patterns. Hosts outside the scope are never contacted.
+- **Redirects**: not followed by the HTTP client; each hop is a row (see [Redirects](#redirects)).
+- **Accepted responses**: HTML is parsed for links and SEO data. Other content types (images, PDFs, XML, ...) are recorded as non-HTML rows without downloading the body, and without counting as errors. 4xx responses are rows too; 5xx and 429 responses are retried (429 waits for `Retry-After`, up to 60 seconds) and recorded as error rows if they keep failing.
 - **Errors**: requests that still fail after Crawlee's retries count as errors and appear in the status bar and console.
 - **TLS**: invalid or self-signed certificates don't stop the crawl. This keeps sites with certificate problems auditable.
 - **HTTP client**: Crawlee 4's default `impit` client, which sends browser-like TLS fingerprints and headers.
-- **Storage**: the request queue and crawl state are kept in memory. Nothing is written to a `./storage` directory, and every run starts fresh.
+- **Storage**: the request queue and results are kept in the SQLite crawl database (see [Sessions and databases](#sessions-and-databases)). Nothing is written to a `./storage` directory.
 - **Pause**: pausing stops new requests from starting; requests already in flight finish. Elapsed time and pages per second exclude paused time.
-- **Quit**: `q` or Ctrl+C stops the crawler immediately without waiting for in-flight requests.
+- **Back and quit**: `q` returns to the URL prompt and Ctrl+C quits; either stops the crawler immediately, without waiting for in-flight requests, and saves the session. Esc at the URL prompt quits.
 
 ## Debug logging
 
@@ -231,6 +320,7 @@ pnpm 12 refuses packages published within its minimum release age (about a day).
 src/
 ├── cli.tsx               Entry point: parses flags, renders <App>
 ├── app.tsx               App state, key and mouse handling, wires the engine to the UI
+├── analysis/             Post-crawl analyses: redirect chains, inlink counts
 ├── constants.ts          Defaults, table column definitions, minimum terminal width
 ├── crawler/
 │   ├── engine.ts         CrawlEngine: wraps CheerioCrawler, stats, pause/resume/abort
@@ -240,6 +330,8 @@ src/
 ├── components/           Ink components: table, sidebar, status bar, prompt,
 │                         options, page detail, console panel
 ├── export/               CSV and JSON writers
+├── sessions/             Session lifecycle (create, resume, restart), launch plan, list formatting
+├── storage/              SQLite store: schema, sessions, pages, queue, write buffer
 ├── hooks/use-mouse.ts    Mouse event subscription
 ├── mouse-parser.ts       SGR mouse escape sequence parser
 ├── console-capture.ts    Captures console.* output for the console panel
@@ -250,12 +342,15 @@ src/
 
 ## Known limitations
 
-- Crawl Depth, Respect robots.txt and User-Agent options are not applied yet (see [Crawl options](#crawl-options)).
-- Opening and closing Options during a crawl restarts the crawl from the start URL, even if nothing changed. Rows already in the table stay, so pages can appear twice. Set options from the URL prompt (Ctrl+O) before crawling to avoid this.
+- Options can't be changed during a crawl; set them from the URL prompt (Ctrl+O) or when resuming or restarting a session (Max Pages, Concurrency and Request Delay only).
+- Only one process can crawl a session at a time. Other sessions in the same database can be crawled concurrently.
 - No JavaScript rendering; pages that build their content client-side show only the server-rendered HTML.
-- Canonical is not included in the CSV export (it is in JSON).
 - `package.json` has no `bin` entry, so the app is run through `pnpm start` or `node dist/cli.js` rather than a global `mumbling-toad` command.
-- Results are held in memory, so very large crawls are limited by available RAM.
+- A session's database file grows with the crawl; delete finished sessions you no longer need (`d` on the sessions screen, or `--delete-session`).
+- robots.txt is fetched without ignoring TLS errors (pages are), so a host with a broken TLS certificate has no readable robots.txt and is crawled as if it allowed everything.
+- Redirect chains are recorded for at most 100 hops.
+- Inlink counting is one blocking database UPDATE; on a very large crawl the TUI pauses briefly while it runs.
+- At most 10,000 links are kept per page, and URLs (or a `<base href>`) longer than 8,192 characters are ignored.
 
 ## License
 

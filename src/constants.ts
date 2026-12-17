@@ -9,6 +9,55 @@ export const APP_VERSION = "1.0.0";
 /** Minimum terminal width required for the TUI (in columns) */
 export const MIN_TERMINAL_WIDTH = 100;
 
+/** A User-Agent preset: the header string sent, and the token used to match robots.txt groups. */
+export interface UaPreset {
+  id: string;
+  label: string;
+  userAgent: string;
+  robotsUserAgent: string;
+}
+
+/**
+ * User-Agent presets, cycled with ←/→ in Options. robots-parser matches only the first product token of
+ * a UA string (`mozilla` for the browser-style ones), so each preset carries its own robots.txt token.
+ */
+export const UA_PRESETS: readonly UaPreset[] = [
+  {
+    id: "mumblingtoad",
+    label: "MumblingToad",
+    userAgent: "MumblingToad SEO Crawler/1.0",
+    robotsUserAgent: "MumblingToad",
+  },
+  {
+    id: "googlebot-smartphone",
+    label: "Googlebot Smartphone",
+    userAgent:
+      "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+    robotsUserAgent: "Googlebot",
+  },
+  {
+    id: "googlebot-desktop",
+    label: "Googlebot Desktop",
+    userAgent:
+      "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Googlebot/2.1; +http://www.google.com/bot.html) Chrome/142.0.0.0 Safari/537.36",
+    robotsUserAgent: "Googlebot",
+  },
+  {
+    id: "bingbot",
+    label: "Bingbot",
+    userAgent:
+      "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm) Chrome/142.0.0.0 Safari/537.36",
+    robotsUserAgent: "bingbot",
+  },
+  {
+    id: "chrome-desktop",
+    label: "Chrome Desktop",
+    userAgent:
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+    robotsUserAgent: "*",
+  },
+];
+
 /** Default crawl configuration options */
 export const DEFAULT_CRAWL_OPTIONS: CrawlOptions = {
   maxConcurrency: 5,
@@ -18,6 +67,10 @@ export const DEFAULT_CRAWL_OPTIONS: CrawlOptions = {
   respectRobotsTxt: true,
   renderJs: false,
   userAgent: "MumblingToad SEO Crawler/1.0",
+  robotsUserAgent: "MumblingToad",
+  include: [],
+  exclude: [],
+  crawlScope: "subdomain",
 };
 
 /**
@@ -32,16 +85,19 @@ export interface ColumnDefinition {
   priority: number;
 }
 
-/** Table column definitions (9 columns, ordered by priority for horizontal scrolling) */
+/** Table column definitions (13 columns, ordered by priority for horizontal scrolling) */
 export const COLUMN_DEFINITIONS: ColumnDefinition[] = [
   { key: "url", label: "URL", minWidth: 35, priority: 1 },
   { key: "statusCode", label: "Status", minWidth: 8, priority: 2 },
   { key: "title", label: "Title", minWidth: 25, priority: 3 },
   { key: "isIndexable", label: "Indexable", minWidth: 11, priority: 4 },
-  { key: "canonical", label: "Canonical", minWidth: 20, priority: 5 },
-  { key: "responseTimeMs", label: "Time (ms)", minWidth: 11, priority: 6 },
-  { key: "h1", label: "H1", minWidth: 20, priority: 7 },
-  { key: "wordCount", label: "Words", minWidth: 9, priority: 8 },
-  { key: "metaDescription", label: "Meta Desc", minWidth: 20, priority: 9 },
-  { key: "contentType", label: "Content Type", minWidth: 14, priority: 10 },
+  { key: "redirectUrl", label: "Redirect To", minWidth: 20, priority: 5 },
+  { key: "canonical", label: "Canonical", minWidth: 20, priority: 6 },
+  { key: "responseTimeMs", label: "Time (ms)", minWidth: 11, priority: 7 },
+  { key: "h1", label: "H1", minWidth: 20, priority: 8 },
+  { key: "wordCount", label: "Words", minWidth: 9, priority: 9 },
+  { key: "metaDescription", label: "Meta Desc", minWidth: 20, priority: 10 },
+  { key: "contentType", label: "Content Type", minWidth: 14, priority: 11 },
+  { key: "crawlDepth", label: "Depth", minWidth: 7, priority: 12 },
+  { key: "inlinksCount", label: "Inlinks", minWidth: 9, priority: 13 },
 ];

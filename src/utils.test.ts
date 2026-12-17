@@ -1,5 +1,25 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeUrl, validateUrl } from './utils.js';
+import { normalizeUrl, validateUrl, canonicalizeUrl, sanitizeForTerminal } from './utils.js';
+
+describe('canonicalizeUrl', () => {
+  it('keeps trailing slash distinct', () => {
+    expect(canonicalizeUrl('https://Example.com/a/')).toBe('https://example.com/a/');
+    expect(canonicalizeUrl('https://example.com/a')).toBe('https://example.com/a');
+  });
+  it('drops fragment and default port', () => {
+    expect(canonicalizeUrl('https://example.com:443/x#top')).toBe('https://example.com/x');
+    expect(canonicalizeUrl('http://example.com:80/')).toBe('http://example.com/');
+  });
+  it('keeps query order and utm params', () => {
+    expect(canonicalizeUrl('https://e.com/?b=2&a=1&utm_source=x')).toBe('https://e.com/?b=2&a=1&utm_source=x');
+  });
+  it('resolves relative against base', () => {
+    expect(canonicalizeUrl('../c', 'https://e.com/a/b/')).toBe('https://e.com/a/c');
+  });
+  it('throws on garbage', () => {
+    expect(() => canonicalizeUrl('not a url')).toThrow();
+  });
+});
 
 describe('normalizeUrl', () => {
   describe('protocol handling', () => {
@@ -193,5 +213,31 @@ describe('validateUrl', () => {
         error: 'Please enter a valid domain or URL' 
       });
     });
+  });
+});
+
+describe('credentials in URLs', () => {
+  const cases = ['https://user:pass@example.com/', 'user:pass@example.com', 'https://user@example.com', 'http://:secret@example.com/x'];
+
+  it('normalizeUrl rejects userinfo with a clear message', () => {
+    for (const url of cases) expect(() => normalizeUrl(url)).toThrow('Credentials in URLs are not supported');
+  });
+
+  it('validateUrl reports the credentials error', () => {
+    for (const url of cases) {
+      expect(validateUrl(url)).toEqual({ valid: false, error: 'Credentials in URLs are not supported' });
+    }
+  });
+});
+
+describe('sanitizeForTerminal', () => {
+  it('replaces C0, DEL and C1 control characters with U+FFFD', () => {
+    expect(sanitizeForTerminal('a\u001b]0;evil\u0007b')).toBe('a�]0;evil�b');
+    expect(sanitizeForTerminal('\u0000\u001f\u007f\u0080\u009b\u009f')).toBe('�'.repeat(6));
+    expect(sanitizeForTerminal('line\nbreak\ttab\r')).toBe('line�break�tab�');
+  });
+
+  it('leaves ordinary text, including non-ASCII, unchanged', () => {
+    expect(sanitizeForTerminal('https://exämple.test/path?q=1 ünïcode ✓')).toBe('https://exämple.test/path?q=1 ünïcode ✓');
   });
 });

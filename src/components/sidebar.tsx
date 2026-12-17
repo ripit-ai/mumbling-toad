@@ -2,6 +2,7 @@ import React, { useState, useEffect, useImperativeHandle, forwardRef } from 'rea
 import { Box, Text, useInput } from 'ink';
 import { CrawlStats } from '../crawler/types.js';
 import { computeScrollbar } from '../scrollbar.js';
+import { sanitizeForTerminal } from '../utils.js';
 
 interface SidebarProps {
   stats: CrawlStats;
@@ -30,7 +31,7 @@ interface StatRow {
   labelDim?: boolean;
 }
 
-function buildStatRows(stats: CrawlStats): StatRow[] {
+export function buildStatRows(stats: CrawlStats): StatRow[] {
   const elapsedMs = stats.startTime > 0
     ? Date.now() - stats.startTime - stats.pausedDurationMs
     : 0;
@@ -48,6 +49,7 @@ function buildStatRows(stats: CrawlStats): StatRow[] {
     { type: 'pair', label: 'Pages Crawled:', value: String(stats.pagesCrawled), valueColor: 'green', valueBold: true },
     { type: 'pair', label: 'Pages in Queue:', value: String(stats.pagesInQueue), valueColor: 'yellow', valueBold: true },
     { type: 'pair', label: 'Errors:', value: String(stats.errors), valueColor: stats.errors > 0 ? 'red' : 'green', valueBold: true },
+    { type: 'pair', label: 'Blocked (robots.txt):', value: String(stats.blockedByRobots), valueColor: stats.blockedByRobots > 0 ? 'yellow' : undefined },
     { type: 'separator' },
     { type: 'pair', label: 'Elapsed Time:', value: formatDuration(elapsedMs) },
     { type: 'pair', label: 'Pages/Second:', value: pagesPerSecond },
@@ -63,7 +65,8 @@ function buildStatRows(stats: CrawlStats): StatRow[] {
 
   const contentTypeEntries = Object.entries(stats.contentTypes).sort(([, a], [, b]) => b - a);
   for (const [type, count] of contentTypeEntries) {
-    rows.push({ type: 'pair', label: type, value: String(count), valueColor: 'cyan' });
+    // Content types come from crawled responses.
+    rows.push({ type: 'pair', label: sanitizeForTerminal(type), value: String(count), valueColor: 'cyan' });
   }
 
   return rows;

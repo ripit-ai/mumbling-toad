@@ -1,32 +1,58 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Box, useApp, useInput, useStdout, Text as InkText } from 'ink';
 import { Prompt } from './components/prompt.js';
 import { Sidebar, type SidebarHandle } from './components/sidebar.js';
-import { StatusBar, getHintsText } from './components/status-bar.js';
+import { StatusBar, getHintsText, pauseToggleRefusal } from './components/status-bar.js';
 import { Table, type TableHandle } from './components/table.js';
 import { Options } from './components/options.js';
+import { SessionsScreen } from './components/sessions-screen.js';
+import { maxPagesMessage, runtimeOverrides } from './components/options-mode.js';
 import { PageDetail } from './components/page-detail.js';
 import { ConsolePanel } from './components/console-panel.js';
 import { CrawlEngine } from './crawler/engine.js';
-import { CrawlStats, PageData, CrawlOptions, OnPageCrawled, OnStatsUpdate, OnCrawlComplete, OnCrawlError } from './crawler/types.js';
+import type { CrawlStats, PageData, CrawlOptions, OnStatsUpdate, OnCrawlComplete, OnCrawlError } from './crawler/types.js';
 import { DEFAULT_CRAWL_OPTIONS } from './constants.js';
+import type { Store } from './storage/store.js';
+import { rebuildStats } from './storage/stats.js';
+import type { LaunchPlan } from './sessions/launch.js';
+import { countPending, createSession, prepareResume, prepareRestart, recoverFailedStart } from './sessions/lifecycle.js';
+import { normalizeUrl } from './utils.js';
 import { exportResults } from './export/index.js';
+import { runAnalyses, type AnalysisProgress } from './analysis/index.js';
+import { SessionLockedError } from './storage/sessions.js';
 import { ConsoleMessage, startCapture, stopCapture } from './console-capture.js';
 import { useMouse } from './hooks/use-mouse.js';
 import { type MouseEvent } from './mouse-parser.js';
 import { type DebugLevel, initDebugLog, closeDebugLog, writeDebugLog } from './debug-logger.js';
 
 interface AppProps {
-  initialUrl?: string;
+  /** The open crawl database. */
+  store: Store;
+  /**
+   * What to do at start-up. For `resume` / `restart` the CLI has already taken the session lock (so a
+   * second terminal is refused up front); the app shows the runtime-only Options step, then calls
+   * `prepareResume` / `prepareRestart` with the edited values, and the engine takes over the lock.
+   */
+  launch: LaunchPlan;
   debugLevel?: DebugLevel;
 }
 
-type AppState = 'idle' | 'prompting' | 'crawling' | 'finished';
+type AppState = 'idle' | 'prompting' | 'preparing' | 'crawling' | 'finished';
+
+/** A resume or restart waiting on its runtime-only Options step. */
+interface PendingStart {
+  kind: 'resume' | 'restart';
+  id: number;
+  /** Where to go if it can't start: the sessions screen, or a read-only view (CLI launch). */
+  from: 'sessions' | 'launch';
+  note?: string;
+}
 
 const INITIAL_STATS: CrawlStats = {
   pagesCrawled: 0,
   pagesInQueue: 0,
   errors: 0,
+  blockedByRobots: 0,
   startTime: 0,
   uniqueUrlsFound: 0,
   indexableCount: 0,
@@ -37,17 +63,64 @@ const INITIAL_STATS: CrawlStats = {
   pausedDurationMs: 0,
 };
 
-export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
+/** Shown on the Options step of a resume whose session has already fetched as many pages as its max allows. */
+function maxPagesNote(store: Store, id: number, kind: 'resume' | 'restart'): string | undefined {
+  const session = store.sessions.get(id);
+  if (!session || kind !== 'resume' || store.pages.countFetched(id) < session.options.maxPages) return undefined;
+  return maxPagesMessage(id, session.options.maxPages);
+}
+
+/** Start-up state for a launch plan; an existing session is read once from the store. */
+function initialFromLaunch(store: Store, launch: LaunchPlan) {
+  if (launch.kind === 'new' || launch.kind === 'list' || launch.kind === 'delete') {
+    const initialUrl = launch.kind === 'new' ? launch.url : undefined;
+    return {
+      state: (initialUrl ? 'crawling' : 'prompting') as AppState,
+      sessionId: undefined,
+      targetUrl: initialUrl,
+      options: DEFAULT_CRAWL_OPTIONS,
+      stats: INITIAL_STATS,
+      pageCount: 0,
+      pending: null as PendingStart | null,
+    };
+  }
+  const session = store.sessions.get(launch.id);
+  if (!session) throw new Error(`Session ${launch.id} not found`);
+  const pending: PendingStart | null =
+    launch.kind === 'open' ? null : { kind: launch.kind, id: launch.id, from: 'launch', note: maxPagesNote(store, launch.id, launch.kind) };
+  return {
+    // `open` browses a stored session without an engine; resume and restart choose runtime options first.
+    state: (launch.kind === 'open' ? 'finished' : 'preparing') as AppState,
+    pending,
+    sessionId: session.id,
+    targetUrl: session.startUrl,
+    options: session.options,
+    stats: rebuildStats(store, session.id, countPending(store, session.id)),
+    pageCount: store.pages.count(session.id),
+  };
+}
+
+export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
   const { exit } = useApp();
   const { stdout } = useStdout();
-  const [state, setState] = useState<AppState>(initialUrl ? 'crawling' : 'prompting');
-  const [stats, setStats] = useState<CrawlStats>(INITIAL_STATS);
-  const [pages, setPages] = useState<PageData[]>([]);
-  const [options, setOptions] = useState<CrawlOptions>(DEFAULT_CRAWL_OPTIONS);
+  const [initial] = useState(() => initialFromLaunch(store, launch));
+  // Sessions created in the app are crawled from their start URL; launched sessions continue.
+  const [startMode, setStartMode] = useState<'new' | 'resume'>(launch.kind === 'new' ? 'new' : 'resume');
+  const [pending, setPending] = useState<PendingStart | null>(initial.pending);
+  const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [sessionsMessage, setSessionsMessage] = useState('');
+  const initialUrl = launch.kind === 'new' ? launch.url : undefined;
+  const [state, setState] = useState<AppState>(initial.state);
+  const [stats, setStats] = useState<CrawlStats>(initial.stats);
+  const [sessionId, setSessionId] = useState<number | undefined>(initial.sessionId);
+  // Row count and a version bumped on every write: the table reads its window from the store.
+  const [pageCount, setPageCount] = useState(initial.pageCount);
+  const [dataVersion, setDataVersion] = useState(0);
+  const [options, setOptions] = useState<CrawlOptions>(initial.options);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [promptValue, setPromptValue] = useState('');
   const [promptOptionsOpen, setPromptOptionsOpen] = useState(false);
-  const [targetUrl, setTargetUrl] = useState<string | undefined>(initialUrl);
+  const [targetUrl, setTargetUrl] = useState<string | undefined>(initial.targetUrl);
    const [exportMessage, setExportMessage] = useState<string>('');
    const [errorMessage, setErrorMessage] = useState<string>('');
    const [consoleMessages, setConsoleMessages] = useState<ConsoleMessage[]>([]);
@@ -56,10 +129,11 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
    const [focusedPanel, setFocusedPanel] = useState<'table' | 'sidebar'>('table');
    const [statsVisible, setStatsVisible] = useState(true);
    const [detailPage, setDetailPage] = useState<PageData | null>(null);
+   // Progress of a running analysis (after a natural finish, or started with `a`); null when none runs.
+   const [analysis, setAnalysis] = useState<AnalysisProgress | null>(null);
+   const analyzingRef = useRef(false);
   
    const engineRef = useRef<CrawlEngine | null>(null);
-   const pageBuffer = useRef<PageData[]>([]);
-   const flushIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
    const tableRef = useRef<TableHandle | null>(null);
    const sidebarRef = useRef<SidebarHandle | null>(null);
 
@@ -70,7 +144,7 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
   const STATUS_BAR_HEIGHT = 2;
   const tableAvailableHeight = (stdout?.rows || 24) - STATUS_BAR_HEIGHT;
 
-  if (termWidth < MIN_WIDTH && state !== 'prompting') {
+  if (termWidth < MIN_WIDTH && state !== 'prompting' && state !== 'preparing') {
     return (
       <Box padding={2}>
         <InkText color="yellow">
@@ -80,28 +154,10 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
     );
   }
 
-  // Batched page updates: Flush buffer every 200ms
-  useEffect(() => {
-    const interval = setInterval(() => {
-      if (pageBuffer.current.length > 0) {
-        const batch = pageBuffer.current.splice(0);
-        setPages(prev => [...prev, ...batch]);
-      }
-    }, 200);
-    
-    flushIntervalRef.current = interval;
-
-    return () => {
-      if (flushIntervalRef.current) {
-        clearInterval(flushIntervalRef.current);
-      }
-    };
-  }, []);
-
   // Engine callbacks
-  const onPageCrawled: OnPageCrawled = (page) => {
-    // Push to buffer, NOT to state
-    pageBuffer.current.push(page);
+  const onPagesWritten = (total: number) => {
+    setPageCount(total);
+    setDataVersion(v => v + 1);
   };
 
   const onStatsUpdate: OnStatsUpdate = (newStats) => {
@@ -109,25 +165,17 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
     setStats(newStats);
   };
 
-   const onCrawlComplete: OnCrawlComplete = (_pages, _stats) => {
-     // Clear the flush interval to prevent double-flush
-     if (flushIntervalRef.current) {
-       clearInterval(flushIntervalRef.current);
-       flushIntervalRef.current = null;
-     }
-     
-     // Final flush of any remaining buffered pages
-     const remaining = pageBuffer.current.splice(0);
-     if (remaining.length > 0) {
-       setPages(prev => [...prev, ...remaining]);
-     }
-     
+   const onCrawlComplete: OnCrawlComplete = (finalStats) => {
+     setStats(finalStats);
      setIsPaused(false);
+     setAnalysis(null);
+     // The analyses that ran before completion changed rows (inlink counts).
+     setDataVersion(v => v + 1);
      setState('finished');
    };
 
    const onCrawlError: OnCrawlError = (error, url) => {
-     const message = `Error crawling ${url}: ${error.message}`;
+     const message = url ? `Error crawling ${url}: ${error.message}` : `Error: ${error.message}`;
      writeDebugLog('error', message);
      setErrorMessage(message);
      setTimeout(() => setErrorMessage(''), 5000);
@@ -140,14 +188,46 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
 
   // Create and start engine when entering crawling state
   useEffect(() => {
-    if (state === 'crawling' && targetUrl && !engineRef.current) {
+    if (state !== 'crawling' || engineRef.current) return;
+    if (sessionId === undefined) {
+      // A new session is created when its crawl starts (not when the app opens); setting its id
+      // re-runs this effect, which then starts the engine.
+      if (!targetUrl) return;
+      let startUrl: string;
+      try {
+        startUrl = normalizeUrl(targetUrl);
+      } catch {
+        onCrawlError(new Error(`Invalid URL: ${targetUrl}`));
+        return;
+      }
+      const session = createSession(store, startUrl, options);
+      setPageCount(0);
+      setSessionId(session.id);
+      return;
+    }
+    // The crawl could not start (or its setup failed): report it, leave the crawling state and make
+    // sure the session row isn't left `running`.
+    const startFailed = (engine: CrawlEngine | null, err: unknown) => {
+      if (engineRef.current === engine) engineRef.current = null;
+      onCrawlError(recoverFailedStart(store, sessionId, err));
+      setIsPaused(false);
+      try {
+        setStats(rebuildStats(store, sessionId, countPending(store, sessionId)));
+      } catch {
+        // Keep the stats shown so far (e.g. the session row is gone).
+      }
+      setState('finished');
+    };
+    try {
       engineRef.current = new CrawlEngine(
-        options,
+        store,
+        sessionId,
         {
-          onPageCrawled,
+          onPagesWritten,
           onStatsUpdate,
           onCrawlComplete,
           onCrawlError,
+          onAnalysisProgress: setAnalysis,
           onLogMessage: (level, message) => {
             const normalized = level.toLowerCase();
             const mappedLevel: ConsoleMessage['level'] = normalized === 'error'
@@ -173,7 +253,10 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
         }
       );
 
-      engineRef.current.start(targetUrl);
+      const engine = engineRef.current;
+      engine.start(startMode).catch((err: unknown) => startFailed(engine, err));
+    } catch (err) {
+      startFailed(engineRef.current, err);
     }
 
     // Cleanup on unmount
@@ -183,7 +266,8 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
         engineRef.current = null;
       }
     };
-  }, [state, targetUrl, options]);
+    // Not keyed on `options`: closing Options mid-crawl must not abort and restart the crawl.
+  }, [state, sessionId]);
 
   // Initialize start time if we start immediately
   useEffect(() => {
@@ -197,11 +281,41 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
       engineRef.current.abort();
       engineRef.current = null;
     }
+    try {
+      // Quit during the Options step: the CLI took this lock but no engine owns it yet.
+      // Only a CLI launch took the lock itself; the sessions screen never locked anything.
+      if (pending?.from === 'launch') store.sessions.releaseLock(pending.id);
+      store.close();
+    } catch {
+      // Exiting anyway; the abort above already flushed and saved the session.
+    }
     
     exit();
     process.stdout.write('\x1b[?1003l\x1b[?1006l');
     process.stdout.write('\x1B[2J\x1B[3J\x1B[H');
     process.exit(0);
+  };
+
+  /**
+   * `q`: back to the URL prompt (Esc there quits). A running crawl is stopped and saved, as quitting does,
+   * and can be resumed from the sessions screen. The Options values stay for the next crawl.
+   */
+  const backToPrompt = () => {
+    if (engineRef.current) {
+      engineRef.current.abort();
+      engineRef.current = null;
+    }
+    setIsPaused(false);
+    setDetailPage(null);
+    setOptionsOpen(false);
+    setFocusedPanel('table');
+    setSessionId(undefined);
+    setTargetUrl(undefined);
+    setStats(INITIAL_STATS);
+    setPageCount(0);
+    setDataVersion(v => v + 1);
+    setStartMode('new');
+    setState('prompting');
   };
 
   useEffect(() => {
@@ -227,7 +341,7 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
     };
   }, []);
 
-  const mouseActive = state !== 'prompting' && !optionsOpen && !promptOptionsOpen;
+  const mouseActive = state !== 'prompting' && state !== 'preparing' && !optionsOpen && !promptOptionsOpen;
   useEffect(() => {
     if (mouseActive) {
       process.stdout.write('\x1b[?1003h\x1b[?1006h');
@@ -265,7 +379,7 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
 
    useInput((input, key) => {
       if (input === 'q') {
-        handleShutdown();
+        backToPrompt();
       }
       if (key.tab && statsVisible) {
         setFocusedPanel(prev => prev === 'table' ? 'sidebar' : 'table');
@@ -273,11 +387,8 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
       if (input === 's') {
         toggleStats();
       }
-      if (input === 'e' && pages.length > 0) {
-       const { csvPath } = exportResults(pages, stats, targetUrl || 'crawl');
-       const csvName = csvPath.split('/').pop();
-       setExportMessage(`Exported to ${csvName}`);
-       setTimeout(() => setExportMessage(''), 3000);
+      if (input === 'e' && pageCount > 0) {
+       runExport();
      }
      if (input === 'o' && !optionsOpen) {
        setOptionsOpen(true);
@@ -286,10 +397,77 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
        setConsoleOpen(prev => !prev);
      }
      if (input === 'p' && engineRef.current) {
-       engineRef.current.togglePause();
-       setIsPaused(engineRef.current.isPaused);
+       togglePause(engineRef.current);
      }
-   }, { isActive: state !== 'prompting' && !optionsOpen && !detailPage });
+     if (input === 'a') {
+       runAnalysisNow();
+     }
+   }, { isActive: state !== 'prompting' && state !== 'preparing' && !optionsOpen && !detailPage });
+
+  /** `p`: pause or resume the crawl, unless an `a` analysis must finish first (pauseToggleRefusal). */
+  const togglePause = (engine: CrawlEngine) => {
+    const refusal = pauseToggleRefusal(engine.isPaused, analyzingRef.current);
+    if (refusal) {
+      setExportMessage(refusal);
+      setTimeout(() => setExportMessage(''), 3000);
+      return;
+    }
+    engine.togglePause();
+    setIsPaused(engine.isPaused);
+  };
+
+  const runExport = () => {
+    if (sessionId === undefined) return;
+    try {
+      const { csvPath } = exportResults(store, sessionId, targetUrl || 'crawl');
+      const csvName = csvPath.split('/').pop();
+      setExportMessage(`Exported to ${csvName}`);
+      setTimeout(() => setExportMessage(''), 3000);
+    } catch (err) {
+      onCrawlError(err instanceof Error ? err : new Error(String(err)));
+    }
+  };
+
+  /**
+   * `a`: re-run the analyses on the shown session when no crawl is fetching (paused, stopped, finished or
+   * opened read-only). Ignored while crawling unpaused or while an analysis runs. A session another live
+   * process is crawling is refused (runAnalyses throws SessionLockedError before writing anything).
+   */
+  const runAnalysisNow = () => {
+    if (sessionId === undefined || analyzingRef.current) return;
+    const engine = engineRef.current;
+    if (state === 'crawling' && !(engine?.isPaused ?? false)) return;
+    analyzingRef.current = true;
+    const id = sessionId;
+    runAnalyses(store, id, setAnalysis)
+      .then(() => {
+        setExportMessage('Analysis complete');
+        setTimeout(() => setExportMessage(''), 3000);
+      })
+      .catch((err: unknown) => {
+        const message = err instanceof SessionLockedError
+          ? `Cannot analyze: session ${id} is being crawled by process ${err.ownerPid}`
+          : `Analysis failed: ${err instanceof Error ? err.message : String(err)}`;
+        onCrawlError(new Error(message));
+      })
+      .finally(() => {
+        analyzingRef.current = false;
+        setAnalysis(null);
+        setDataVersion(v => v + 1);
+      });
+  };
+
+  const getRows = useCallback(
+    (offset: number, limit: number): PageData[] =>
+      sessionId === undefined ? [] : store.pages.window(sessionId, offset, limit),
+    [store, sessionId],
+  );
+
+  const openDetail = (page: PageData) => {
+    // Re-read the full row: the table's copy may predate later writes.
+    const fresh = sessionId === undefined ? undefined : store.pages.getByUrl(sessionId, page.url);
+    setDetailPage(fresh ?? page);
+  };
 
   const toggleStats = () => {
     setStatsVisible(prev => !prev);
@@ -334,21 +512,17 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
 
         const pauseLabel = isPaused ? 'p Resume' : 'p Pause';
         if (hitLabel(pauseLabel) && engineRef.current) {
-          engineRef.current.togglePause();
-          setIsPaused(engineRef.current.isPaused);
+          togglePause(engineRef.current);
         } else if (hitLabel('s Stats')) {
           toggleStats();
         } else if (hitLabel('c Console')) {
           setConsoleOpen(prev => !prev);
         } else if (hitLabel('o Options')) {
           setOptionsOpen(true);
-        } else if (hitLabel('e Export') && pages.length > 0) {
-          const { csvPath } = exportResults(pages, stats, targetUrl || 'crawl');
-          const csvName = csvPath.split('/').pop();
-          setExportMessage(`Exported to ${csvName}`);
-          setTimeout(() => setExportMessage(''), 3000);
-        } else if (hitLabel('q Quit')) {
-          handleShutdown();
+        } else if (hitLabel('e Export') && pageCount > 0) {
+          runExport();
+        } else if (hitLabel('q Back')) {
+          backToPrompt();
         }
       }
     }
@@ -359,13 +533,114 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
     onMouseEvent: handleMouse,
   });
 
+  /** Show a stored session read-only: no engine, no lock. */
+  const openStored = (id: number) => {
+    const session = store.sessions.get(id);
+    if (!session) {
+      setSessionsMessage(`Session ${id} not found.`);
+      return;
+    }
+    setSessionId(session.id);
+    setTargetUrl(session.startUrl);
+    setOptions(session.options);
+    setStats(rebuildStats(store, session.id, countPending(store, session.id)));
+    setPageCount(store.pages.count(session.id));
+    setDataVersion(v => v + 1);
+    setSessionsOpen(false);
+    setPending(null);
+    setState('finished');
+  };
+
+  /** Resume or restart from the sessions screen: the runtime-only Options step comes first. */
+  const beginFromSessions = (kind: 'resume' | 'restart', id: number) => {
+    const session = store.sessions.get(id);
+    if (!session) return;
+    setOptions(session.options);
+    setPending({ kind, id, from: 'sessions', note: maxPagesNote(store, id, kind) });
+    setSessionsOpen(false);
+    setState('preparing');
+  };
+
+  /** The runtime-only Options step closed: apply the edited values and start (or fall back to read-only). */
+  const startPending = (edited: CrawlOptions) => {
+    if (!pending) return;
+    const { kind, id, from } = pending;
+    const session = store.sessions.get(id);
+    setPending(null);
+    if (!session) {
+      setSessionsMessage(`Session ${id} not found.`);
+      setSessionsOpen(true);
+      setState('prompting');
+      return;
+    }
+    const overrides = runtimeOverrides(session.options, edited);
+    if (kind === 'resume' && store.pages.countFetched(id) >= (overrides.maxPages ?? session.options.maxPages)) {
+      // Max Pages wasn't raised: nothing could be fetched, so just browse it.
+      if (from === 'launch') {
+        try {
+          store.sessions.releaseLock(id);
+        } catch {
+          // Best effort: a stale lock is reconciled anyway.
+        }
+      }
+      openStored(id);
+      return;
+    }
+    try {
+      const prepared = kind === 'resume' ? prepareResume(store, id, overrides) : prepareRestart(store, id, overrides);
+      setSessionId(prepared.id);
+      setTargetUrl(prepared.startUrl);
+      setOptions(prepared.options);
+      setStats(rebuildStats(store, prepared.id, countPending(store, prepared.id)));
+      setPageCount(store.pages.count(prepared.id));
+      setDataVersion(v => v + 1);
+      setStartMode('resume');
+      setState('crawling');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (from === 'sessions') {
+        setSessionsMessage(message);
+        setSessionsOpen(true);
+        setState('prompting');
+      } else {
+        openStored(id);
+        onCrawlError(new Error(message));
+      }
+    }
+  };
+
   const handleUrlSubmit = (url: string) => {
     setTargetUrl(url);
     setStats(prev => ({ ...prev, startTime: Date.now() }));
     setState('crawling');
   };
 
+  if (state === 'preparing' && pending) {
+    const session = store.sessions.get(pending.id);
+    return (
+      <Options
+        options={session?.options ?? options}
+        onClose={startPending}
+        isActive={true}
+        mode="runtime-only"
+        note={pending.note}
+      />
+    );
+  }
+
   if (state === 'prompting') {
+    if (sessionsOpen) {
+      return (
+        <SessionsScreen
+          store={store}
+          onClose={() => { setSessionsOpen(false); setSessionsMessage(''); }}
+          onView={openStored}
+          onResume={(id) => beginFromSessions('resume', id)}
+          onRestart={(id) => beginFromSessions('restart', id)}
+          initialMessage={sessionsMessage}
+        />
+      );
+    }
     if (promptOptionsOpen) {
       return (
         <Options
@@ -384,6 +659,7 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
         <Prompt
           onSubmit={handleUrlSubmit}
           onOpenOptions={() => setPromptOptionsOpen(true)}
+          onOpenSessions={() => setSessionsOpen(true)}
           onQuit={() => exit()}
           initialValue={promptValue}
           isActive={!promptOptionsOpen}
@@ -397,18 +673,25 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
     return (
       <Options 
         options={options} 
-        onClose={(updated) => { setOptions(updated); setOptionsOpen(false); }}
+        // Read-only: a session's options are fixed once it has started, and closing must not touch the crawl.
+        onClose={() => setOptionsOpen(false)}
         isActive={optionsOpen}
+        mode="read-only"
       />
     );
   }
 
-  if (detailPage) {
+  if (detailPage && sessionId !== undefined) {
     return (
       <PageDetail
+        key={detailPage.url}
         page={detailPage}
         onClose={() => setDetailPage(null)}
         isActive={!!detailPage}
+        store={store}
+        sessionId={sessionId}
+        onOpen={setDetailPage}
+        height={stdout?.rows || 24}
       />
     );
   }
@@ -418,7 +701,7 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
   return (
     <Box flexDirection="column" width="100%" height={termHeight}>
       <Box flexDirection="row" flexGrow={1} overflowY="hidden">
-        <Table ref={tableRef} pages={pages} isFocused={!optionsOpen && focusedPanel === 'table'} width={statsVisible ? Math.floor(termWidth * 0.7) : termWidth} availableHeight={tableAvailableHeight} onSelect={(page) => setDetailPage(page)} />
+        <Table ref={tableRef} total={pageCount} getRows={getRows} dataVersion={dataVersion} isFocused={!optionsOpen && focusedPanel === 'table'} width={statsVisible ? Math.floor(termWidth * 0.7) : termWidth} availableHeight={tableAvailableHeight} onSelect={openDetail} />
         {statsVisible && (
           <Sidebar ref={sidebarRef} stats={stats} isFocused={focusedPanel === 'sidebar'} availableHeight={tableAvailableHeight} />
         )}
@@ -436,6 +719,10 @@ export const App: React.FC<AppProps> = ({ initialUrl, debugLevel }) => {
          consoleOpen={consoleOpen}
          hasErrorMessages={consoleMessages.some(message => message.level === 'error')}
          isPaused={isPaused}
+         dbPath={store.path}
+         sessionId={sessionId}
+         crawling={state === 'crawling'}
+         analysis={analysis}
        />
     </Box>
   );

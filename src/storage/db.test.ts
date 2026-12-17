@@ -1,0 +1,186 @@
+import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { describe, expect, it } from 'vitest';
+import { APPLICATION_ID, MIGRATIONS, openDatabase, SchemaError } from './db.js';
+import { tmpDir, tmpFile } from './test-helpers.js';
+
+describe('openDatabase', () => {
+    it('creates schema at version 2 with WAL', () => {
+        const db = openDatabase(tmpFile());
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 2 });
+        expect(db.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' });
+        expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1 });
+        const tables = db
+            .prepare("select name from sqlite_master where type='table' order by name")
+            .all()
+            .map((r) => r['name']);
+        expect(tables).toEqual(
+            expect.arrayContaining(['links', 'pages', 'queue', 'redirect_chains', 'sessions', 'urls']),
+        );
+        db.close();
+    });
+
+    it('supports in-memory databases', () => {
+        const db = openDatabase(':memory:');
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 2 });
+        db.close();
+    });
+
+    it('is idempotent on reopen', () => {
+        const p = tmpFile();
+        openDatabase(p).close();
+        expect(() => openDatabase(p).close()).not.toThrow();
+    });
+
+    it('creates missing parent directories', () => {
+        const p = join(tmpDir(), 'a/b/c.db');
+        openDatabase(p).close();
+        expect(existsSync(p)).toBe(true);
+    });
+
+    it('refuses newer schema version', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        raw.exec(`PRAGMA application_id = ${APPLICATION_ID}`);
+        raw.exec('PRAGMA user_version = 99');
+        raw.close();
+        const before = readFileSync(p);
+        expect(() => openDatabase(p)).toThrow(SchemaError);
+        expect(() => openDatabase(p)).toThrow(/schema version 99.*Please upgrade/);
+        expect(readFileSync(p)).toEqual(before);
+    });
+
+    it('refuses foreign database and leaves it untouched', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        raw.exec('create table other(x)');
+        raw.close();
+        const before = readFileSync(p);
+        expect(() => openDatabase(p)).toThrow(SchemaError);
+        expect(readFileSync(p)).toEqual(before);
+    });
+
+    for (const version of [1, 2]) {
+        it(`refuses a foreign database at user_version ${version} and leaves it byte-identical`, () => {
+            const p = tmpFile();
+            const raw = new DatabaseSync(p);
+            raw.exec('create table other(x)');
+            raw.exec(`PRAGMA user_version = ${version}`);
+            raw.close();
+            const before = readFileSync(p);
+            expect(() => openDatabase(p)).toThrow(SchemaError);
+            expect(() => openDatabase(p)).toThrow(/is not a MumblingToad database/);
+            expect(readFileSync(p)).toEqual(before);
+            expect(existsSync(`${p}-wal`)).toBe(false);
+            expect(existsSync(`${p}-shm`)).toBe(false);
+        });
+    }
+
+    it('refuses a database with a sessions table of another shape', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        raw.exec('create table sessions(id integer primary key, token text)');
+        raw.exec('PRAGMA user_version = 2');
+        raw.close();
+        const before = readFileSync(p);
+        expect(() => openDatabase(p)).toThrow(SchemaError);
+        expect(readFileSync(p)).toEqual(before);
+        expect(existsSync(`${p}-wal`)).toBe(false);
+    });
+
+    it('refuses a database whose application_id belongs to another application', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        for (const m of MIGRATIONS) raw.exec(m);
+        raw.exec('PRAGMA application_id = 12345');
+        raw.exec(`PRAGMA user_version = ${MIGRATIONS.length}`);
+        raw.close();
+        const before = readFileSync(p);
+        expect(() => openDatabase(p)).toThrow(SchemaError);
+        expect(readFileSync(p)).toEqual(before);
+    });
+
+    it('stamps new databases with the MumblingToad application_id', () => {
+        const db = openDatabase(tmpFile());
+        expect(db.prepare('PRAGMA application_id').get()).toEqual({ application_id: APPLICATION_ID });
+        db.close();
+    });
+
+    it('accepts and stamps a pre-application_id MumblingToad database (sessions columns match)', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        raw.exec((MIGRATIONS[0] as string).replace(/PRAGMA application_id = \d+;/, ''));
+        raw.exec('PRAGMA application_id = 0');
+        raw.exec('PRAGMA user_version = 1');
+        raw.close();
+        const db = openDatabase(p);
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 2 });
+        expect(db.prepare('PRAGMA application_id').get()).toEqual({ application_id: APPLICATION_ID });
+        db.close();
+    });
+
+    it('refuses non-sqlite file', () => {
+        const p = tmpFile();
+        writeFileSync(p, 'hello'.repeat(100));
+        expect(() => openDatabase(p)).toThrow(SchemaError);
+        expect(() => openDatabase(p)).toThrow(/is not a MumblingToad database/);
+        expect(readFileSync(p, 'utf8')).toBe('hello'.repeat(100));
+    });
+
+    it('migrates a version 1 database to version 2, backfilling queue.order_key', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        raw.exec(MIGRATIONS[0] as string);
+        raw.exec('PRAGMA user_version = 1');
+        raw.exec(
+            `INSERT INTO sessions (id, start_url, options_json, status, created_at, updated_at)
+             VALUES (1, 'https://a.test/', '{}', 'running', 0, 0)`,
+        );
+        raw.exec(
+            `INSERT INTO queue (session_id, id, unique_key, url, request_json, state)
+             VALUES (1, 7, 'k', 'https://a.test/', '{}', 'pending')`,
+        );
+        raw.close();
+        const db = openDatabase(p);
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 2 });
+        expect(db.prepare('SELECT order_key FROM queue').get()).toEqual({ order_key: 7 });
+        db.close();
+    });
+
+    it('cascades session delete', () => {
+        const db = openDatabase(':memory:');
+        db.prepare(
+            `INSERT INTO sessions (id, start_url, options_json, status, created_at, updated_at)
+             VALUES (1, 'https://a.test/', '{}', 'running', 0, 0)`,
+        ).run();
+        db.prepare("INSERT INTO urls (session_id, id, url) VALUES (1, 1, 'https://a.test/')").run();
+        db.prepare(
+            "INSERT INTO pages (session_id, url_id, seq, fetch_status) VALUES (1, 1, 1, 'ok')",
+        ).run();
+        db.prepare("DELETE FROM sessions WHERE id = 1").run();
+        expect(db.prepare('SELECT COUNT(*) AS n FROM urls').get()).toEqual({ n: 0 });
+        expect(db.prepare('SELECT COUNT(*) AS n FROM pages').get()).toEqual({ n: 0 });
+        db.close();
+    });
+
+    it.skipIf(process.platform === 'win32')('creates a new db dir 0700 and db file 0600', () => {
+        const dir = join(tmpDir(), 'nested', 'mt');
+        const path = join(dir, 'crawls.db');
+        const db = openDatabase(path);
+        db.close();
+        expect(statSync(dir).mode & 0o777).toBe(0o700);
+        expect(statSync(path).mode & 0o777).toBe(0o600);
+    });
+
+    it.skipIf(process.platform === 'win32')('does not change the mode of an existing db file or dir', () => {
+        const dir = tmpDir();
+        chmodSync(dir, 0o755);
+        const path = join(dir, 'existing.db');
+        new DatabaseSync(path).close();
+        chmodSync(path, 0o644);
+        openDatabase(path).close();
+        expect(statSync(path).mode & 0o777).toBe(0o644);
+        expect(statSync(dir).mode & 0o777).toBe(0o755);
+    });
+});
