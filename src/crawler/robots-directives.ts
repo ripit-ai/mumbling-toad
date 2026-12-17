@@ -7,8 +7,14 @@ import type { DirectiveSet, StoredDirectives } from './types.js';
 /** Directives that take a value after a colon, so `name: value` isn't a User-Agent prefix. */
 const VALUE_DIRECTIVES = new Set(['max-snippet', 'max-image-preview', 'max-video-preview', 'unavailable_after']);
 
-const BOOLEAN_DIRECTIVES = new Set(['none', 'noindex', 'nofollow', 'noarchive', 'nosnippet', 'noimageindex', 'notranslate']);
+const BOOLEAN_KEYS = ['noindex', 'nofollow', 'noarchive', 'nosnippet', 'noimageindex', 'notranslate'] as const;
+type BooleanKey = (typeof BOOLEAN_KEYS)[number];
+const BOOLEAN_DIRECTIVES = new Set<string>(['none', ...BOOLEAN_KEYS]);
+/** Valid directives that change nothing, but still end a value or a date. */
+const NO_OP_DIRECTIVES = new Set(['index', 'follow', 'all']);
 const IMAGE_PREVIEWS = new Set(['none', 'standard', 'large']);
+/** Longest meta or header text we parse; anything beyond is ignored. */
+const MAX_INPUT_LENGTH = 4096;
 
 export interface RobotsDirectives {
   noindex: boolean;
@@ -33,73 +39,91 @@ export function emptyDirectiveSet(): DirectiveSet {
 
 type Bucket = keyof StoredDirectives;
 
-/** Whether a comma part starts with a directive we know (so it isn't the tail of an unavailable_after date). */
-function startsWithKnownDirective(part: string): boolean {
-  const first = part.split(/[\s;]+/, 1)[0] ?? '';
-  return BOOLEAN_DIRECTIVES.has(first) || VALUE_DIRECTIVES.has(first.split(':', 1)[0] ?? '');
-}
-
 /**
- * Reads one value-joined list of directives into `set`. Commas, spaces and semicolons separate boolean
- * directives; a value directive consumes its whole comma part. A part following `unavailable_after:` that
- * isn't a known directive is the rest of a date containing commas, and is appended to it.
+ * Reads one comma-joined list of directives. Every comma part is split on whitespace and semicolons and
+ * each recognised boolean token is applied wherever it appears. A `max-*:` directive takes the value
+ * attached to it or the next token. `unavailable_after:` takes the following tokens, and following comma
+ * parts, as raw date text until the next recognised directive, so a date containing commas is kept whole.
  *
- * `onPrefix` is called for a leading `<ua>:` prefix and returns the set that follows it (or null to drop),
- * or is omitted when prefixes aren't meaningful (meta tags).
+ * `current` is the set that receives directives now (null drops them). `onPrefix`, when given, is called
+ * for a leading `<ua>:` prefix of a comma part; it is omitted for meta tags, where prefixes mean nothing.
+ * `touch` is told which set a recognised directive was read into.
  */
 function readInto(
   text: string,
   current: () => DirectiveSet | null,
+  touch: (set: DirectiveSet) => void,
   onPrefix?: (name: string) => void,
 ): void {
-  let afterDate = false;
-  for (const raw of text.toLowerCase().split(',')) {
+  let pending: 'maxSnippet' | 'maxImagePreview' | 'maxVideoPreview' | null = null;
+  let date: { target: DirectiveSet; parts: string[] } | null = null;
+
+  for (const raw of text.toLowerCase().slice(0, MAX_INPUT_LENGTH).split(',')) {
     let part = raw.trim();
-    const wasAfterDate = afterDate;
-    afterDate = false;
-    if (wasAfterDate && !startsWithKnownDirective(part) && !/^[a-z0-9_-]+\s*:(?!\/\/)\s*[a-z]/.test(part)) {
-      const target = current();
-      if (target && target.unavailableAfter !== null && part) target.unavailableAfter += `, ${part}`;
-      afterDate = true;
-      continue;
-    }
-    // Only a leading `name:` can be a prefix. A date fragment such as `25 Jun 2026 15:00:00` doesn't
-    // match, and `https://` is a URL.
-    const prefix = /^([a-z0-9_-]+)\s*:(?!\/\/)\s*(.*)$/.exec(part);
-    if (prefix) {
-      const [, name, rest] = prefix as unknown as [string, string, string];
-      if (VALUE_DIRECTIVES.has(name)) {
-        const target = current();
-        if (target) afterDate = readValue(target, name, rest);
-        continue;
-      }
-      if (onPrefix) {
-        onPrefix(name);
-        part = rest;
-      }
+    pending = null;
+    // Only a leading `name:` can be a prefix. A date fragment such as `15:00:00` doesn't start with a
+    // letter, and `https://` is a URL. Value and boolean directives take a colon but are not prefixes.
+    const prefix = onPrefix ? /^([a-z][a-z0-9_-]*)\s*:(?!\/\/)/.exec(part) : null;
+    if (prefix && !VALUE_DIRECTIVES.has(prefix[1]!) && !BOOLEAN_DIRECTIVES.has(prefix[1]!)) {
+      onPrefix?.(prefix[1]!);
+      part = part.slice(prefix[0].length);
+      date = null;
     }
     const target = current();
     if (!target) continue;
+    const dateTokens: string[] = [];
+    const endDate = () => {
+      if (date && dateTokens.length > 0) date.parts.push(dateTokens.splice(0).join(' '));
+      if (date) target.unavailableAfter = date.parts.join(', ') || null;
+    };
+
     for (const token of part.split(/[\s;]+/)) {
-      if (token === 'none') target.none = target.noindex = target.nofollow = true;
-      else if (BOOLEAN_DIRECTIVES.has(token)) target[token as 'noindex'] = true;
+      if (token === '') continue;
+      const value = /^(max-snippet|max-image-preview|max-video-preview|unavailable_after):(.*)$/.exec(token);
+      if (BOOLEAN_DIRECTIVES.has(token) || NO_OP_DIRECTIVES.has(token) || value) {
+        pending = null;
+        if (value) {
+          endDate();
+          date = null;
+          touch(target);
+          const name = value[1]!;
+          if (name === 'unavailable_after') date = { target, parts: [] };
+          else pending = name === 'max-snippet' ? 'maxSnippet' : name === 'max-image-preview' ? 'maxImagePreview' : 'maxVideoPreview';
+          if (value[2]) {
+            // The value attached to the colon is the first token after it.
+            if (date) dateTokens.push(value[2]);
+            else readValue(target, pending!, value[2]);
+            if (!date) pending = null;
+          }
+        } else {
+          endDate();
+          date = null;
+          if (token === 'none') {
+            target.none = target.noindex = target.nofollow = true;
+            touch(target);
+          } else if (BOOLEAN_DIRECTIVES.has(token)) {
+            target[token as BooleanKey] = true;
+            touch(target);
+          }
+        }
+      } else if (pending) {
+        readValue(target, pending, token);
+        pending = null;
+      } else if (date) {
+        dateTokens.push(token);
+      }
     }
+    endDate();
   }
 }
 
-/** Stores a value directive; returns true if it was unavailable_after (a date that may continue). */
-function readValue(target: DirectiveSet, name: string, value: string): boolean {
-  const v = value.trim();
-  if (name === 'unavailable_after') {
-    if (v) target.unavailableAfter = v;
-    return v !== '';
+/** Stores a `max-*` value, ignoring anything invalid. */
+function readValue(target: DirectiveSet, field: 'maxSnippet' | 'maxImagePreview' | 'maxVideoPreview', value: string): void {
+  if (field === 'maxImagePreview') {
+    if (IMAGE_PREVIEWS.has(value)) target.maxImagePreview = value;
+  } else if (/^-?\d+$/.test(value)) {
+    target[field] = Number(value);
   }
-  if (name === 'max-image-preview') {
-    if (IMAGE_PREVIEWS.has(v)) target.maxImagePreview = v;
-  } else if (/^-?\d+$/.test(v)) {
-    target[name === 'max-snippet' ? 'maxSnippet' : 'maxVideoPreview'] = Number(v);
-  }
-  return false;
 }
 
 /**
@@ -122,29 +146,29 @@ export function parseDirectives(input: {
 }): StoredDirectives {
   const out: StoredDirectives = { all: emptyDirectiveSet() };
   const ours = input.token.trim().toLowerCase();
-  // Bot sets are filled as we go and only attached to the result if something was read into them.
-  const sets: Partial<Record<Bucket, DirectiveSet>> = { all: out.all, googlebot: emptyDirectiveSet(), bingbot: emptyDirectiveSet() };
-  const fixed = (bucket: Bucket) => () => sets[bucket] ?? null;
+  // Bot sets are filled as we go and only attached to the result if a directive was read into them.
+  const sets: Record<Bucket, DirectiveSet> = { all: out.all, googlebot: emptyDirectiveSet(), bingbot: emptyDirectiveSet() };
+  const touched = new Set<DirectiveSet>();
+  const touch = (set: DirectiveSet) => touched.add(set);
 
-  readInto(input.metaRobots, fixed('all'));
-  readInto(input.metaGooglebot ?? '', fixed('googlebot'));
-  readInto(input.metaBingbot ?? '', fixed('bingbot'));
+  readInto(input.metaRobots, () => sets.all, touch);
+  readInto(input.metaGooglebot ?? '', () => sets.googlebot, touch);
+  readInto(input.metaBingbot ?? '', () => sets.bingbot, touch);
 
   // A joined header is ambiguous: after `<ua>: x`, a later un-prefixed directive could belong to that
   // crawler or to everyone. We read it as belonging to the last prefix (the conservative choice).
   let bucket: Bucket | null = 'all';
   readInto(
     input.xRobotsTag,
-    () => (bucket ? (sets[bucket] ?? null) : null),
+    () => (bucket ? sets[bucket] : null),
+    touch,
     (name) => {
       bucket = name === ours ? 'all' : name === 'googlebot' || name === 'bingbot' ? name : null;
     },
   );
 
-  for (const b of ['googlebot', 'bingbot'] as const) {
-    const s = sets[b];
-    if (s && JSON.stringify(s) !== JSON.stringify(emptyDirectiveSet())) out[b] = s;
-  }
+  if (touched.has(sets.googlebot)) out.googlebot = sets.googlebot;
+  if (touched.has(sets.bingbot)) out.bingbot = sets.bingbot;
   return out;
 }
 
