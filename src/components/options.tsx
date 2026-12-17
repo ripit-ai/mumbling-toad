@@ -30,7 +30,7 @@ const FIELDS: Record<keyof CrawlOptions, FieldConfig> = {
   maxConcurrency: { label: 'Concurrency Limit', type: 'number' },
   requestDelayMs: { label: 'Request Delay (ms)', type: 'number' },
   maxPages: { label: 'Max Pages', type: 'number' },
-  maxDepth: { label: 'Crawl Depth (0 = start page only)', type: 'number' },
+  maxDepth: { label: 'Crawl Depth (0 = start only)', type: 'number' },
   crawlScope: { label: 'Crawl scope', type: 'scope' },
   include: { label: 'Include patterns (regex)', type: 'list' },
   exclude: { label: 'Exclude patterns (regex)', type: 'list' },
@@ -44,7 +44,7 @@ const FIELDS: Record<keyof CrawlOptions, FieldConfig> = {
   viewport: { label: 'Window size', type: 'viewport' },
 };
 
-const LABEL_WIDTH = 32;
+const LABEL_WIDTH = 30;
 const SIDEBAR_WIDTH = 16;
 const MAX_WAIT_MS = 60000;
 const SIZE_ERROR = 'Size must be WIDTHxHEIGHT, 200–4000 px each';
@@ -175,7 +175,7 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
     );
   }
 
-  const valueText = (key: keyof CrawlOptions): string => {
+  const rawValueText = (key: keyof CrawlOptions): string => {
     const o = currentOptions;
     switch (key) {
       case 'renderJs': return renderJsLabel(o.renderJs);
@@ -188,6 +188,9 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
         return FIELDS[key].type === 'boolean' ? (o[key] ? 'Yes' : 'No') : displayOptionValue(o[key]);
     }
   };
+
+  // Every shown value is made terminal-safe: stored options may come from someone else's database.
+  const valueText = (key: keyof CrawlOptions): string => displayOptionValue(rawValueText(key));
 
   return (
     <Box 
@@ -249,18 +252,18 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
                 </Box>
 
                 <Box width={LABEL_WIDTH}>
-                  <Text color={isLocked ? 'gray' : isSelected ? 'cyan' : undefined} bold={isSelected}>
+                  <Text color={isLocked ? 'gray' : isSelected ? 'cyan' : undefined} bold={isSelected} wrap="truncate-end">
                     {key === 'userAgent' ? userAgentLabel(currentOptions) : FIELDS[key].label}:
                   </Text>
                 </Box>
 
-                <Box>
+                <Box flexShrink={1}>
                   {isFieldEditing ? (
                     <Text backgroundColor="blue" color="white">
                       {displayOptionValue(editBuffer)}_
                     </Text>
                   ) : (
-                    <Text color={isLocked ? 'gray' : 'white'}>
+                    <Text color={isLocked ? 'gray' : 'white'} wrap="truncate-end">
                       {valueText(key)}
                     </Text>
                   )}

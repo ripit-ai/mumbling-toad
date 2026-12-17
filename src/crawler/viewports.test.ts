@@ -37,3 +37,13 @@ describe('viewports', () => {
         }
     });
 });
+
+describe('viewportLabel with a malformed stored viewport', () => {
+    it('never emits escape characters and does not throw', () => {
+        const bad = { preset: 'x\u001b[31m', width: '\u001b[31m9', height: '\u001b]0;t\u0007' } as unknown as Viewport;
+        const label = viewportLabel(bad);
+        expect(label).not.toContain('\u001b');
+        expect(label).not.toContain('\u0007');
+        expect(viewportLabel({ preset: 'nope', width: 1.5, height: undefined } as unknown as Viewport)).toContain('Custom');
+    });
+});

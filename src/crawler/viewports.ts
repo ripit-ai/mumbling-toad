@@ -1,3 +1,4 @@
+import { sanitizeForTerminal } from '../utils.js';
 import type { Viewport, ViewportPreset } from './types.js';
 
 export const VIEWPORT_PRESETS: readonly {
@@ -23,7 +24,8 @@ export function isMobileViewport(v: Viewport): boolean {
 
 export function viewportLabel(v: Viewport): string {
     const label = VIEWPORT_PRESETS.find((p) => p.preset === v.preset)?.label ?? 'Custom';
-    return `${label} ${v.width}×${v.height}`;
+    // Stored options may come from someone else's database: show the raw values, made terminal-safe.
+    return sanitizeForTerminal(`${label} ${v.width}×${v.height}`);
 }
 
 /** Cycles through the presets then `custom`; stepping onto `custom` keeps the current size. */
