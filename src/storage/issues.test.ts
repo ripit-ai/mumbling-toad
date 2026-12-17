@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest';
+import { makeNewPage, makeSession } from '../test-support/pages.js';
+import { Store } from './store.js';
+import { tmpFile } from './test-helpers.js';
+
+interface IssueRow {
+    issue_id: string;
+    source: string;
+    detail: string | null;
+}
+
+function rowsFor(store: Store, sessionId: number, url: string): IssueRow[] {
+    const urlId = store.urls.idOf(sessionId, url);
+    return store.db
+        .prepare('SELECT issue_id, source, detail FROM page_issues WHERE session_id = ? AND url_id = ? ORDER BY issue_id')
+        .all(sessionId, urlId ?? -1) as unknown as IssueRow[];
+}
+
+describe('IssueRepo', () => {
+    it('writes page-scope issues on upsert and replaces them on re-write', () => {
+        const store = Store.open(tmpFile());
+        const sid = makeSession(store);
+        const url = 'https://e.com/a';
+        store.pages.upsert(sid, makeNewPage(url, { title: '' }));
+        expect(rowsFor(store, sid, url)).toEqual(expect.arrayContaining([{ issue_id: 'title-missing', source: 'page', detail: null }]));
+
+        store.pages.upsert(sid, makeNewPage(url, { title: 'x'.repeat(61) }));
+        const rows = rowsFor(store, sid, url);
+        expect(rows).toEqual(expect.arrayContaining([{ issue_id: 'title-too-long', source: 'page', detail: '61 chars, 610 px' }]));
+        expect(rows.some((r) => r.issue_id === 'title-missing')).toBe(false);
+        expect(new Set(rows.map((r) => r.issue_id)).size).toBe(rows.length);
+        store.close();
+    });
+
+    it('keeps analysis rows when a page is re-written, and never fails on a shared key', () => {
+        const store = Store.open(tmpFile());
+        const sid = makeSession(store);
+        const url = 'https://e.com/a';
+        store.pages.upsert(sid, makeNewPage(url));
+        const urlId = store.urls.idOf(sid, url)!;
+        store.db.exec('BEGIN');
+        store.issues.replaceAnalysis(sid, [
+            { urlId, issueId: 'title-duplicate', detail: '2 pages' },
+            { urlId, issueId: 'title-missing', detail: null },
+        ]);
+        store.db.exec('COMMIT');
+
+        store.pages.upsert(sid, makeNewPage(url, { title: '' }));
+        const rows = rowsFor(store, sid, url);
+        expect(rows).toEqual(
+            expect.arrayContaining([
+                { issue_id: 'title-duplicate', source: 'analysis', detail: '2 pages' },
+                { issue_id: 'title-missing', source: 'page', detail: null },
+            ]),
+        );
+        store.close();
+    });
+
+    it('insertPageIfAbsent (robots-blocked) also writes its page issues', () => {
+        const store = Store.open(tmpFile());
+        const sid = makeSession(store);
+        const url = 'https://e.com/blocked';
+        expect(() =>
+            store.pages.insertPageIfAbsent(
+                sid,
+                makeNewPage(url, { fetchStatus: 'blocked-robots', statusCode: null, title: '', contentType: '' }),
+            ),
+        ).not.toThrow();
+        expect(rowsFor(store, sid, url).some((r) => r.issue_id === 'title-missing')).toBe(false);
+        store.close();
+    });
+
+    it('replaceAnalysis needs a transaction and replaces only analysis rows', () => {
+        const store = Store.open(tmpFile());
+        const sid = makeSession(store);
+        const a = 'https://e.com/a';
+        const b = 'https://e.com/b';
+        store.pages.upsert(sid, makeNewPage(a, { title: '' }));
+        store.pages.upsert(sid, makeNewPage(b));
+        const aId = store.urls.idOf(sid, a)!;
+        const bId = store.urls.idOf(sid, b)!;
+
+        expect(() => store.issues.replaceAnalysis(sid, [{ urlId: aId, issueId: 'title-duplicate', detail: '2 pages' }])).toThrow(
+            /transaction/,
+        );
+        expect(rowsFor(store, sid, a).some((r) => r.source === 'analysis')).toBe(false);
+
+        store.db.exec('BEGIN');
+        store.issues.replaceAnalysis(sid, [
+            { urlId: aId, issueId: 'title-duplicate', detail: '2 pages' },
+            { urlId: bId, issueId: 'title-duplicate', detail: '2 pages' },
+        ]);
+        store.db.exec('COMMIT');
+        store.db.exec('BEGIN');
+        store.issues.replaceAnalysis(sid, [{ urlId: bId, issueId: 'h1-duplicate', detail: '3 pages' }]);
+        store.db.exec('COMMIT');
+
+        expect(rowsFor(store, sid, a)).toEqual(expect.arrayContaining([{ issue_id: 'title-missing', source: 'page', detail: null }]));
+        expect(rowsFor(store, sid, a).some((r) => r.source === 'analysis')).toBe(false);
+        expect(rowsFor(store, sid, b).filter((r) => r.source === 'analysis')).toEqual([
+            { issue_id: 'h1-duplicate', source: 'analysis', detail: '3 pages' },
+        ]);
+        store.close();
+    });
+});

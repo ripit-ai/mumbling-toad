@@ -1,5 +1,7 @@
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
 import type { FetchStatus, MixedContent, NewPage, PageData, RedirectType, SecurityHeaders, StoredDirectives } from '../crawler/types.js';
+import { runPageChecks } from '../analysis/issues/registry.js';
+import { IssueRepo } from './issues.js';
 import type { UrlRepo } from './urls.js';
 
 type Row = Record<string, SQLInputValue>;
@@ -127,6 +129,7 @@ export class PageRepo {
     constructor(
         private readonly db: DatabaseSync,
         private readonly urls: UrlRepo,
+        private readonly issues: IssueRepo = new IssueRepo(db, urls),
     ) {}
 
     private get statements(): { seqOf: StatementSync; upsert: StatementSync } {
@@ -146,7 +149,7 @@ export class PageRepo {
 
     /**
      * Like `upsert`, also reporting whether a new row was inserted (rather than a re-crawl updated), so
-     * callers can keep a page count without re-counting.
+     * callers can keep a page count without re-counting. Also replaces the page's page-scope issues.
      *
      * seq invariant: a session's seqs are contiguous 1..N. A new row takes MAX(seq) + 1, an update keeps
      * its seq, a rolled-back insert takes its seq with it, and rows are only ever deleted all at once
@@ -202,6 +205,7 @@ export class PageRepo {
             page.unsafeBlankCount,
             page.protocolRelativeCount,
         );
+        this.issues.replaceForPage(sessionId, urlId, runPageChecks(page));
         if (existing) return { seq: existing.seq, inserted: false };
         return { seq: (seqOf.get(sessionId, urlId) as { seq: number }).seq, inserted: true };
     }

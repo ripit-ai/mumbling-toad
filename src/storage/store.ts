@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase } from './db.js';
 import { removeSessionScreenshots } from './paths.js';
+import { IssueRepo } from './issues.js';
 import { LinkRepo } from './links.js';
 import { PageRepo } from './pages.js';
 import { SessionRepo } from './sessions.js';
@@ -16,13 +17,15 @@ export class Store {
         readonly pages: PageRepo,
         readonly buffer: WriteBuffer,
         readonly links: LinkRepo,
+        readonly issues: IssueRepo,
     ) {}
 
     static open(path: string): Store {
         const db = openDatabase(path);
         const urls = new UrlRepo(db);
         const buffer = new WriteBuffer(db, { onRollback: () => urls.clearCache() });
-        return new Store(path, db, new SessionRepo(db), urls, new PageRepo(db, urls), buffer, new LinkRepo(db, urls));
+        const issues = new IssueRepo(db, urls);
+        return new Store(path, db, new SessionRepo(db), urls, new PageRepo(db, urls, issues), buffer, new LinkRepo(db, urls), issues);
     }
 
     /**

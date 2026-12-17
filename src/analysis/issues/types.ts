@@ -1,0 +1,59 @@
+import type { AuditFields, NewPage } from '../../crawler/types.js';
+
+export type IssueCategory =
+    | 'response'
+    | 'links'
+    | 'titles'
+    | 'descriptions'
+    | 'headings'
+    | 'canonicals'
+    | 'directives'
+    | 'urls'
+    | 'security'
+    | 'architecture';
+export type IssueType = 'issue' | 'warning' | 'opportunity' | 'info';
+export type IssuePriority = 'high' | 'medium' | 'low';
+
+/** The page fields checks read: shared by `NewPage` (crawl writes) and `PageData` (analysis re-checks). */
+export type CheckPage = Pick<
+    NewPage,
+    | 'url'
+    | 'statusCode'
+    | 'fetchStatus'
+    | 'errorMessage'
+    | 'contentType'
+    | 'crawlDepth'
+    | 'title'
+    | 'metaDescription'
+    | 'h1'
+    | 'canonical'
+    | 'redirectUrl'
+    | 'isIndexable'
+    | 'indexabilityReasons'
+    | keyof AuditFields
+>;
+
+export interface IssueDef {
+    id: string;
+    category: IssueCategory;
+    type: IssueType;
+    priority: IssuePriority;
+    title: string;
+    description: string;
+    howToFix: string;
+    scope: 'page' | 'analysis';
+    /** Page scope only: a detail string or null for a hit ("hit, no detail"), false for no hit. */
+    check?: (page: CheckPage) => string | null | false;
+}
+
+export interface IssueHit {
+    issueId: string;
+    detail: string | null;
+}
+
+export interface AnalysisHit extends IssueHit {
+    urlId: number;
+}
+
+/** Content checks apply only to pages fetched as HTML with a 2xx response. */
+export const isHtmlOk = (p: CheckPage): boolean => p.fetchStatus === 'ok';
