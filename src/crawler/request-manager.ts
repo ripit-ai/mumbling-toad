@@ -54,6 +54,8 @@ export class SqliteRequestManager implements IRequestManager {
     private uncommittedHandled = 0;
     /** Set by dispose(): afterwards nothing is served or written (in-flight crawlee calls become no-ops). */
     private disposed = false;
+    /** Set by hold(): nothing is served, and the source reads as `waiting` rather than finished. */
+    private held = false;
     private readonly stmts: {
         maxId: StatementSync;
         minOrder: StatementSync;
@@ -149,6 +151,15 @@ export class SqliteRequestManager implements IRequestManager {
         this.disposed = true;
         this.offRollback();
         this.offFlush();
+    }
+
+    /**
+     * Stop (true) or restart (false) serving requests. While held, `fetchNextRequest` returns null and
+     * `checkReadiness` answers `waiting`, so crawlee neither dispatches nor finishes. This is the engine's
+     * pause: it holds whether or not crawlee's run has started dispatching.
+     */
+    hold(held: boolean): void {
+        this.held = held;
     }
 
     /** EXPLAIN QUERY PLAN text of the fetch queries (one string per query), for tests. */
@@ -352,7 +363,7 @@ export class SqliteRequestManager implements IRequestManager {
     // --- consuming ----------------------------------------------------------------------------
 
     async fetchNextRequest<T extends Record<string, unknown> = Record<string, unknown>>(): Promise<Request<T> | null> {
-        if (this.disposed) return null;
+        if (this.disposed || this.held) return null;
         const now = Date.now();
         // Rows with a buffered handled mark are still 'in-progress' in the table; skip them.
         const row = this.nextWithinBudget(now);
@@ -475,6 +486,8 @@ export class SqliteRequestManager implements IRequestManager {
 
     async checkReadiness(): Promise<RequestSourceStatus> {
         if (this.disposed) return { status: 'finished' };
+        // No readyAt: crawlee polls until hold(false).
+        if (this.held) return { status: 'waiting' };
         if (this.hasFetchable()) return { status: 'ready' };
         // The answer now depends on handled marks, so commit the buffered ones first.
         this.store.buffer.flush();

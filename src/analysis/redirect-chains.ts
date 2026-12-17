@@ -13,8 +13,8 @@ const WALK_BATCH = 5000;
  * one long chain can cause (each start's walk is at most this long).
  */
 export const MAX_CHAIN_HOPS = 100;
-/** Hop types that make a chain temporary. */
-const TEMPORARY = new Set(['302', '303', '307', 'meta-refresh']);
+/** Hop types that make a chain temporary. Client-side redirects (meta refresh, JavaScript) count as temporary. */
+const TEMPORARY = new Set(['302', '303', '307', 'meta-refresh', 'javascript']);
 /** Share of the progress bar spent reading rows; the rest is walking and writing. */
 const READ_SHARE = 70;
 
@@ -29,7 +29,7 @@ export interface RedirectChain {
     /** The final page's status; null for an uncrawled final URL, a loop or a capped chain. */
     finalStatusCode: number | null;
     isLoop: boolean;
-    /** Any hop is a 302, 303, 307 or meta refresh. */
+    /** Any hop is a 302, 303, 307, meta refresh or JavaScript redirect. */
     hasTemporary: boolean;
 }
 
@@ -48,7 +48,7 @@ interface ChainIds {
 }
 
 /**
- * Builds the session's redirect chains from its redirect rows (3xx with a target, and meta refresh): one
+ * Builds the session's redirect chains from its redirect rows (3xx with a target, meta refresh and JavaScript redirects): one
  * chain per start (a redirect row no row redirects to) followed to a non-redirect page, an uncrawled URL
  * or a revisit (a loop), then one loop chain per pure cycle, starting at its lowest seq. Replaces the
  * session's `redirect_chains` rows.

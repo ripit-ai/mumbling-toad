@@ -24,9 +24,10 @@ describe('redirect chains analysis', () => {
 
     /** A redirect row `from` → `to` (rows are given seqs in call order). */
     const hop = (from: string, to: string, type: RedirectType = '301') => {
-        const status = type === 'meta-refresh' ? 200 : Number(type);
+        const clientSide = type === 'meta-refresh' || type === 'javascript';
+        const status = clientSide ? 200 : Number(type);
         store.pages.upsert(sid, makeNewPage(u(from), {
-            statusCode: status, fetchStatus: type === 'meta-refresh' ? 'ok' : 'redirect',
+            statusCode: status, fetchStatus: clientSide ? 'ok' : 'redirect',
             redirectUrl: u(to), redirectType: type,
         }));
     };
@@ -65,6 +66,13 @@ describe('redirect chains analysis', () => {
 
     it('a meta refresh hop counts as temporary', async () => {
         hop('a', 'b', 'meta-refresh');
+        final('b');
+        await run();
+        expect(getChainFor(store, sid, u('a'))).toMatchObject({ hops: 1, hasTemporary: true, finalUrl: u('b') });
+    });
+
+    it('a JavaScript redirect hop counts as temporary', async () => {
+        hop('a', 'b', 'javascript');
         final('b');
         await run();
         expect(getChainFor(store, sid, u('a'))).toMatchObject({ hops: 1, hasTemporary: true, finalUrl: u('b') });

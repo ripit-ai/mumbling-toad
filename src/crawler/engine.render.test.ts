@@ -264,6 +264,63 @@ describe('CrawlEngine with JavaScript rendering', () => {
         expect(site.requests).toEqual([]);
     }, TIMEOUT);
 
+    /** A renderer factory that resolves only when `launched()` is called, as a slow Chromium start would. */
+    function slowLaunch() {
+        let launched!: () => void;
+        const gate = new Promise<void>((resolve) => {
+            launched = resolve;
+        });
+        let calls = 0;
+        const factory = async () => {
+            calls++;
+            await gate;
+            return fakeRenderer();
+        };
+        return { factory, launched, called: () => calls > 0 };
+    }
+
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+    it('a pause while Chromium launches holds the crawl: nothing is fetched and a 429 is not retried in a loop', async () => {
+        const { site, sid, s } = await setUp({
+            '/': { status: 429, headers: { 'retry-after': '30' } },
+        });
+        const { cb } = callbacks();
+        const launch = slowLaunch();
+        const engine = new CrawlEngine(s, sid, cb, { rendererFactory: launch.factory });
+        const run = engine.start('new');
+        while (!launch.called()) await sleep(5);
+        engine.togglePause();
+        launch.launched();
+        await sleep(1_500);
+        // The engine, the session row and the crawler agree: paused, and nothing is fetched.
+        expect(engine.isPaused).toBe(true);
+        expect(s.sessions.get(sid)!.status).toBe('paused');
+        expect(site.requests.filter((r) => r.path === '/')).toHaveLength(0);
+        await engine.stop();
+        await run;
+        expect(site.requests.filter((r) => r.path === '/').length).toBeLessThanOrEqual(1);
+    }, TIMEOUT);
+
+    it('a pause while Chromium launches is honoured until resume, then the crawl runs', async () => {
+        const { site, sid, s } = await setUp({ '/': plain('home', ['/a']), '/a': plain('a') });
+        const { cb } = callbacks();
+        const launch = slowLaunch();
+        const engine = new CrawlEngine(s, sid, cb, { rendererFactory: launch.factory });
+        const run = engine.start('new');
+        while (!launch.called()) await sleep(5);
+        engine.pause();
+        launch.launched();
+        await sleep(1_000);
+        expect(site.requests).toHaveLength(0);
+        expect(s.sessions.get(sid)!.status).toBe('paused');
+        engine.resume();
+        await run;
+        expect(engine.isPaused).toBe(false);
+        expect(s.pages.count(sid)).toBe(2);
+        expect(s.sessions.get(sid)!.status).toBe('finished');
+    }, TIMEOUT);
+
     it('saves a screenshot per rendered page next to the database', async () => {
         const { sid, dbPath, rows } = await crawl({ '/': scripted('Home', ['/a']), '/a': scripted('A') }, { screenshots: 'viewport' });
         expect(rows).toHaveLength(2);

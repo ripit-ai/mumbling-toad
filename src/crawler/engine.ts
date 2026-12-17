@@ -173,8 +173,13 @@ export class CrawlEngine {
     this.cancelWaits();
     this.safeFlush();
     this.store.sessions.update(this.sessionId, { status: 'paused' });
+    // The queue's hold is what stops dispatching. crawlee's own pause() is a no-op (a logged warning) until
+    // its run is dispatching, which with rendering on is only after Chromium has launched; a pause it
+    // dropped would leave the crawl running while marked paused, and Retry-After waits (cut short while
+    // paused) would refetch a 429 in a tight loop.
+    this.requestManager?.hold(true);
     // Resolves once in-flight requests settle; run() stays pending until resume().
-    void this.crawler?.pause().catch(() => {});
+    if (this.crawler?.running) void this.crawler.pause().catch(() => {});
   }
 
   resume(): void {
@@ -185,7 +190,8 @@ export class CrawlEngine {
       this.pausedAt = 0;
     }
     if (this.isRunning) this.store.sessions.update(this.sessionId, { status: 'running' });
-    this.crawler?.resume();
+    this.requestManager?.hold(false);
+    if (this.crawler?.running) this.crawler.resume();
   }
 
   togglePause(): void {
@@ -272,6 +278,7 @@ export class CrawlEngine {
       maxFetches: Math.max(0, this.options.maxPages - alreadyFetched),
     });
     this.requestManager = rm;
+    if (this._isPaused) rm.hold(true);
 
     if (mode === 'resume') {
       rm.resetInProgress();
@@ -283,7 +290,7 @@ export class CrawlEngine {
     }
     this.stats.startTime = Date.now();
 
-    store.sessions.update(sessionId, { status: 'running', endedAt: null });
+    store.sessions.update(sessionId, { status: this._isPaused ? 'paused' : 'running', endedAt: null });
 
     this.committedPages = store.pages.count(sessionId);
     this.uncommittedPages = 0;
