@@ -24,11 +24,21 @@ const PRIORITY_COLORS: Record<IssueRow['def']['priority'], string> = { high: 're
 
 /** The `2` view: one row per issue that some page has, with the selected issue's description and fix below. */
 export const IssuesView: React.FC<IssuesViewProps> = ({ rows, isFocused, width, height, onDrill }) => {
-  const [selected, setSelected] = useState(0);
+  // The selected issue, and its index when last seen. Rows re-sort by count during a crawl, so the selection
+  // follows the issue id; if the issue is gone (a re-analysis), it stays at the same place, clamped to the list.
+  const [selected, setSelected] = useState<{ id: string | undefined; index: number }>({ id: undefined, index: 0 });
   const [scroll, setScroll] = useState(0);
   const visibleRows = Math.max(1, height - CHROME_ROWS);
-  // Rows can shrink between renders (a re-analysis): keep the selection on the list.
-  const current = Math.max(0, Math.min(selected, rows.length - 1));
+  const found = selected.id === undefined ? -1 : rows.findIndex(r => r.def.id === selected.id);
+  const current = found >= 0 ? found : Math.max(0, Math.min(selected.index, rows.length - 1));
+  const currentId = rows[current]?.def.id;
+
+  // Hold on to the issue shown selected (the first row at first, or the fallback), not to its place.
+  useEffect(() => {
+    if (currentId !== undefined && (currentId !== selected.id || current !== selected.index)) {
+      setSelected({ id: currentId, index: current });
+    }
+  }, [currentId, current, selected]);
 
   useEffect(() => {
     if (current < scroll) setScroll(current);
@@ -36,8 +46,9 @@ export const IssuesView: React.FC<IssuesViewProps> = ({ rows, isFocused, width, 
   }, [current, scroll, visibleRows]);
 
   useInput((_input, key) => {
-    if (key.upArrow) setSelected(Math.max(0, current - 1));
-    else if (key.downArrow) setSelected(Math.min(rows.length - 1, current + 1));
+    const select = (index: number) => setSelected({ id: rows[index]?.def.id, index });
+    if (key.upArrow) select(Math.max(0, current - 1));
+    else if (key.downArrow) select(Math.max(0, Math.min(rows.length - 1, current + 1)));
     else if (key.return && rows[current]) onDrill(rows[current].def.id);
   }, { isActive: isFocused });
 
