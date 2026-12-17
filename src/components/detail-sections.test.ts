@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  chainHopLines, DETAIL_CHROME_ROWS, fieldScrollFooter, fieldViewHeight, fieldWindow, formatLinkCells, linkFooter,
-  linkPageSize, listPosition, nextDetailSection,
+  chainHopLines, DETAIL_CHROME_ROWS, fieldScrollFooter, fieldViewHeight, fieldWindow, formatLinkCells, issueLines,
+  linkFooter, linkPageSize, listPosition, nextDetailSection,
 } from './detail-sections.js';
 import type { LinkRow } from '../storage/links.js';
+import { ISSUES } from '../analysis/issues/registry.js';
 
 const row = (over: Partial<LinkRow> = {}): LinkRow => ({
   fromUrl: 'https://e.com/from',
@@ -19,8 +20,9 @@ const row = (over: Partial<LinkRow> = {}): LinkRow => ({
 });
 
 describe('nextDetailSection', () => {
-  it('cycles fields → inlinks → outlinks and wraps forwards', () => {
-    expect(nextDetailSection('fields', 1)).toBe('inlinks');
+  it('cycles fields → issues → inlinks → outlinks and wraps forwards', () => {
+    expect(nextDetailSection('fields', 1)).toBe('issues');
+    expect(nextDetailSection('issues', 1)).toBe('inlinks');
     expect(nextDetailSection('inlinks', 1)).toBe('outlinks');
     expect(nextDetailSection('outlinks', 1)).toBe('fields');
   });
@@ -28,15 +30,21 @@ describe('nextDetailSection', () => {
   it('wraps backwards', () => {
     expect(nextDetailSection('fields', -1)).toBe('outlinks');
     expect(nextDetailSection('outlinks', -1)).toBe('inlinks');
-    expect(nextDetailSection('inlinks', -1)).toBe('fields');
+    expect(nextDetailSection('inlinks', -1)).toBe('issues');
+    expect(nextDetailSection('issues', -1)).toBe('fields');
   });
 });
 
 describe('formatLinkCells', () => {
   it('shows the source URL for inlinks and the target plus int/ext for outlinks', () => {
-    expect(formatLinkCells(row(), 'inlinks')).toEqual({ url: 'https://e.com/from', type: 'hyperlink', anchor: 'Anchor', rel: 'nofollow' });
+    expect(formatLinkCells(row(), 'inlinks')).toEqual({ url: 'https://e.com/from', type: 'hyperlink', anchor: 'Anchor', rel: 'nofollow', status: '—' });
     expect(formatLinkCells(row(), 'outlinks')).toEqual({ url: 'https://e.com/to', type: 'hyperlink', anchor: 'Anchor', rel: 'nofollow', scope: 'ext' });
     expect(formatLinkCells(row({ isInternal: true }), 'outlinks').scope).toBe('int');
+  });
+
+  it('shows the source page status for inlinks only', () => {
+    expect(formatLinkCells(row({ fromStatus: 404 }), 'inlinks').status).toBe('404');
+    expect(formatLinkCells(row({ fromStatus: 404 }), 'outlinks').status).toBeUndefined();
   });
 
   it('has a Type cell for every edge type, in both lists (C4: the Inlinks count is hyperlinks only)', () => {
@@ -55,6 +63,26 @@ describe('formatLinkCells', () => {
     });
     expect(controls).toEqual([]);
     expect(cells.anchor).toBe('a\ufffd[31mred');
+  });
+});
+
+describe('issueLines', () => {
+  it('labels by issue title, colors by type, and keeps unknown ids uncolored', () => {
+    expect(issueLines([{ issueId: 'response-4xx', detail: '404' }, { issueId: 'gone', detail: null }])).toEqual([
+      { label: '4xx client error', value: '404', color: 'red' },
+      { label: 'gone', value: '' },
+    ]);
+  });
+
+  it('colors warnings yellow, opportunities cyan and info gray', () => {
+    const idOf = (type: string) => ISSUES.find((d) => d.type === type)!.id;
+    const lines = issueLines(['warning', 'opportunity', 'info'].map((t) => ({ issueId: idOf(t), detail: null })));
+    expect(lines.map((l) => l.color)).toEqual(['yellow', 'cyan', 'gray']);
+  });
+
+  it('sanitizes crawled details', () => {
+    const [line] = issueLines([{ issueId: 'response-4xx', detail: 'https://e.com/\u001b]8;;x' }]);
+    expect(line!.value).toBe('https://e.com/\ufffd]8;;x');
   });
 });
 

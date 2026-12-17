@@ -12,6 +12,8 @@ import { ConsolePanel } from './components/console-panel.js';
 import { TabLine } from './components/tab-line.js';
 import { SearchBox } from './components/search-box.js';
 import { ChoiceMenu } from './components/choice-menu.js';
+import { IssuesView } from './components/issues-view.js';
+import { issueRows } from './components/issues-view-model.js';
 import {
   QUICK_FILTERS,
   applyQuickFilter,
@@ -540,6 +542,18 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     [store, sessionId, query, pageCount, dataVersion],
   );
 
+  // The Issues view's rows: counted only while it is shown, and again after each write or analysis.
+  const issuesList = useMemo(
+    () => (view === 'issues' && sessionId !== undefined ? issueRows(store.issues.counts(sessionId)) : []),
+    [store, sessionId, dataVersion, view],
+  );
+
+  /** Enter on an issue: the Pages view, showing only the pages that have it (other filters cleared, sort kept). */
+  const drillIntoIssue = (issueId: string) => {
+    setQuery(q => ({ ...clearFilters(q), issueId }));
+    setView('pages');
+  };
+
   const openDetail = (page: PageData) => {
     // Re-read the full row: the table's copy may predate later writes.
     const fresh = sessionId === undefined ? undefined : store.pages.getByUrl(sessionId, page.url);
@@ -554,10 +568,12 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
 
   const handleMouse = (event: MouseEvent) => {
     if (event.type === 'wheel') {
+      // An open search box or menu owns the input; the hidden Pages table must not scroll under Issues.
+      if (textInputOpen) return;
       const delta = event.button === 64 ? -1 : 1;
       if (statsVisible && focusedPanel === 'sidebar' && sidebarRef.current) {
         sidebarRef.current.adjustScroll(delta);
-      } else if (tableRef.current) {
+      } else if (view === 'pages' && tableRef.current) {
         tableRef.current.adjustScroll(delta);
       }
       return;
@@ -790,7 +806,8 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
         />
       )}
       <Box flexDirection="row" flexGrow={1} overflowY="hidden">
-        {view === 'pages' ? (
+        {/* The Pages table stays mounted under the Issues view, so switching views keeps its selection. */}
+        <Box display={view === 'pages' ? 'flex' : 'none'}>
           <Table
             // A new query starts a new table: selection and scroll reset.
             key={JSON.stringify(query)}
@@ -798,7 +815,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
             total={total}
             getRows={getRows}
             dataVersion={dataVersion}
-            isFocused={!optionsOpen && !textInputOpen && focusedPanel === 'table'}
+            isFocused={view === 'pages' && !optionsOpen && !textInputOpen && focusedPanel === 'table'}
             width={tableWidth}
             availableHeight={tableAvailableHeight}
             onSelect={openDetail}
@@ -811,9 +828,15 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
               </Box>
             }
           />
-        ) : (
-          // The Issues view arrives with Task 11.
-          <Box width={tableWidth} height={tableAvailableHeight} />
+        </Box>
+        {view === 'issues' && (
+          <IssuesView
+            rows={issuesList}
+            isFocused={!optionsOpen && !textInputOpen && focusedPanel === 'table'}
+            width={tableWidth}
+            height={tableAvailableHeight}
+            onDrill={drillIntoIssue}
+          />
         )}
         {statsVisible && (
           <Sidebar ref={sidebarRef} stats={stats} isFocused={!textInputOpen && focusedPanel === 'sidebar'} availableHeight={tableAvailableHeight} />

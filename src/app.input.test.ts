@@ -4,7 +4,7 @@ import { render } from 'ink';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './app.js';
 import { Store } from './storage/store.js';
-import { makeSession, seedPages } from './test-support/pages.js';
+import { makeNewPage, makeSession, seedPages } from './test-support/pages.js';
 
 /** A TTY-like stdout that keeps the last frame Ink wrote. */
 class FakeStdout extends EventEmitter {
@@ -120,6 +120,79 @@ describe('App text input ownership', () => {
             stdin.write('\r');
             await tick();
             expect(stdout.lastFrame).toContain('filter: 2xx');
+        } finally {
+            app.unmount();
+        }
+    });
+});
+
+describe('App Issues view', () => {
+    let store: Store;
+    beforeEach(() => {
+        vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+        store = Store.open(':memory:');
+    });
+    afterEach(() => {
+        vi.restoreAllMocks();
+        store.close();
+    });
+
+    const renderApp = (id: number) => {
+        const stdout = new FakeStdout();
+        const stdin = new FakeStdin();
+        const app = render(React.createElement(App, { store, launch: { kind: 'open', id } }), {
+            stdout: stdout as unknown as NodeJS.WriteStream,
+            stdin: stdin as unknown as NodeJS.ReadStream,
+            debug: true,
+            exitOnCtrlC: false,
+            patchConsole: false,
+        });
+        const press = async (key: string) => {
+            stdin.write(key);
+            await tick();
+        };
+        return { stdout, app, press };
+    };
+
+    it('lists issues with the selected one explained, and Enter drills into the pages that have it', async () => {
+        const id = makeSession(store);
+        seedPages(store, id, 3);
+        store.pages.upsert(id, makeNewPage('https://e.com/gone', { statusCode: 404, fetchStatus: 'http-error' }));
+        const { stdout, app, press } = renderApp(id);
+        try {
+            await tick();
+            await press('2');
+            const frame = stdout.lastFrame;
+            expect(frame).toContain('4xx client error');
+            expect(frame).toContain('H1 missing');
+            expect(frame).toContain('Response codes');
+            // The first row (high priority) is selected: its description and fix are in the footer.
+            expect(frame).toContain('Fix: Restore the page');
+            await press('\u001b[B');
+            expect(stdout.lastFrame).not.toContain('Fix: Restore the page');
+            await press('\u001b[A');
+            await press('\r');
+            expect(stdout.lastFrame).toContain('filter: 4xx client error');
+            expect(stdout.lastFrame).toContain('Crawled Pages · 1 of 4 match');
+            expect(stdout.lastFrame).toContain('/gone');
+            // Page detail: Fields → Issues lists the page's issues with their detail.
+            await press('\r');
+            expect(stdout.lastFrame).toContain('Page Details');
+            await press('\t');
+            expect(stdout.lastFrame).toContain('4xx client error:');
+            expect(stdout.lastFrame).toContain('404');
+        } finally {
+            app.unmount();
+        }
+    });
+
+    it('says there is nothing to show when no page has an issue', async () => {
+        const id = makeSession(store);
+        const { stdout, app, press } = renderApp(id);
+        try {
+            await tick();
+            await press('2');
+            expect(stdout.lastFrame).toContain('No issues found (run a crawl, or press a to analyze)');
         } finally {
             app.unmount();
         }
