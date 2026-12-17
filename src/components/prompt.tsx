@@ -1,6 +1,45 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Box, Text, useInput, useStdout } from 'ink';
 import { validateUrl, normalizeUrl } from '../utils.js';
+import { gradientColor, splashLines, WORDMARK } from './splash.js';
+
+/** Splash animation step: the toad blinks for one step in BLINK_EVERY, and mumbles anew every MUMBLE_EVERY. */
+const SPLASH_STEP_MS = 200;
+const BLINK_EVERY = 20;
+const MUMBLE_EVERY = 15;
+
+/** The toad and its mumbles, then the wordmark shaded green to cyan. */
+const Splash: React.FC<{ animate: boolean }> = ({ animate }) => {
+  const [step, setStep] = useState(0);
+  useEffect(() => {
+    if (!animate) return;
+    const timer = setInterval(() => setStep((s) => s + 1), SPLASH_STEP_MS);
+    return () => clearInterval(timer);
+  }, [animate]);
+
+  const blink = step % BLINK_EVERY === BLINK_EVERY - 1;
+  const lines = splashLines(Math.floor(step / MUMBLE_EVERY), blink);
+  return (
+    <Box flexDirection="column" alignItems="center" marginBottom={1}>
+      {lines.map(([toad, words], i) => (
+        <Text key={i}>
+          <Text color="green">{toad}</Text>
+          <Text color="gray">{words}</Text>
+        </Text>
+      ))}
+      <Box flexDirection="column" marginTop={1}>
+        {WORDMARK.map((row, r) => (
+          <Text key={r}>
+            {[...row].map((ch, i) => (
+              <Text key={i} color={gradientColor(i, row.length)} bold>{ch}</Text>
+            ))}
+          </Text>
+        ))}
+      </Box>
+      <Text color="gray" dimColor>a quiet little SEO crawler</Text>
+    </Box>
+  );
+};
 
 interface PromptProps {
   onSubmit: (url: string) => void;
@@ -12,28 +51,6 @@ interface PromptProps {
   onValueChange?: (value: string) => void;
 }
 
-const SPLASH_ART = [
-  '                     \\  |  /                     ',
-  '                      \\ | /                      ',
-  '                     _ \\|/ _                     ',
-  '                q   (       )   p                ',
-  '                 \\  / .   . \\  /                 ',
-  '                  \\/    v    \\/                  ',
-  '                   \\  _____  /                   ',
-  '                    \\/     \\/                    ',
-  '                                                 ',
-  '     __  __                 _     _ _            ',
-  '    |  \\/  |_   _ _ __ ___ | |__ | (_)_ __       ',
-  '    | |\\/| | | | | \'_ ` _ \\| \'_ \\| | | \'_ \\      ',
-  '    | |  | | |_| | | | | | | |_) | | | | | |     ',
-  '    |_|  |_|\\__,_|_| |_| |_|_.__/|_|_|_| |_|     ',
-  '        _____                _                   ',
-  '       |_   _|__   __ _   __| |                  ',
-  '         | |/ _ \\ / _` | / _` |                  ',
-  '         | | (_) | (_| || (_| |                  ',
-  '         |_|\\___/ \\__,_| \\__,_|                  ',
-  '                                                 '
-];
 
 export const Prompt: React.FC<PromptProps> = ({ onSubmit, onOpenOptions, onOpenSessions, onQuit, initialValue = '', isActive = true, onValueChange }) => {
   const [value, setValue] = useState(initialValue);
@@ -41,7 +58,9 @@ export const Prompt: React.FC<PromptProps> = ({ onSubmit, onOpenOptions, onOpenS
   const { stdout } = useStdout();
   
   const termHeight = stdout?.rows || 24;
-  const showSplash = termHeight > 25;
+  const termWidth = stdout?.columns || 80;
+  // The splash needs about 15 rows above the prompt box and 56 columns.
+  const showSplash = termHeight >= 28 && termWidth >= 60;
 
   useInput((input, key) => {
     // Ctrl+O for Options and Esc for Quit MUST be before the ctrl/meta guard
@@ -98,11 +117,7 @@ export const Prompt: React.FC<PromptProps> = ({ onSubmit, onOpenOptions, onOpenS
   return (
     <Box width="100%" height="100%" flexDirection="column" alignItems="center" justifyContent="center">
       {showSplash && (
-        <Box flexDirection="column" alignItems="center" marginBottom={1}>
-          {SPLASH_ART.map((line, i) => (
-            <Text key={i} dimColor color="green">{line}</Text>
-          ))}
-        </Box>
+        <Splash animate={isActive} />
       )}
 
       <Box flexDirection="column" padding={1} borderStyle="round" borderColor="cyan">
