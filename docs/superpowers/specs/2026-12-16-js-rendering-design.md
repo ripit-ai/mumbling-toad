@@ -1,6 +1,6 @@
 # JavaScript rendering
 
-Full design (project). Draft 2026-12-16, revised after the builder check.
+Full design (project). Draft 2026-12-16, revised after the builder check and the user's browser-settings review.
 
 ## Intent
 
@@ -20,9 +20,13 @@ The current HTTP crawler stays the default. Both modes are kept and maintained.
   pause/resume and sessions.
 - **Goal:** a JavaScript redirect (the page script sends the browser to another URL) is recorded like a meta
   refresh, as its own redirect type, and followed under the same scope rules.
+- **Goal (user):** browser settings in their own section of a reorganised Options screen, with sections listed
+  in a left sidebar: rendering on/off, asset blocking, the render wait, screenshots, and the window size.
+- **Goal (user):** optional screenshots of each rendered page, of the window or the full page.
 - **Non-goal:** comparing raw and rendered HTML ("content only in rendered HTML" issues). Approach A keeps both,
   so this can come later.
-- **Non-goal:** screenshots, a visible browser window, browsers other than Chromium, per-page render settings.
+- **Non-goal:** a visible browser window, browsers other than Chromium, per-page render settings, device
+  emulation beyond window size and mobile mode (no device pixel ratio or per-device User-Agent).
 - **Non-goal:** sharing cookies between the HTTP fetch and the browser.
 - **Anti-goal:** a second crawl engine. The browser is a step inside the existing request handler, not a
   separate crawler with its own redirect, retry and scope handling.
@@ -51,14 +55,76 @@ status handling for a second engine. Rejected: it duplicates the engine (the ant
 
 ## Decisions
 
-### The option
+### The options
 
-- `CrawlOptions.renderJs: boolean`, default `false` in `DEFAULT_CRAWL_OPTIONS`. Saved sessions without it read
-  as `false` through the existing defaults merge.
-- Options screen field "JavaScript rendering", values "Off" / "On (headless Chromium)". ←/→ and Enter toggle it,
-  like Crawl scope.
-- Locked once a crawl starts: not editable on resume or restart (not in `RUNTIME_FIELDS`). *(User, 2026-12-16:
-  a crawl's settings are fixed when it starts.)*
+New and changed `CrawlOptions` keys, with their defaults in `DEFAULT_CRAWL_OPTIONS`. Saved sessions without them
+read the defaults through the existing defaults merge. All are locked once a crawl starts: not editable on
+resume or restart (not in `RUNTIME_FIELDS`). *(User, 2026-12-16: a crawl's settings are fixed when it starts.)*
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `renderJs` | boolean | `false` | Render HTML pages in headless Chromium. Already exists as a disabled placeholder. |
+| `blockAssets` | boolean | `false` | Abort image, media and font requests in the browser. *(User: default off, so everything loads.)* |
+| `renderWaitMs` | number | `5000` | After `load`, wait up to this long for the network to be idle. `0` reads the page at `load`. |
+| `screenshots` | `'off' \| 'viewport' \| 'full-page'` | `'off'` | Save a PNG of each rendered page. *(User: yes/no plus window/full page; one three-value field.)* |
+| `viewport` | `{ preset: ViewportPreset; width: number; height: number }` | Medium desktop | Browser window size. |
+
+Viewport presets *(sizes are my call; the user named the preset list)*:
+
+| `ViewportPreset` | Label | Size | Mobile mode |
+| --- | --- | --- | --- |
+| `large-desktop` | Large desktop | 1920×1080 | no |
+| `medium-desktop` | Medium desktop (default) | 1366×768 | no |
+| `small-desktop` | Small desktop / tablet | 1024×768 | no |
+| `large-mobile` | Large mobile | 414×896 | yes |
+| `small-mobile` | Small mobile | 360×640 | yes |
+| `custom` | Custom | user-entered, each side 200–4000 px | no |
+
+"Mobile mode" sets Playwright's `isMobile` and `hasTouch` on the browser context. Device scale factor stays 1
+for every preset. The User-Agent is always the crawl's User-Agent option. *(My calls.)*
+
+### The Options screen
+
+The Options screen is reorganised into sections listed in a left sidebar *(user)*. The sections and what they
+hold *(the split of today's fields is my call; the user asked for a Browser section)*:
+
+| Section | Fields |
+| --- | --- |
+| Crawl | Concurrency Limit, Request Delay, Max Pages, Crawl Depth |
+| Scope | Crawl scope, Include patterns, Exclude patterns |
+| Requests | User-Agent, Respect robots.txt, robots.txt User-Agent |
+| Browser | JavaScript rendering, Block images/media/fonts, Wait for network idle (ms), Screenshots, Window size |
+
+```
+╭────────────────────────────── Crawl Options ──────────────────────────────╮
+│                │                                                          │
+│   Crawl        │ > JavaScript rendering:        On (headless Chromium)    │
+│   Scope        │   Block images, media, fonts:  No                        │
+│   Requests     │   Wait for network idle (ms):  5000                      │
+│ ▸ Browser      │   Screenshots:                 Full page                 │
+│                │   Window size:                 Medium desktop 1366×768   │
+│                │                                                          │
+│                │   Each browser page uses about 100–300 MB of memory.     │
+│                │                                                          │
+├────────────────┴──────────────────────────────────────────────────────────┤
+│ Tab/Shift+Tab: section • ↑↓: field • Enter: edit/toggle • ←/→: change     │
+│ value • Esc: close & save                                                 │
+╰───────────────────────────────────────────────────────────────────────────╯
+```
+
+- Tab and Shift+Tab move between sections; the sidebar marks the current one. ↑/↓ move between the section's
+  fields. Enter edits a number or text field, or toggles a two-value field. ←/→ change toggles and step through
+  multi-value fields (Screenshots, Window size, User-Agent preset, Crawl scope). *(My call: Tab is free on this
+  screen, and ←/→ already change values.)*
+- Window size: ←/→ step through the presets. On Custom, Enter edits the size as `WIDTHxHEIGHT` (for example
+  `1440x900`); an invalid entry is refused with a message and the old value kept.
+- With rendering off, the other Browser fields are shown greyed out and can't be changed. Their values are kept.
+- The memory note shows in the Browser section when rendering is on. Concurrency is not clamped. *(My call: the
+  default concurrency of 5 is about 0.5–1.5 GB.)*
+- The runtime-only and read-only modes keep their notes and rules. Locked fields are greyed out in every
+  section.
+- Field logic (labels, value stepping, the custom size parser) lives in pure helpers next to `options-mode.ts`,
+  tested without rendering, as today.
 
 ### The flow (approach A)
 
@@ -76,9 +142,9 @@ status handling for a second engine. Rejected: it duplicates the engine (the ant
 ### The renderer (`src/crawler/renderer.ts`)
 
 - Uses the `playwright` package directly (a new regular dependency), not crawlee's browser pool.
-- One Chromium per crawl, launched headless when the crawl starts and closed when it stops, pauses for good,
-  finishes or aborts. One browser context with `ignoreHTTPSErrors: true` (as the HTTP crawler ignores TLS errors)
-  and the crawl's User-Agent.
+- One Chromium per crawl, launched headless when the crawl starts and closed when it stops, finishes or aborts.
+  One browser context with `ignoreHTTPSErrors: true` (as the HTTP crawler ignores TLS errors), the crawl's
+  User-Agent, and the viewport (size, and `isMobile`/`hasTouch` for mobile presets).
 - One new page per render, closed afterwards. The number of pages open at once is bounded by the crawler's
   concurrency, because each render runs inside a request handler.
 - Request interception (`page.route('**/*')`):
@@ -92,15 +158,34 @@ status handling for a second engine. Rejected: it duplicates the engine (the ant
     acts on) is aborted, and its URL is kept as the page's client-side redirect target. The first one wins.
     A navigation to the same URL, or one that changes only the `#fragment`, is ignored (a reload, not a
     redirect).
-  - Image, media and font requests are aborted. *(My call: they don't change the DOM and are most of the bytes.
-    Easy to reverse.)*
-  - Every other request (scripts, styles, XHR/fetch, frames) goes to the network unchanged, to any host.
-- Waiting: wait for `load`, then for the network to be idle for 500 ms, at most `RENDER_WAIT_MS` (5 000 ms) after
-  `load`. Then read `page.content()`. *(My call, matching Screaming Frog's 5 s AJAX timeout. Not configurable
-  for now.)*
-- Total render time is capped by the crawl's navigation timeout (30 s). The request handler timeout grows by the
-  same amount when rendering is on.
-- Result: `{ html: string; clientRedirect: string | null } | { error: string }`.
+  - With `blockAssets` on, image, media and font requests (Playwright resource types `image`, `media`, `font`)
+    are aborted. Off by default: everything loads.
+  - Every other request (scripts, styles, XHR/fetch, frames, and assets when not blocked) goes to the network
+    unchanged, to any host.
+- Waiting: wait for `load`, then for the network to be idle for 500 ms, at most `renderWaitMs` after `load`.
+  Then take the screenshot, if any, and read `page.content()`. Default 5 000 ms, matching Screaming Frog's AJAX
+  timeout.
+- The page load (to `load`) is capped by the crawl's navigation timeout (30 s). The request handler timeout grows
+  by 30 s plus `renderWaitMs` plus 30 s for the screenshot when rendering is on.
+- Result: `{ html: string; clientRedirect: string | null; screenshot: Buffer | null } | { error: string }`.
+
+### Screenshots
+
+- With `screenshots` set to `viewport` or `full-page`, each rendered page (the `html` branch, 4xx/5xx HTML
+  included) gets a PNG, taken after the wait: `page.screenshot({ fullPage })`.
+- Files, not database blobs *(user accepted my proposal)*: saved under a folder next to the crawl database,
+  `<database name without extension>.screenshots/<session id>/<sha1 of the canonical URL>.png` (for the default
+  database, `crawls.screenshots/3/ab12….png`). Written by the engine after the render, before the row is recorded.
+- The path, relative to the database's folder, is stored on the page row in a new nullable `screenshot_path`
+  column (a new schema migration). Rows without a screenshot have null.
+- Page detail shows the path, and a key opens the file in the system viewer (`xdg-open`, `open`, or `start`,
+  by platform; `wslview` first under WSL). A missing viewer shows a message with the path. *(My call: the key is
+  `v`, unused in page detail.)*
+- The CSV export gains a `screenshot` column with the absolute path. JSON includes it on each page.
+- A failed screenshot (a page too tall, a crash) does not fail the render: the row gets no path and a console
+  warning. A full-page screenshot is capped at 16 384 px tall, Chromium's own limit, by clipping.
+- Restart deletes the session's screenshot folder along with its rows. Deleting a session deletes it too.
+- The terminal never displays images: there is no inline preview.
 
 ### Client-side redirects
 
@@ -147,12 +232,10 @@ All *(my calls)*. The aim: a page that failed to render must never look like a p
 
 ### TUI and docs
 
-- Options field as above. The read-only Options view shows it.
-- When rendering is on, the Options screen shows a note under Concurrency Limit: "Each browser page uses about
-  100–300 MB of memory." Concurrency is not clamped. *(My call: the default is 5, which is about 0.5–1.5 GB.)*
-- README: setup (`pnpm exec playwright install chromium`), the option row, a "JavaScript rendering" section
-  (what is rendered, what is blocked, the 5 s wait, client-side redirects, memory and speed), and the new
-  redirect type in the CSV notes.
+- The Options screen as above. Page detail as in Screenshots.
+- README: setup (`pnpm exec playwright install chromium`), the new Options layout and keys, the Browser option
+  rows, a "JavaScript rendering" section (what is rendered, asset blocking, the wait, screenshots and where they
+  are saved, window sizes, client-side redirects, memory and speed), and the new CSV column and redirect type.
 - The roadmap's F34 is marked done.
 
 ### Packaging
@@ -166,7 +249,10 @@ All *(my calls)*. The aim: a page that failed to render must never look like a p
 - The renderer and the engine's rendering mode are tested against fixture sites with a real headless Chromium:
   a page that writes its title, headings and links with JavaScript; a script redirect; a meta refresh; a script
   that loads an asset from an unmapped host (allowed); a page that never goes idle (capped wait); a render
-  failure (retried, then a `render-error` row from the raw HTML); a browser crash (requeued, no row).
+  failure (retried, then a `render-error` row from the raw HTML); a browser crash (requeued, no row); asset
+  blocking on and off (an image request seen or not by the fixture server); a viewport screenshot and a
+  full-page screenshot (PNG written, path on the row, dimensions match the viewport or exceed it); a mobile
+  preset (`matchMedia` / `window.innerWidth` in the page reflects it); restart and delete removing screenshots.
 - These tests need Chromium installed. When it is missing they fail with the install command, not skip: a
   skipped test would hide a broken mode. *(My call.)*
 - Existing HTTP-mode tests stay unchanged and must still pass.
@@ -176,3 +262,5 @@ All *(my calls)*. The aim: a page that failed to render must never look like a p
 - Exact module boundaries inside the engine (a render step in the `html` branch is expected).
 - How the renderer is injected for tests (a tuning seam like `innerHttpClient`).
 - How to detect "Chromium missing" from Playwright's launch error.
+- The Options component's internal structure, as long as the field logic stays in tested pure helpers.
+- The schema migration's exact SQL.
