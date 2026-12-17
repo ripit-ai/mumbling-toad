@@ -1,0 +1,253 @@
+import type { Browser } from 'playwright';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { requireChromium } from '../test-support/chromium.js';
+import { startFixtureSite, type FixtureRoute, type FixtureSite } from '../test-support/fixture-site.js';
+import {
+    CHROMIUM_MISSING_MESSAGE,
+    MAX_SCREENSHOT_HEIGHT,
+    RenderError,
+    Renderer,
+    type RenderInput,
+    type RendererOptions,
+} from './renderer.js';
+import type { Viewport } from './types.js';
+
+const TIMEOUT = 30_000;
+const medium: Viewport = { preset: 'medium-desktop', width: 1366, height: 768 };
+const POLL_FOREVER = `<script>setInterval(() => fetch('/poll'), 100)</script>`;
+
+const cleanups: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+    while (cleanups.length) await cleanups.pop()!().catch(() => {});
+});
+
+async function site(routes: Record<string, FixtureRoute> = {}, host?: string): Promise<FixtureSite> {
+    const s = await startFixtureSite(routes, host);
+    cleanups.push(() => s.close());
+    return s;
+}
+
+async function launch(opts: Partial<RendererOptions> = {}): Promise<Renderer> {
+    const r = await Renderer.launch({
+        userAgent: 'TestAgent/1.0',
+        viewport: medium,
+        blockAssets: false,
+        renderWaitMs: 0,
+        screenshots: 'off',
+        ...opts,
+    });
+    cleanups.push(() => r.close());
+    return r;
+}
+
+function input(s: FixtureSite, body: string, extra: Partial<RenderInput> = {}): RenderInput {
+    return { url: `${s.url}/`, status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body, ...extra };
+}
+
+const paths = (s: FixtureSite) => s.requests.map((r) => r.path);
+
+function pngSize(buf: Buffer): { width: number; height: number } {
+    expect([...buf.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+}
+
+async function until(cond: () => boolean, ms = 10_000): Promise<void> {
+    const end = Date.now() + ms;
+    while (!cond()) {
+        if (Date.now() > end) throw new Error('condition not met in time');
+        await new Promise((r) => setTimeout(r, 25));
+    }
+}
+
+// Test-only access to the live browser, to simulate a crash.
+const browserOf = (r: Renderer) => (r as unknown as { running: { browser: Browser } }).running.browser;
+
+async function expectRenderError(p: Promise<unknown>, kind: RenderError['kind']): Promise<void> {
+    const err = await p.then(
+        () => null,
+        (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(RenderError);
+    expect((err as RenderError).kind).toBe(kind);
+}
+
+describe('Renderer', () => {
+    beforeAll(requireChromium);
+
+    it('renders JS content from the fetched body without refetching the document', { timeout: TIMEOUT }, async () => {
+        const s = await site();
+        const r = await launch();
+        const res = await r.render(
+            input(
+                s,
+                `<title>shell</title><body><script>document.title='Rendered';document.body.innerHTML='<h1>Hi</h1><a href="/x">x</a>'</script>`,
+            ),
+        );
+        expect(res.html).toContain('<title>Rendered</title>');
+        expect(res.html).toContain('<h1>Hi</h1>');
+        expect(res.html).toContain('href="/x"');
+        expect(res.clientRedirect).toBeNull();
+        expect(res.screenshot).toBeNull();
+        expect(paths(s)).not.toContain('/');
+    });
+
+    it('keeps a script redirect as clientRedirect without following it', { timeout: TIMEOUT }, async () => {
+        const s = await site({ '/next': { body: '<title>next</title>' } });
+        const r = await launch();
+        const res = await r.render(input(s, `<title>a</title><script>location.href='/next'</script>`));
+        expect(res.clientRedirect).toBe(`${s.url}/next`);
+        expect(paths(s)).not.toContain('/next');
+    });
+
+    it('ignores fragment changes and reloads', { timeout: TIMEOUT }, async () => {
+        const s = await site();
+        const r = await launch();
+        const hash = await r.render(input(s, `<title>a</title><script>location.hash='#a'</script>`));
+        expect(hash.clientRedirect).toBeNull();
+        const reload = await r.render(
+            input(s, `<title>a</title><script>if (!sessionStorage.x) { sessionStorage.x = 1; location.reload() }</script>`),
+        );
+        expect(reload.clientRedirect).toBeNull();
+    });
+
+    it('loads third-party assets from any host', { timeout: TIMEOUT }, async () => {
+        const s = await site();
+        const other = await site({ '/a.js': { headers: { 'content-type': 'text/javascript' }, body: '1' } }, '127.0.0.2');
+        const r = await launch();
+        await r.render(input(s, `<title>a</title><script src="${other.url}/a.js"></script>`));
+        expect(paths(other)).toContain('/a.js');
+    });
+
+    it('blocks images only when blockAssets is on', { timeout: TIMEOUT }, async () => {
+        const s = await site({ '/i.png': { headers: { 'content-type': 'image/png' }, body: '' } });
+        const body = `<title>a</title><img src="/i.png">`;
+        const allow = await launch({ blockAssets: false });
+        await allow.render(input(s, body));
+        expect(paths(s)).toContain('/i.png');
+        s.requests.length = 0;
+        const block = await launch({ blockAssets: true });
+        await block.render(input(s, body));
+        expect(paths(s)).not.toContain('/i.png');
+    });
+
+    it('caps the network-idle wait at renderWaitMs', { timeout: TIMEOUT }, async () => {
+        const s = await site({ '/poll': { body: '' } });
+        const capped = await launch({ renderWaitMs: 1000 });
+        const started = Date.now();
+        await capped.render(input(s, `<title>a</title>${POLL_FOREVER}`));
+        const elapsed = Date.now() - started;
+        expect(elapsed).toBeGreaterThanOrEqual(950);
+        expect(elapsed).toBeLessThan(1000 + 3000);
+
+        s.requests.length = 0;
+        const none = await launch({ renderWaitMs: 0 });
+        await none.render(input(s, `<title>a</title>${POLL_FOREVER}`));
+        expect(paths(s).filter((p) => p === '/poll').length).toBeLessThanOrEqual(2);
+    });
+
+    it('uses the viewport, mobile included', { timeout: TIMEOUT }, async () => {
+        const s = await site();
+        const body = `<meta name="viewport" content="width=device-width"><title>a</title><script>document.title=String(window.innerWidth)</script>`;
+        const mobile = await launch({ viewport: { preset: 'small-mobile', width: 360, height: 640 } });
+        expect((await mobile.render(input(s, body))).html).toContain('<title>360</title>');
+        const desktop = await launch({ viewport: medium });
+        expect((await desktop.render(input(s, body))).html).toContain('<title>1366</title>');
+    });
+
+    describe('screenshots', () => {
+        const tall = (px: number) => `<title>a</title><body style="margin:0"><div style="height:${px}px"></div></body>`;
+
+        it('takes a viewport screenshot', { timeout: TIMEOUT }, async () => {
+            const s = await site();
+            const r = await launch({ screenshots: 'viewport' });
+            const res = await r.render(input(s, tall(3000)));
+            expect(res.screenshotError).toBeNull();
+            expect(pngSize(res.screenshot!)).toEqual({ width: 1366, height: 768 });
+        });
+
+        it('takes a full-page screenshot', { timeout: TIMEOUT }, async () => {
+            const s = await site();
+            const r = await launch({ screenshots: 'full-page' });
+            const res = await r.render(input(s, tall(3000)));
+            expect(res.screenshotError).toBeNull();
+            expect(pngSize(res.screenshot!).height).toBe(3000);
+        });
+
+        it('takes none when off', { timeout: TIMEOUT }, async () => {
+            const s = await site();
+            const r = await launch({ screenshots: 'off' });
+            const res = await r.render(input(s, tall(3000)));
+            expect(res.screenshot).toBeNull();
+            expect(res.screenshotError).toBeNull();
+        });
+
+        it('clips a full-page screenshot of a very tall page at 16 384 px', { timeout: TIMEOUT }, async () => {
+            expect(MAX_SCREENSHOT_HEIGHT).toBe(16384);
+            const s = await site();
+            const r = await launch({ screenshots: 'full-page' });
+            const res = await r.render(input(s, tall(20_000)));
+            expect(res.screenshotError).toBeNull();
+            expect(pngSize(res.screenshot!).height).toBe(16384);
+        });
+    });
+
+    it('keeps accented characters of a page fetched as windows-1252', { timeout: TIMEOUT }, async () => {
+        const s = await site();
+        const r = await launch();
+        const res = await r.render(
+            input(s, '<title>Café</title>', { headers: { 'content-type': 'text/html; charset=windows-1252' } }),
+        );
+        expect(res.html).toContain('<title>Café</title>');
+    });
+
+    it('renders normally when the page script throws', { timeout: TIMEOUT }, async () => {
+        const s = await site();
+        const r = await launch();
+        const res = await r.render(
+            input(s, `<title>a</title><script>throw new Error('boom')</script><script>document.title='After'</script>`),
+        );
+        expect(res.html).toContain('<title>After</title>');
+    });
+
+    it('fails renders as crashes when the browser dies, relaunching once', { timeout: TIMEOUT }, async () => {
+        const s = await site({ '/poll': { body: '' } });
+        const r = await launch({ renderWaitMs: 10_000 });
+        const page = input(s, `<title>a</title>${POLL_FOREVER}`);
+
+        const crash = async () => {
+            s.requests.length = 0;
+            const p = r.render(page);
+            p.catch(() => {});
+            await until(() => paths(s).includes('/poll'));
+            await browserOf(r).close();
+            await expectRenderError(p, 'crash');
+        };
+
+        await crash();
+        expect(r.crashes).toBe(1);
+        const ok = await r.render(input(s, '<title>again</title>'));
+        expect(ok.html).toContain('<title>again</title>');
+
+        await crash();
+        expect(r.crashes).toBe(2);
+        await expectRenderError(r.render(input(s, '<title>x</title>')), 'crash');
+    });
+
+    it('fails a render in flight as closed when the renderer is closed', { timeout: TIMEOUT }, async () => {
+        const s = await site({ '/poll': { body: '' } });
+        const r = await launch({ renderWaitMs: 10_000 });
+        const p = r.render(input(s, `<title>a</title>${POLL_FOREVER}`));
+        p.catch(() => {});
+        await until(() => paths(s).includes('/poll'));
+        await r.close();
+        await expectRenderError(p, 'closed');
+        expect(r.crashes).toBe(0);
+    });
+
+    it('reports a missing Chromium with the install command', { timeout: TIMEOUT }, async () => {
+        await expect(launch({ executablePath: '/nonexistent/chrome' })).rejects.toThrow(
+            new Error(CHROMIUM_MISSING_MESSAGE),
+        );
+    });
+});
