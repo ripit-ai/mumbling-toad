@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NO_AUDIT_FIELDS, type CrawlOptions, type NewPage } from '../crawler/types.js';
 import { openDatabase } from './db.js';
+import type { SortKey } from './page-query.js';
 import { PageRepo } from './pages.js';
 import { SessionRepo } from './sessions.js';
 import { UrlRepo } from './urls.js';
@@ -224,6 +225,74 @@ describe('UrlRepo / PageRepo', () => {
         pages.clearSession(sid);
         pages.upsert(sid, page('https://e.com/z'));
         expect(seqs()).toEqual([1]);
+    });
+
+    it('filters by status class, no response, indexability and html, combined', () => {
+        pages.upsert(sid, page('https://e.com/ok'));
+        pages.upsert(sid, page('https://e.com/moved', { statusCode: 301, isIndexable: false, redirectUrl: 'https://e.com/ok' }));
+        pages.upsert(sid, page('https://e.com/gone', { statusCode: 404, isIndexable: false }));
+        pages.upsert(sid, page('https://e.com/down', { statusCode: 503, isIndexable: false }));
+        pages.upsert(
+            sid,
+            page('https://e.com/err', { statusCode: null, fetchStatus: 'network-error', contentType: '', isIndexable: false }),
+        );
+        pages.upsert(sid, page('https://e.com/a.pdf', { fetchStatus: 'non-html', contentType: 'application/pdf' }));
+        expect(pages.count(sid, { statusClass: '4xx' })).toBe(1);
+        expect(pages.count(sid, { statusClass: '5xx' })).toBe(1);
+        expect(pages.count(sid, { statusClass: '3xx' })).toBe(1);
+        expect(pages.count(sid, { statusClass: '2xx' })).toBe(2);
+        expect(pages.count(sid, { statusClass: 'none' })).toBe(1);
+        expect(pages.count(sid, { html: false })).toBe(1);
+        expect(pages.count(sid, { statusClass: '2xx', html: true })).toBe(1);
+        expect(pages.count(sid, { indexable: false })).toBe(4);
+        expect(pages.count(sid, { indexable: true })).toBe(2);
+        expect(pages.window(sid, 0, 10, { statusClass: 'none' }).map((p) => p.url)).toEqual(['https://e.com/err']);
+    });
+
+    it('searches url or title case-insensitively and matches % _ \\ literally', () => {
+        pages.upsert(sid, page('https://e.com/1', { title: '100% Cotton' }));
+        pages.upsert(sid, page('https://e.com/2', { title: 'a_b' }));
+        pages.upsert(sid, page('https://e.com/3', { title: 'C:\\dir' }));
+        pages.upsert(sid, page('https://e.com/4', { title: 'plain' }));
+        expect(pages.count(sid, { search: '%' })).toBe(1);
+        expect(pages.window(sid, 0, 10, { search: '%' }).map((p) => p.title)).toEqual(['100% Cotton']);
+        expect(pages.count(sid, { search: '_' })).toBe(1);
+        expect(pages.count(sid, { search: '\\' })).toBe(1);
+        expect(() => pages.count(sid, { search: "'" })).not.toThrow();
+        expect(pages.count(sid, { search: "'" })).toBe(0);
+        expect(pages.window(sid, 0, 10, { search: '"; DROP TABLE pages; --' })).toEqual([]);
+        expect(pages.count(sid, { search: 'COTTON' })).toBe(1);
+        expect(pages.count(sid, { search: 'e.com/3' })).toBe(1);
+        expect(pages.count(sid, { search: '  ' })).toBe(4);
+        expect(pages.count(sid, { search: '' })).toBe(4);
+    });
+
+    it('filters by issue id', () => {
+        pages.upsert(sid, page('https://e.com/a', { title: '' }));
+        pages.upsert(sid, page('https://e.com/b'));
+        expect(pages.count(sid, { issueId: 'title-missing' })).toBe(1);
+        expect(pages.window(sid, 0, 10, { issueId: 'title-missing' }).map((p) => p.url)).toEqual(['https://e.com/a']);
+    });
+
+    it('sorts with seq as a stable tiebreaker, both directions, and pages by row index', () => {
+        for (const [i, t] of ['b', 'a', 'b', 'c', 'a'].entries()) pages.upsert(sid, page(`https://e.com/${i}`, { title: t }));
+        expect(pages.window(sid, 0, 10, { sort: 'title' }).map((p) => p.seq)).toEqual([2, 5, 1, 3, 4]);
+        expect(pages.window(sid, 0, 10, { sort: 'title', dir: 'desc' }).map((p) => p.seq)).toEqual([4, 1, 3, 2, 5]);
+        expect(pages.window(sid, 2, 2, { sort: 'title' }).map((p) => p.seq)).toEqual([1, 3]);
+        expect(pages.window(sid, 0, 10, { sort: 'seq', dir: 'desc' }).map((p) => p.seq)).toEqual([5, 4, 3, 2, 1]);
+    });
+
+    it('rejects an unknown sort key', () => {
+        pages.upsert(sid, page('https://e.com/a'));
+        expect(() => pages.window(sid, 0, 1, { sort: 'x; DROP' as SortKey })).toThrow(/unknown sort key/);
+        expect(() => pages.window(sid, 0, 1, { sort: 'toString' as SortKey })).toThrow(/unknown sort key/);
+    });
+
+    it('iterates a filtered query across batches', () => {
+        for (let i = 1; i <= 12; i++) pages.upsert(sid, page(`https://e.com/${i}`, { statusCode: i % 2 === 0 ? 404 : 200 }));
+        const rows = [...pages.iterate(sid, 4, { statusClass: '4xx' })];
+        expect(rows).toHaveLength(6);
+        expect(rows.map((p) => p.seq)).toEqual([2, 4, 6, 8, 10, 12]);
     });
 
     it('window seeks by seq instead of scanning an OFFSET', () => {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { compareIssues, ISSUE_BY_ID, ISSUES } from '../analysis/issues/registry.js';
 import { makeNewPage, makeSession } from '../test-support/pages.js';
 import { Store } from './store.js';
 import { tmpFile } from './test-helpers.js';
@@ -103,6 +104,63 @@ describe('IssueRepo', () => {
         expect(rowsFor(store, sid, b).filter((r) => r.source === 'analysis')).toEqual([
             { issue_id: 'h1-duplicate', source: 'analysis', detail: '3 pages' },
         ]);
+        store.close();
+    });
+
+    it('counts issues per id, lists a page in compareIssues order, and iterates every row', () => {
+        const store = Store.open(tmpFile());
+        const sid = makeSession(store);
+        const a = 'https://e.com/a';
+        const b = 'https://e.com/b';
+        store.pages.upsert(sid, makeNewPage(a, { title: '' }));
+        store.pages.upsert(sid, makeNewPage(b, { title: '' }));
+        const aId = store.urls.idOf(sid, a)!;
+        store.db.exec('BEGIN');
+        store.issues.replaceAnalysis(sid, [
+            { urlId: aId, issueId: 'zz-unknown', detail: 'u' },
+            { urlId: aId, issueId: 'title-duplicate', detail: '2 pages' },
+        ]);
+        store.db.exec('COMMIT');
+
+        const counts = store.issues.counts(sid);
+        expect(counts.get('title-missing')).toBe(2);
+        expect(counts.get('title-duplicate')).toBe(1);
+        expect(counts.get('nope')).toBeUndefined();
+
+        const list = store.issues.forPage(sid, a);
+        const ids = list.map((r) => r.issueId);
+        expect(ids).toContain('title-missing');
+        expect(ids[ids.length - 1]).toBe('zz-unknown');
+        const defs = ids.slice(0, -1).map((id) => ISSUE_BY_ID.get(id)!);
+        for (let i = 1; i < defs.length; i++) expect(compareIssues(defs[i - 1]!, defs[i]!)).toBeLessThanOrEqual(0);
+        expect(list.find((r) => r.issueId === 'title-duplicate')?.detail).toBe('2 pages');
+        expect(store.issues.idsForUrl(sid, a)).toEqual(ids);
+        expect(store.issues.forPage(sid, 'https://e.com/nope')).toEqual([]);
+        expect(store.issues.idsForUrl(sid, 'https://e.com/nope')).toEqual([]);
+
+        const all = [...store.issues.iterateAll(sid, 2)];
+        const total = [...counts.values()].reduce((x, y) => x + y, 0);
+        expect(all).toHaveLength(total);
+        expect(all).toEqual(expect.arrayContaining([{ issueId: 'title-duplicate', url: a, detail: '2 pages' }]));
+        expect(all.filter((r) => r.issueId === 'title-missing').map((r) => r.url).sort()).toEqual([a, b]);
+        store.close();
+    });
+
+    it('forPage orders a high-priority issue before a low one', () => {
+        const store = Store.open(tmpFile());
+        const sid = makeSession(store);
+        const a = 'https://e.com/a';
+        store.pages.upsert(sid, makeNewPage(a));
+        const high = ISSUES.find((d) => d.priority === 'high')!;
+        const low = ISSUES.find((d) => d.priority === 'low')!;
+        store.db.exec('BEGIN');
+        store.issues.replaceAnalysis(sid, [
+            { urlId: store.urls.idOf(sid, a)!, issueId: low.id, detail: null },
+            { urlId: store.urls.idOf(sid, a)!, issueId: high.id, detail: null },
+        ]);
+        store.db.exec('COMMIT');
+        const ids = store.issues.idsForUrl(sid, a);
+        expect(ids.indexOf(high.id)).toBeLessThan(ids.indexOf(low.id));
         store.close();
     });
 });

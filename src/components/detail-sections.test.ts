@@ -14,6 +14,7 @@ const row = (over: Partial<LinkRow> = {}): LinkRow => ({
   nofollow: true,
   isInternal: false,
   position: 0,
+  fromStatus: null,
   ...over,
 });
 

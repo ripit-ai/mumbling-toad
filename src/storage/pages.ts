@@ -2,9 +2,16 @@ import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
 import type { FetchStatus, MixedContent, NewPage, PageData, RedirectType, SecurityHeaders, StoredDirectives } from '../crawler/types.js';
 import { runPageChecks } from '../analysis/issues/registry.js';
 import { IssueRepo } from './issues.js';
+import { buildOrderBy, buildWhere, isDefaultQuery, type PageQuery } from './page-query.js';
 import type { UrlRepo } from './urls.js';
 
 type Row = Record<string, SQLInputValue>;
+
+/** The joins every page read uses: `u` is the page's url, `f` its final url, `r` its redirect target. */
+const FROM = `FROM pages p
+JOIN urls u ON u.session_id = p.session_id AND u.id = p.url_id
+LEFT JOIN urls f ON f.session_id = p.session_id AND f.id = p.final_url_id
+LEFT JOIN urls r ON r.session_id = p.session_id AND r.id = p.redirect_url_id`;
 
 const SELECT = `
 SELECT p.seq, u.url AS url, f.url AS final_url, r.url AS redirect_url,
@@ -16,10 +23,7 @@ SELECT p.seq, u.url AS url, f.url AS final_url, r.url AS redirect_url,
        p.title_outside_head, p.meta_description_outside_head, p.canonical_outside_head,
        p.canonicals_json, p.canonical_header, p.directives_json, p.security_json, p.mixed_content_json,
        p.insecure_form_count, p.unsafe_blank_count, p.protocol_relative_count, p.link_score
-FROM pages p
-JOIN urls u ON u.session_id = p.session_id AND u.id = p.url_id
-LEFT JOIN urls f ON f.session_id = p.session_id AND f.id = p.final_url_id
-LEFT JOIN urls r ON r.session_id = p.session_id AND r.id = p.redirect_url_id`;
+${FROM}`;
 
 const WINDOW_SQL = `${SELECT} WHERE p.session_id = ? AND p.seq > ? ORDER BY p.seq LIMIT ?`;
 
@@ -221,8 +225,13 @@ export class PageRepo {
         return this.upsertPage(sessionId, page).inserted;
     }
 
-    count(sessionId: number): number {
-        return (this.db.prepare('SELECT COUNT(*) AS n FROM pages WHERE session_id = ?').get(sessionId) as { n: number }).n;
+    /** Pages matching `query` (all of the session's pages for the default query). */
+    count(sessionId: number, query: PageQuery = {}): number {
+        if (isDefaultQuery(query)) {
+            return (this.db.prepare('SELECT COUNT(*) AS n FROM pages WHERE session_id = ?').get(sessionId) as { n: number }).n;
+        }
+        const where = buildWhere(sessionId, query);
+        return (this.db.prepare(`SELECT COUNT(*) AS n ${FROM} WHERE ${where.sql}`).get(...where.params) as { n: number }).n;
     }
 
     countFetched(sessionId: number): number {
@@ -234,13 +243,24 @@ export class PageRepo {
     }
 
     /**
-     * One window of pages in seq order: rows `offset + 1 .. offset + limit`. Seqs are contiguous 1..N
-     * (see upsertPage), so this seeks on the (session_id, seq) index instead of skipping `offset` rows.
+     * One window of the pages matching `query`, by row index: rows `offset + 1 .. offset + limit`. For the
+     * default query (crawl order, no filter) seqs are contiguous 1..N (see upsertPage), so it seeks on the
+     * (session_id, seq) index instead of skipping `offset` rows. Any other query filters with `buildWhere`,
+     * sorts by its whitelisted sort column with seq as the tiebreak, and pages with LIMIT/OFFSET.
+     * Throws on a sort key outside SORT_SQL.
      */
-    window(sessionId: number, offset: number, limit: number): PageData[] {
+    window(sessionId: number, offset: number, limit: number, query: PageQuery = {}): PageData[] {
+        if (isDefaultQuery(query)) {
+            return this.db
+                .prepare(WINDOW_SQL)
+                .all(sessionId, offset, limit)
+                .map((r) => toPage(r as Row));
+        }
+        const orderBy = buildOrderBy(query);
+        const where = buildWhere(sessionId, query);
         return this.db
-            .prepare(WINDOW_SQL)
-            .all(sessionId, offset, limit)
+            .prepare(`${SELECT} WHERE ${where.sql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`)
+            .all(...where.params, limit, offset)
             .map((r) => toPage(r as Row));
     }
 
@@ -255,8 +275,18 @@ export class PageRepo {
         return r ? toPage(r as Row) : undefined;
     }
 
-    /** Stream all pages in seq order using keyset pagination. */
-    *iterate(sessionId: number, batchSize = 5000): Generator<PageData> {
+    /**
+     * Stream the pages matching `query` in its order: keyset pagination on seq for the default query,
+     * `window` OFFSET batches otherwise.
+     */
+    *iterate(sessionId: number, batchSize = 5000, query: PageQuery = {}): Generator<PageData> {
+        if (!isDefaultQuery(query)) {
+            for (let offset = 0; ; offset += batchSize) {
+                const rows = this.window(sessionId, offset, batchSize, query);
+                for (const p of rows) yield p;
+                if (rows.length < batchSize) return;
+            }
+        }
         let after = 0;
         for (;;) {
             const rows = this.db

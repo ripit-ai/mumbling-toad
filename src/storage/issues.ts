@@ -1,4 +1,5 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
+import { compareIssues, ISSUE_BY_ID } from '../analysis/issues/registry.js';
 import type { AnalysisHit, IssueHit } from '../analysis/issues/types.js';
 import type { UrlRepo } from './urls.js';
 
@@ -37,5 +38,61 @@ export class IssueRepo {
         this.db.prepare("DELETE FROM page_issues WHERE session_id = ? AND source = 'analysis'").run(sessionId);
         const { insert } = this.statements;
         for (const h of hits) insert.run(sessionId, h.urlId, h.issueId, 'analysis', h.detail);
+    }
+
+    /** How many pages have each issue id. Ids no page has are absent. */
+    counts(sessionId: number): Map<string, number> {
+        const rows = this.db
+            .prepare('SELECT issue_id, COUNT(*) AS n FROM page_issues WHERE session_id = ? GROUP BY issue_id')
+            .all(sessionId) as { issue_id: string; n: number }[];
+        return new Map(rows.map((r) => [r.issue_id, r.n]));
+    }
+
+    /** A page's issues ordered by `compareIssues`; ids missing from the registry come last, by id. */
+    forPage(sessionId: number, url: string): { issueId: string; detail: string | null }[] {
+        const urlId = this.urls.idOf(sessionId, url);
+        if (urlId === undefined) return [];
+        const rows = this.db
+            .prepare('SELECT issue_id, detail FROM page_issues WHERE session_id = ? AND url_id = ? ORDER BY issue_id')
+            .all(sessionId, urlId) as { issue_id: string; detail: string | null }[];
+        return rows
+            .map((r) => ({ issueId: r.issue_id, detail: r.detail }))
+            .sort((a, b) => {
+                const da = ISSUE_BY_ID.get(a.issueId);
+                const db = ISSUE_BY_ID.get(b.issueId);
+                if (da && db) return compareIssues(da, db);
+                if (da) return -1;
+                if (db) return 1;
+                return a.issueId < b.issueId ? -1 : a.issueId > b.issueId ? 1 : 0;
+            });
+    }
+
+    /** A page's issue ids, in `forPage` order. */
+    idsForUrl(sessionId: number, url: string): string[] {
+        return this.forPage(sessionId, url).map((r) => r.issueId);
+    }
+
+    /**
+     * Stream every issue row of the session with its page URL, in `page_issues` rowid order (keyset paged).
+     * NOT INDEXED forces a rowid range scan rather than a search of an index plus a sort per batch.
+     */
+    *iterateAll(sessionId: number, batchSize = 5000): Generator<{ issueId: string; url: string; detail: string | null }> {
+        const stmt = this.db.prepare(
+            `SELECT i.rowid AS rid, i.issue_id, u.url, i.detail FROM page_issues i NOT INDEXED
+             JOIN urls u ON u.session_id = i.session_id AND u.id = i.url_id
+             WHERE i.session_id = ? AND i.rowid > ? ORDER BY i.rowid LIMIT ?`,
+        );
+        let after = 0;
+        for (;;) {
+            const rows = stmt.all(sessionId, after, batchSize) as {
+                rid: number;
+                issue_id: string;
+                url: string;
+                detail: string | null;
+            }[];
+            for (const r of rows) yield { issueId: r.issue_id, url: r.url, detail: r.detail };
+            if (rows.length < batchSize) return;
+            after = rows[rows.length - 1]!.rid;
+        }
     }
 }
