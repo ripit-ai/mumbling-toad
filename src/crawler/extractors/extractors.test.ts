@@ -305,3 +305,55 @@ describe('meta refresh extractor', () => {
     expect(performance.now() - started).toBeLessThan(500);
   });
 });
+
+describe('audit extraction', () => {
+  it('counts titles, ignores svg titles, and flags a title outside head', () => {
+    const { fields } = analyze('<html><head><title> A </title></head><body><svg><title>icon</title></svg><title>B</title></body></html>');
+    expect(fields).toMatchObject({ title: 'A', titleCount: 2, titleOutsideHead: true });
+  });
+  it('reads descriptions case-insensitively with count and placement', () => {
+    const { fields } = analyze('<head><meta name="Description" content=" d1 "></head><body><meta name="description" content="d2"></body>');
+    expect(fields).toMatchObject({ metaDescription: 'd1', metaDescriptionCount: 2, metaDescriptionOutsideHead: true });
+  });
+  it('reads the first two H1s, the first H2, counts and the first heading level', () => {
+    const { fields } = analyze('<body><h3>x</h3><h1>One</h1><h2>Sub</h2><h1>Two</h1><h2>S2</h2></body>');
+    expect(fields).toMatchObject({ h1: 'One', h1Second: 'Two', h1Count: 2, h2: 'Sub', h2Count: 2, firstHeadingLevel: 3 });
+  });
+  it('lists every canonical in order, reads the Link header and flags one outside head', () => {
+    const { fields } = analyze('<head><link rel="canonical" href="/a"></head><body><link rel="Canonical" href="https://example.com/b"></body>',
+      { headers: { link: '<https://example.com/x,y>; rel="preload", </hdr>; rel="canonical"' } });
+    expect(fields).toMatchObject({ canonicals: ['/a', 'https://example.com/b'], canonicalHeader: 'https://example.com/hdr',
+      canonical: '/a', canonicalOutsideHead: true });
+  });
+  it('falls back to the header canonical, and survives a malformed Link header', () => {
+    expect(analyze('<p>x</p>', { headers: { link: '</only>; rel=canonical' } }).fields.canonical).toBe('https://example.com/only');
+    expect(analyze('<p>x</p>', { headers: { link: '<<<;;rel=' } }).fields.canonicalHeader).toBeNull();
+  });
+  it('stores the parsed directive set with bot buckets', () => {
+    const { fields } = analyze('<meta name="robots" content="noarchive"><meta name="googlebot" content="nosnippet">',
+      { headers: { 'x-robots-tag': 'bingbot: noindex' } });
+    expect(fields.metaRobots).toBe('noarchive');
+    expect(fields.directives).toMatchObject({ all: { noarchive: true }, googlebot: { nosnippet: true }, bingbot: { noindex: true } });
+  });
+  it('records security headers, mixed content, insecure forms, unsafe _blank and protocol-relative URLs', () => {
+    const imgs = Array.from({ length: 25 }, (_, i) => `<img src="http://cdn.test/${i}.png">`).join('');
+    const { fields } = analyze(`<body>${imgs}<script src="//cdn.test/a.js"></script>
+      <form action="http://e.test/post"></form><form action="/ok"></form><form action="http://[bad"></form>
+      <a href="https://other.test/" target="_BLANK">x</a><a href="https://other.test/" target="_blank" rel="noopener">y</a>
+      <a href="/same" target="_blank">z</a></body>`, { headers: { 'strict-transport-security': 'max-age=1', 'x-frame-options': 'DENY' } });
+    expect(fields.security).toEqual({ hsts: true, csp: false, xContentTypeOptions: false, xFrameOptions: true, referrerPolicy: false });
+    expect(fields.mixedContent!.count).toBe(25);
+    expect(fields.mixedContent!.urls).toHaveLength(20);
+    expect(fields).toMatchObject({ insecureFormCount: 1, unsafeBlankCount: 1, protocolRelativeCount: 1 });
+  });
+  it('counts no mixed content on an http page, and every form there is insecure', () => {
+    const { fields } = analyze('<img src="http://x/a.png"><form></form>', { url: 'http://example.com/' });
+    expect(fields).toMatchObject({ mixedContent: { count: 0, urls: [] }, insecureFormCount: 1 });
+  });
+  it('handles 10,000 insecure resources quickly', () => {
+    const html = '<body>' + '<img src="http://x/a.png">'.repeat(10_000) + '</body>';
+    const t = performance.now();
+    expect(analyze(html).fields.mixedContent!.count).toBe(10_000);
+    expect(performance.now() - t).toBeLessThan(3000);
+  });
+});
