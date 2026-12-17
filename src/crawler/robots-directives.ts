@@ -55,12 +55,11 @@ function readInto(
   touch: (set: DirectiveSet) => void,
   onPrefix?: (name: string) => void,
 ): void {
-  let pending: 'maxSnippet' | 'maxImagePreview' | 'maxVideoPreview' | null = null;
   let date: { target: DirectiveSet; parts: string[] } | null = null;
 
   for (const raw of text.toLowerCase().slice(0, MAX_INPUT_LENGTH).split(',')) {
     let part = raw.trim();
-    pending = null;
+    let pending: 'maxSnippet' | 'maxImagePreview' | 'maxVideoPreview' | null = null;
     // Only a leading `name:` can be a prefix. A date fragment such as `15:00:00` doesn't start with a
     // letter, and `https://` is a URL. Value and boolean directives take a colon but are not prefixes.
     const prefix = onPrefix ? /^([a-z][a-z0-9_-]*)\s*:(?!\/\/)/.exec(part) : null;
