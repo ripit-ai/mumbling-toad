@@ -109,3 +109,15 @@ export function renderJsLabel(on: boolean): string {
 }
 
 export const BROWSER_MEMORY_NOTE = 'Each browser page uses about 100–300 MB of memory.';
+
+/** Longest "Wait for network idle" value, in milliseconds. */
+export const MAX_RENDER_WAIT_MS = 60000;
+export const WAIT_ERROR = 'Wait must be a whole number, 0–60000';
+
+/** Parses the "Wait for network idle (ms)" field: a whole number from 0 to 60000. */
+export function parseRenderWait(text: string): { ok: true; value: number } | { ok: false; error: string } {
+  const trimmed = text.trim();
+  if (!/^\d+$/.test(trimmed)) return { ok: false, error: WAIT_ERROR };
+  const value = Number(trimmed);
+  return value > MAX_RENDER_WAIT_MS ? { ok: false, error: WAIT_ERROR } : { ok: true, value };
+}

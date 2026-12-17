@@ -5,8 +5,8 @@ import { cyclePreset } from '../crawler/user-agents.js';
 import { parseViewportSize, stepViewport, viewportLabel } from '../crawler/viewports.js';
 import { PatternListEditor } from './pattern-list-editor.js';
 import {
-  BROWSER_MEMORY_NOTE, OPTIONS_SECTIONS, crawlScopeLabel, displayOptionValue, fieldLocked, nextSection, renderJsLabel,
-  screenshotLabel, stepScreenshots, toggleCrawlScope, userAgentLabel, type OptionsMode, type OptionsSection,
+  BROWSER_MEMORY_NOTE, OPTIONS_SECTIONS, crawlScopeLabel, displayOptionValue, fieldLocked, nextSection, parseRenderWait,
+  renderJsLabel, screenshotLabel, stepScreenshots, toggleCrawlScope, userAgentLabel, type OptionsMode, type OptionsSection,
 } from './options-mode.js';
 
 interface OptionsProps {
@@ -46,9 +46,7 @@ const FIELDS: Record<keyof CrawlOptions, FieldConfig> = {
 
 const LABEL_WIDTH = 30;
 const SIDEBAR_WIDTH = 16;
-const MAX_WAIT_MS = 60000;
 const SIZE_ERROR = 'Size must be WIDTHxHEIGHT, 200–4000 px each';
-const WAIT_ERROR = 'Wait must be a whole number, 0–60000';
 
 export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mode = 'edit', note }) => {
   const [currentOptions, setCurrentOptions] = useState<CrawlOptions>({ ...options });
@@ -69,23 +67,31 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
     return () => clearTimeout(timer);
   }, [error]);
 
-  const commitEdit = (key: keyof CrawlOptions) => {
+  /** Applies the edit buffer to a field. Returns false (and shows an error) when the value is invalid. */
+  const commitEdit = (key: keyof CrawlOptions): boolean => {
     const type = FIELDS[key].type;
     if (type === 'viewport') {
       const size = parseViewportSize(editBuffer);
-      if (!size) return setError(SIZE_ERROR);
+      if (!size) {
+        setError(SIZE_ERROR);
+        return false;
+      }
       setCurrentOptions((prev) => ({ ...prev, viewport: { preset: 'custom', ...size } }));
     } else if (key === 'renderWaitMs') {
-      const text = editBuffer.trim();
-      const num = Number(text);
-      if (!/^\d+$/.test(text) || num > MAX_WAIT_MS) return setError(WAIT_ERROR);
-      setCurrentOptions((prev) => ({ ...prev, renderWaitMs: num }));
+      const parsed = parseRenderWait(editBuffer);
+      if (!parsed.ok) {
+        setError(parsed.error);
+        return false;
+      }
+      setCurrentOptions((prev) => ({ ...prev, renderWaitMs: parsed.value }));
     } else if (type === 'number') {
       const num = parseInt(editBuffer, 10);
       setCurrentOptions((prev) => ({ ...prev, [key]: isNaN(num) ? 0 : num }));
     } else {
       setCurrentOptions((prev) => ({ ...prev, [key]: editBuffer }));
     }
+    setError(null);
+    return true;
   };
 
   /** ←/→ on a multi-value field. */
@@ -115,7 +121,9 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
 
     if (isEditing) {
       if (key.escape || key.return) {
-        if (key.return && fieldKey) commitEdit(fieldKey);
+        // An invalid value keeps the field open with what was typed, so it can be corrected.
+        if (key.return && fieldKey && !commitEdit(fieldKey)) return;
+        if (key.escape) setError(null);
         setIsEditing(false);
         setEditBuffer('');
         return;
@@ -137,6 +145,7 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
     } else if (key.tab) {
       setSection((prev) => nextSection(prev, key.shift ? -1 : 1));
       setSelectedIndex(0);
+      setError(null);
     } else if (key.upArrow) {
       setSelectedIndex(prev => (prev > 0 ? prev - 1 : sectionKeys.length - 1));
     } else if (key.downArrow) {

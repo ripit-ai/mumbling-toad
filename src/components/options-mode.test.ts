@@ -4,7 +4,7 @@ import { UA_PRESETS } from '../constants.js';
 import {
   ALL_FIELDS, BROWSER_MEMORY_NOTE, OPTIONS_SECTIONS, crawlScopeLabel, displayOptionValue, editableFields, fieldLocked,
   maxPagesMessage, nextSection, renderJsLabel, runtimeOverrides, screenshotLabel, stepScreenshots, toggleCrawlScope,
-  userAgentLabel,
+  userAgentLabel, parseRenderWait, WAIT_ERROR,
 } from './options-mode.js';
 
 describe('editableFields', () => {
@@ -113,5 +113,19 @@ describe('browser labels', () => {
     expect(renderJsLabel(true)).toBe('On (headless Chromium)');
     expect(renderJsLabel(false)).toBe('Off');
     expect(BROWSER_MEMORY_NOTE).toBe('Each browser page uses about 100–300 MB of memory.');
+  });
+});
+
+describe('parseRenderWait', () => {
+  it('accepts whole numbers from 0 to 60000, trimming spaces', () => {
+    expect(parseRenderWait('0')).toEqual({ ok: true, value: 0 });
+    expect(parseRenderWait(' 1500 ')).toEqual({ ok: true, value: 1500 });
+    expect(parseRenderWait('60000')).toEqual({ ok: true, value: 60000 });
+  });
+
+  it('rejects empty, negative, fractional, non-numeric and too-large values with the wait error', () => {
+    for (const bad of ['', '  ', '-1', '1.5', 'abc', '1e3', '60001', '99999999999']) {
+      expect(parseRenderWait(bad)).toEqual({ ok: false, error: WAIT_ERROR });
+    }
   });
 });
