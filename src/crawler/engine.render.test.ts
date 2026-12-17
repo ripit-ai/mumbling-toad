@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Store } from '../storage/store.js';
+import { screenshotsRoot } from '../storage/paths.js';
 import { tmpFile } from '../storage/test-helpers.js';
 import { requireChromium } from '../test-support/chromium.js';
 import { startFixtureSite, type FixtureRoute, type FixtureSite } from '../test-support/fixture-site.js';
@@ -10,6 +11,7 @@ import { makeSession } from '../test-support/pages.js';
 import { CrawlEngine, type EngineCallbacks, type EngineTuning } from './engine.js';
 import {
     CHROMIUM_MISSING_MESSAGE,
+    CHROMIUM_SANDBOX_MESSAGE,
     RenderError,
     Renderer,
     type RenderInput,
@@ -95,6 +97,8 @@ describe('CrawlEngine with JavaScript rendering', () => {
         const hits = (path: string) => site.requests.filter((r) => r.path === path).length;
         return { site, sid, dbPath, rows, byPath, hits, errors, logs, session: s.sessions.get(sid)! };
     }
+
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
     const queueStates = (sid: number) =>
         store!.db.prepare('SELECT url, state FROM queue WHERE session_id = ? ORDER BY id').all(sid) as { url: string; state: string }[];
@@ -264,6 +268,66 @@ describe('CrawlEngine with JavaScript rendering', () => {
         expect(site.requests).toEqual([]);
     }, TIMEOUT);
 
+    it('does not start when Chromium cannot start its sandbox: stopped, unlocked, error shown', async () => {
+        const { site, sid, s } = await setUp({ '/': plain('home') });
+        const { cb, errors, logs } = callbacks();
+        await new CrawlEngine(s, sid, cb, {
+            rendererFactory: async () => {
+                throw new Error(CHROMIUM_SANDBOX_MESSAGE);
+            },
+        }).start('new');
+        expect(errors.map((e) => e.message)).toEqual([CHROMIUM_SANDBOX_MESSAGE]);
+        expect(logs).toContain(`ERROR ${CHROMIUM_SANDBOX_MESSAGE}`);
+        expect(s.sessions.get(sid)).toMatchObject({ status: 'stopped', ownerPid: null, heartbeatAt: null });
+        expect(s.pages.count(sid)).toBe(0);
+        expect(site.requests).toEqual([]);
+        expect(cb.onCrawlComplete).toHaveBeenCalledTimes(1);
+    }, TIMEOUT);
+
+    it('records the page without a screenshot, with a warning, when the screenshot failed', async () => {
+        const fake = fakeRenderer(async (input) => ({ html: input.body, clientRedirect: null, screenshot: null, screenshotError: 'Timeout 30000ms exceeded' }));
+        const { byPath, logs } = await crawl({ '/': plain('home') }, { screenshots: 'viewport' }, { rendererFactory: async () => fake });
+        expect(byPath.get('/')).toMatchObject({ fetchStatus: 'ok', title: 'home', screenshotPath: null });
+        expect(logs.filter((l) => l.startsWith('WARNING screenshot failed for ') && l.endsWith(': Timeout 30000ms exceeded'))).toHaveLength(1);
+    }, TIMEOUT);
+
+    it('records the page without a screenshot, with a warning, when the screenshot cannot be written', async () => {
+        const { sid, dbPath, s } = await setUp({ '/': plain('home') }, { screenshots: 'viewport' });
+        // A file where the session's screenshot folder should be: mkdir fails.
+        mkdirSync(screenshotsRoot(dbPath), { recursive: true });
+        writeFileSync(join(screenshotsRoot(dbPath), String(sid)), 'not a folder');
+        const fake = fakeRenderer(async (input) => ({ html: input.body, clientRedirect: null, screenshot: Buffer.from('png'), screenshotError: null }));
+        const { cb, logs } = callbacks();
+        await new CrawlEngine(s, sid, cb, { rendererFactory: async () => fake }).start('new');
+        expect(s.pages.window(sid, 0, 10)).toEqual([expect.objectContaining({ fetchStatus: 'ok', title: 'home', screenshotPath: null })]);
+        expect(logs.filter((l) => l.startsWith('WARNING could not save the screenshot of '))).toHaveLength(1);
+    }, TIMEOUT);
+
+    it('does not record a render that finishes as stop() closes the browser; the request stays to crawl', async () => {
+        const { sid, s } = await setUp({ '/': plain('home') });
+        let release!: () => void;
+        const closing = new Promise<void>((resolve) => (release = resolve));
+        const fake = fakeRenderer(async (input) => {
+            await closing;
+            return { html: input.body, clientRedirect: null, screenshot: null, screenshotError: null };
+        });
+        // The render completes, successfully, only once the engine closes the browser.
+        fake.close = vi.fn(async () => release());
+        const { cb } = callbacks();
+        const engine = new CrawlEngine(s, sid, cb, { rendererFactory: async () => fake });
+        const run = engine.start('new');
+        while (fake.render.mock.calls.length === 0) await sleep(5);
+        await engine.stop();
+        await run;
+        await sleep(200);
+        // Anything the handler buffered after teardown would be written when the store closes.
+        s.buffer.flush();
+        expect(fake.close).toHaveBeenCalledTimes(1);
+        expect(s.pages.count(sid)).toBe(0);
+        expect(s.sessions.get(sid)!.stats).toMatchObject({ pagesCrawled: 0 });
+        expect(['pending', 'in-progress']).toContain(queueStates(sid)[0]!.state);
+    }, TIMEOUT);
+
     /** A renderer factory that resolves only when `launched()` is called, as a slow Chromium start would. */
     function slowLaunch() {
         let launched!: () => void;
@@ -278,8 +342,6 @@ describe('CrawlEngine with JavaScript rendering', () => {
         };
         return { factory, launched, called: () => calls > 0 };
     }
-
-    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
     it('a pause while Chromium launches holds the crawl: nothing is fetched and a 429 is not retried in a loop', async () => {
         const { site, sid, s } = await setUp({

@@ -222,6 +222,8 @@ All *(my calls)*. The aim: a page that failed to render must never look like a p
     usual;
   - with `errorMessage` `render failed: <reason>`, and a warning in the console panel;
   - not indexable, with a new indexability reason "render failed".
+  This holds for a 4xx/5xx HTML page too: if its render fails, its row is `'render-error'` (not
+  `'http-error'`), and its `statusCode` keeps the real status.
   A restart re-crawls such rows. Resume does not (as for every other recorded row).
 - **Chromium missing or fails to launch:** the crawl does not start. The session is left `stopped` (resumable),
   and the error names the fix: `Chromium is not installed: run "pnpm exec playwright install chromium"`.
@@ -234,7 +236,8 @@ All *(my calls)*. The aim: a page that failed to render must never look like a p
 
 - Pause stops new renders the same way it stops new fetches. In-flight renders finish.
 - Stop and abort close the browser. A render cut short by the close is not recorded, and its request goes back
-  to the queue like any other request in flight.
+  to the queue like any other request in flight. So is a render that completes just as the browser closes:
+  nothing is recorded once the engine has stopped.
 - Resume and restart launch a new browser when the session has `renderJs` on.
 
 ### Robots.txt and scope

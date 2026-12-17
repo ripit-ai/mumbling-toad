@@ -24,7 +24,16 @@ import { createScope, isInternal, passesPatterns, redirectFollow, type Scope } f
 import {
   ManualRedirectHttpClient, ORIGINAL_CONTENT_TYPE_HEADER, originalContentType, type IHttpClient,
 } from './http-client.js';
-import { RenderError, Renderer, type RenderResult, type RendererLike, type RendererOptions } from './renderer.js';
+import {
+  CONTEXT_CLOSE_TIMEOUT_MS,
+  DEFAULT_NAVIGATION_TIMEOUT_MS,
+  DEFAULT_POST_LOAD_GRACE_MS,
+  RenderError,
+  Renderer,
+  type RenderResult,
+  type RendererLike,
+  type RendererOptions,
+} from './renderer.js';
 import { decideResponse, MAX_RETRY_AFTER_MS } from './handle-response.js';
 import { canonicalizeUrl, normalizeUrl, resolveHttpUrl } from '../utils.js';
 import { HEARTBEAT_INTERVAL_MS } from '../storage/sessions.js';
@@ -70,9 +79,8 @@ const IGNORED_HTTP_ERROR_STATUS_CODES = [429, ...Array.from({ length: 100 }, (_,
 const REDIRECT_TYPES = new Set(['301', '302', '303', '307', '308']);
 /** Session options that keep the crawl's one session (and its cookies) for the whole run. */
 const KEEP_SESSION = { maxErrorScore: Infinity, maxUsageCount: Infinity, maxAgeSecs: 10 * 365 * 24 * 3600 };
-/** Extra handler time for a render: page load (30 s) and the renderer's post-load grace (30 s), plus the wait. */
-const RENDER_NAVIGATION_SECS = 30;
-const RENDER_GRACE_SECS = 30;
+/** Extra handler time for a render, plus the wait: the renderer's page load, post-load grace and context close. */
+const RENDER_BUDGET_SECS = (DEFAULT_NAVIGATION_TIMEOUT_MS + DEFAULT_POST_LOAD_GRACE_MS + CONTEXT_CLOSE_TIMEOUT_MS) / 1000;
 const CRASHED_TWICE_MESSAGE = 'Chromium crashed twice; the crawl was stopped';
 
 type Context = CheerioCrawlingContext;
@@ -326,7 +334,7 @@ export class CrawlEngine {
 
     const timeoutSecs = this.tuning.requestHandlerTimeoutSecs ?? 30;
     const renderSecs = this.options.renderJs
-      ? RENDER_NAVIGATION_SECS + this.options.renderWaitMs / 1000 + RENDER_GRACE_SECS
+      ? RENDER_BUDGET_SECS + this.options.renderWaitMs / 1000
       : 0;
     this.crawler = new CheerioCrawler({
       requestManager: rm,
@@ -683,6 +691,8 @@ export class CrawlEngine {
           : scriptRedirect
             ? { url: scriptRedirect, type: 'javascript' }
             : null;
+        // A failed render is 'render-error' whatever the status: a 4xx/5xx page whose render failed keeps its
+        // real statusCode but is counted as a render error, not an HTTP error (spec: Failures).
         const fetchStatus = renderFailure !== null ? 'render-error' : decision.status >= 400 ? 'http-error' : 'ok';
         const { isIndexable, reasons } = deriveIndexability({ fields, statusCode: decision.status, fetchStatus, finalUrl: url });
         const follow = redirect ? this.admitRedirect(context, redirect.url) : false;
@@ -695,6 +705,8 @@ export class CrawlEngine {
           this.callbacks.onLogMessage?.('WARNING', `render failed for ${request.url}: ${renderFailure}`);
         }
         const screenshotPath = rendered ? await this.saveScreenshot(url, rendered) : null;
+        // Stopped while the screenshot was written: record nothing (see renderPage).
+        if (!this.isRunning) await this.putBackStopped(request, 'stopped while saving the screenshot');
         this.recordPage({
           ...base,
           ...fields,
@@ -723,7 +735,9 @@ export class CrawlEngine {
   /**
    * Render the fetched page. A page error is retried (thrown) until the last attempt, whose raw HTML is then
    * recorded as a render error. A crash or our own close puts the request back without using a retry;
-   * a second crash stops the crawl.
+   * a second crash stops the crawl. A render that completes after the engine stopped (e.g. as stop()
+   * closes the browser) is treated like one cut short by the close: nothing is recorded after teardown,
+   * and the request is crawled again on resume.
    */
   private async renderPage(context: Context): Promise<RenderOutcome> {
     const { request, response } = context;
@@ -732,7 +746,11 @@ export class CrawlEngine {
       if (name !== ORIGINAL_CONTENT_TYPE_HEADER) headers[name] = value;
     });
     const attempt = this.renderer!.render({ url: request.url, status: response.status, headers, body: String(context.body) })
-      .then((result): RenderOutcome => ({ result }), (err: unknown) => this.renderFailed(context, err));
+      .then(
+        (result): RenderOutcome | Promise<RenderOutcome> =>
+          this.isRunning ? { result } : this.renderFailed(context, new RenderError('closed', 'renderer closed')),
+        (err: unknown) => this.renderFailed(context, err),
+      );
     this.renders.add(attempt);
     try {
       return await attempt;
@@ -746,10 +764,8 @@ export class CrawlEngine {
     const { request } = context;
     const message = err instanceof Error ? err.message : String(err);
     if (err instanceof RenderError && err.kind !== 'page') {
-      if (!this.isRunning) {
-        // Stopping: the queue is about to be detached, so put the request back now.
-        await this.requestManager?.reclaimRequest(request);
-      } else if (this.renderer && this.renderer.crashes >= 2) {
+      if (!this.isRunning) await this.putBackStopped(request, `render cut short (${err.kind}): ${message}`);
+      if (this.renderer && this.renderer.crashes >= 2) {
         this.callbacks.onLogMessage?.('ERROR', CRASHED_TWICE_MESSAGE);
         this.callbacks.onCrawlError(new Error(CRASHED_TWICE_MESSAGE));
         void this.end('stopped');
@@ -758,6 +774,16 @@ export class CrawlEngine {
     }
     if (request.retryCount < this.maxRetries) throw err;
     return { failure: message };
+  }
+
+  /**
+   * The engine stopped while this request was in flight: put it back (before the queue is detached, if it
+   * still is attached) and throw, so nothing is recorded and crawlee doesn't mark it handled. A request
+   * the detached queue no longer takes stays `in-progress` and is reset to pending on resume.
+   */
+  private async putBackStopped(request: Context['request'], reason: string): Promise<never> {
+    await this.requestManager?.reclaimRequest(request);
+    throw new RequestThrottledError(reason);
   }
 
   /** Write a render's screenshot next to the database; its db-relative path, or null (with a warning). */

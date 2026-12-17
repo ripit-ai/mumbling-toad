@@ -315,7 +315,7 @@ If the page's script sends the browser to another URL, the row is recorded as a 
 
 ### Render failures
 
-A page that fails to render (an error or a timeout) is retried like a 5xx. If it keeps failing, its row gets fetch status `render-error`, counted as an error, with `errorMessage` `render failed: <reason>`, indexability reason `render failed`, and its fields and links taken from the raw HTML, so it never looks like a page that rendered empty. Restart crawls it again. If Chromium crashes, the pages it was rendering go back on the queue; it is relaunched once, and a second crash stops the crawl with the session resumable.
+A page that fails to render (an error or a timeout) is retried like a 5xx. If it keeps failing, its row gets fetch status `render-error`, counted as an error, with `errorMessage` `render failed: <reason>`, indexability reason `render failed`, and its fields and links taken from the raw HTML, so it never looks like a page that rendered empty. This applies to a 4xx/5xx HTML page too: if its render fails it is `render-error` rather than `http-error`, and its status code column still shows the real status. Restart crawls it again. If Chromium crashes, the pages it was rendering go back on the queue; it is relaunched once, and a second crash stops the crawl with the session resumable.
 
 ### Memory and speed
 
