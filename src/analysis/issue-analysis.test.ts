@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NO_AUDIT_FIELDS, type NewPage } from '../crawler/types.js';
 import type { LinkInput } from '../storage/links.js';
 import { Store } from '../storage/store.js';
@@ -6,8 +6,9 @@ import { tmpFile } from '../storage/test-helpers.js';
 import { makeNewPage, makeSession } from '../test-support/pages.js';
 import type { AnalysisContext } from './index.js';
 import { inlinkCounts } from './inlink-counts.js';
-import { assertAnalysisScope, issuesAnalysis } from './issue-analysis.js';
+import { assertAnalysisScope, issuesAnalysis, writeAnalysisHits } from './issue-analysis.js';
 import { runPageChecks } from './issues/registry.js';
+import type { AnalysisHit } from './issues/types.js';
 import { redirectChains } from './redirect-chains.js';
 
 const E = 'https://e.com';
@@ -27,6 +28,7 @@ describe('issues analysis', () => {
     });
 
     afterEach(() => {
+        vi.restoreAllMocks();
         store.close();
     });
 
@@ -225,6 +227,48 @@ describe('issues analysis', () => {
         expect(first.length).toBeGreaterThan(0);
         await run();
         expect(allRows()).toEqual(first);
+    });
+
+    it('writes analysis hits in transactions of at most 5,000 rows, each lock-checked, yielding between them', async () => {
+        const hitsOf = (issueId: string): AnalysisHit[] =>
+            Array.from({ length: 12_000 }, (_, i) => ({ urlId: i + 1, issueId, detail: '2 pages' }));
+        const analysisRows = () =>
+            (store.db.prepare("SELECT COUNT(*) AS n FROM page_issues WHERE session_id = ? AND source = 'analysis'").get(sid) as { n: number }).n;
+        await writeAnalysisHits(store, sid, hitsOf('title-duplicate'));
+        // An analysis row of an id the registry no longer knows is replaced too.
+        store.db
+            .prepare("INSERT INTO page_issues (session_id, url_id, issue_id, source, detail) VALUES (?, 1, 'zz-retired', 'analysis', NULL)")
+            .run(sid);
+
+        // The analysis rows at each commit, and how often the session lock was checked.
+        const atCommit: number[] = [];
+        const exec = store.db.exec.bind(store.db);
+        vi.spyOn(store.db, 'exec').mockImplementation((sql: string) => {
+            if (sql === 'COMMIT') atCommit.push(analysisRows());
+            return exec(sql);
+        });
+        const lockChecks = vi.spyOn(store.sessions, 'lockedBy');
+        let seenMidWrite: number | undefined;
+        setImmediate(() => {
+            seenMidWrite = analysisRows();
+        });
+
+        await writeAnalysisHits(store, sid, hitsOf('h1-duplicate'));
+
+        // Re-replacing 12,001 rows with 12,000: chunked deletes, then chunked inserts.
+        expect(atCommit.length).toBeGreaterThanOrEqual(6);
+        let before = 12_001;
+        for (const n of atCommit) {
+            expect(Math.abs(n - before)).toBeLessThanOrEqual(5000);
+            before = n;
+        }
+        expect(lockChecks).toHaveBeenCalledTimes(atCommit.length);
+        // The event loop ran between chunks.
+        expect(seenMidWrite).toBeGreaterThan(0);
+        expect(seenMidWrite).toBeLessThan(12_001);
+        expect(
+            store.db.prepare("SELECT issue_id, COUNT(*) AS n FROM page_issues WHERE session_id = ? AND source = 'analysis' GROUP BY issue_id").all(sid),
+        ).toEqual([{ issue_id: 'h1-duplicate', n: 12_000 }]);
     });
 
     it('works on an upgraded old session with null audit columns', async () => {

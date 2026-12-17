@@ -2,10 +2,13 @@ import type { Analysis } from './index.js';
 import { architectureHits, canonicalHits, duplicateHits, linkHits, redirectHits } from './issues/cross-page.js';
 import { ISSUE_BY_ID, runPageChecks } from './issues/registry.js';
 import type { AnalysisHit } from './issues/types.js';
+import type { Store } from '../storage/store.js';
 import { analysisTransaction, yieldToEventLoop } from './transaction.js';
 
-/** Page rows re-checked per transaction before yielding to the event loop. */
-const BATCH_SIZE = 5000;
+/** Page rows re-checked per transaction before yielding to the event loop (about 55 ms at 100k pages). */
+const BATCH_SIZE = 1000;
+/** Analysis rows deleted or inserted per transaction before yielding to the event loop. */
+const WRITE_CHUNK = 5000;
 /** Progress when the page re-check is done, and when the producers are. */
 const PAGES_DONE = 50;
 const PRODUCERS_DONE = 90;
@@ -22,6 +25,25 @@ export function assertAnalysisScope(hits: readonly AnalysisHit[]): void {
         if (ISSUE_BY_ID.get(h.issueId)?.scope !== 'analysis') {
             throw new Error(`Not an analysis-scope issue: ${h.issueId}`);
         }
+    }
+}
+
+/**
+ * Replace the session's analysis rows with `hits`: delete the old rows, then insert the new ones, each in
+ * transactions of at most WRITE_CHUNK rows (each re-checking the session lock), yielding between them. Until
+ * it finishes, the Issues view can count a partial set; a run cut short is made whole by the next analysis.
+ */
+export async function writeAnalysisHits(store: Store, sessionId: number, hits: readonly AnalysisHit[]): Promise<void> {
+    const ids = store.issues.analysisIssueIds(sessionId);
+    for (let deleted = WRITE_CHUNK; deleted === WRITE_CHUNK; ) {
+        analysisTransaction(store, sessionId, () => {
+            deleted = store.issues.deleteAnalysisChunk(sessionId, ids, WRITE_CHUNK);
+        });
+        await yieldToEventLoop();
+    }
+    for (let i = 0; i < hits.length; i += WRITE_CHUNK) {
+        analysisTransaction(store, sessionId, () => store.issues.insertAnalysis(sessionId, hits.slice(i, i + WRITE_CHUNK)));
+        await yieldToEventLoop();
     }
 }
 
@@ -59,7 +81,7 @@ export const issuesAnalysis: Analysis = {
         }
         assertAnalysisScope(hits);
 
-        analysisTransaction(store, sessionId, () => store.issues.replaceAnalysis(sessionId, hits));
+        await writeAnalysisHits(store, sessionId, hits);
         progress(100);
     },
 };

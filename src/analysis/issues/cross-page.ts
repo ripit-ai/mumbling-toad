@@ -9,8 +9,8 @@ import { yieldToEventLoop } from '../transaction.js';
 import { normalizeText } from './pixel-width.js';
 import { countOf, type AnalysisHit } from './types.js';
 
-/** Rows read per batch before yielding to the event loop. */
-const BATCH_SIZE = 5000;
+/** Rows read per batch before yielding to the event loop (a batch stays near 60 ms at 100k pages). */
+const BATCH_SIZE = 1000;
 
 type Row = Record<string, SQLInputValue>;
 
@@ -75,7 +75,9 @@ export async function duplicateHits(store: Store, sessionId: number): Promise<An
 
 /**
  * Crawled pages with internal hyperlinks to broken (4xx/5xx) or redirecting (3xx) URLs, with the count
- * of distinct such targets.
+ * of distinct such targets. The plan is pinned: left to itself, SQLite drives from `links` by session
+ * and reads every edge of the session for each batch (about 270 ms at 1M edges). CROSS JOIN keeps the
+ * join order and INDEXED BY reads just the batch's seq range of source pages, then their edges.
  */
 export async function linkHits(store: Store, sessionId: number): Promise<AnalysisHit[]> {
     const hits: AnalysisHit[] = [];
@@ -85,10 +87,11 @@ export async function linkHits(store: Store, sessionId: number): Promise<Analysi
         `SELECT s.url_id,
                 COUNT(DISTINCT CASE WHEN t.status_code >= 400 THEN l.to_url_id END) AS broken,
                 COUNT(DISTINCT CASE WHEN t.status_code BETWEEN 300 AND 399 THEN l.to_url_id END) AS redirecting
-         FROM pages s
-         JOIN links l ON l.session_id = s.session_id AND l.from_url_id = s.url_id
-         JOIN pages t ON t.session_id = l.session_id AND t.url_id = l.to_url_id
+         FROM pages s INDEXED BY pages_session_seq
+         CROSS JOIN links l ON l.session_id = s.session_id AND l.from_url_id = s.url_id
+         CROSS JOIN pages t ON t.session_id = l.session_id AND t.url_id = l.to_url_id
          WHERE s.session_id = ? AND s.seq > ? AND s.seq <= ? AND l.type = 'hyperlink' AND l.is_internal = 1
+           AND t.status_code >= 300
          GROUP BY s.url_id
          HAVING broken > 0 OR redirecting > 0
          ORDER BY s.seq`,

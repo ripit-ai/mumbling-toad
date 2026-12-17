@@ -1,5 +1,5 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
-import { compareIssues, ISSUE_BY_ID } from '../analysis/issues/registry.js';
+import { compareIssues, ISSUE_BY_ID, ISSUES } from '../analysis/issues/registry.js';
 import type { AnalysisHit, IssueHit } from '../analysis/issues/types.js';
 import type { UrlRepo } from './urls.js';
 
@@ -11,6 +11,7 @@ export class IssueRepo {
     private stmts?: { deletePage: StatementSync; insert: StatementSync };
     /** forPage's statement, prepared on first use: an export calls forPage for every page. */
     private forPageStmt?: StatementSync;
+    private deleteAnalysisStmt?: StatementSync;
 
     constructor(
         private readonly db: DatabaseSync,
@@ -34,10 +35,52 @@ export class IssueRepo {
         for (const h of hits) insert.run(sessionId, urlId, h.issueId, 'page', h.detail);
     }
 
-    /** Replace every analysis-scope issue of the session, inside a transaction the caller has open. */
+    /**
+     * Replace every analysis-scope issue of the session at once, inside a transaction the caller has open.
+     * The issues analysis writes in chunks instead (`analysisIssueIds`, `deleteAnalysisChunk`, `insertAnalysis`).
+     */
     replaceAnalysis(sessionId: number, hits: AnalysisHit[]): void {
         if (!this.db.isTransaction) throw new Error('replaceAnalysis needs an open transaction');
         this.db.prepare("DELETE FROM page_issues WHERE session_id = ? AND source = 'analysis'").run(sessionId);
+        this.insertAnalysis(sessionId, hits);
+    }
+
+    /**
+     * The issue ids the session's analysis rows can have: every analysis-scope id of the registry, and any id
+     * of the session the registry doesn't know (written by another version). Read through the issue index.
+     */
+    analysisIssueIds(sessionId: number): string[] {
+        const ids = ISSUES.filter((d) => d.scope === 'analysis').map((d) => d.id);
+        const stored = this.db.prepare('SELECT DISTINCT issue_id FROM page_issues WHERE session_id = ?').all(sessionId) as {
+            issue_id: string;
+        }[];
+        for (const { issue_id } of stored) if (!ISSUE_BY_ID.has(issue_id)) ids.push(issue_id);
+        return ids;
+    }
+
+    /**
+     * Delete at most `limit` analysis rows of the session with one of `issueIds`, inside a transaction the
+     * caller has open; returns how many were deleted. Each id is looked up in the issue index (a scan for
+     * `source` would read every row of the session).
+     */
+    deleteAnalysisChunk(sessionId: number, issueIds: readonly string[], limit: number): number {
+        if (!this.db.isTransaction) throw new Error('deleteAnalysisChunk needs an open transaction');
+        this.deleteAnalysisStmt ??= this.db.prepare(
+            `DELETE FROM page_issues WHERE rowid IN (
+                SELECT rowid FROM page_issues INDEXED BY page_issues_session_issue
+                WHERE session_id = ? AND issue_id = ? AND source = 'analysis' LIMIT ?)`,
+        );
+        let deleted = 0;
+        for (const issueId of issueIds) {
+            if (deleted >= limit) break;
+            deleted += Number(this.deleteAnalysisStmt.run(sessionId, issueId, limit - deleted).changes);
+        }
+        return deleted;
+    }
+
+    /** Insert analysis-scope hits, inside a transaction the caller has open. */
+    insertAnalysis(sessionId: number, hits: readonly AnalysisHit[]): void {
+        if (!this.db.isTransaction) throw new Error('insertAnalysis needs an open transaction');
         const { insert } = this.statements;
         for (const h of hits) insert.run(sessionId, h.urlId, h.issueId, 'analysis', h.detail);
     }
