@@ -62,6 +62,27 @@ describe('parseRobotsDirectives', () => {
     expect(parseRobotsDirectives('', 'googlebot: max-snippet: 20, noindex', T)).toEqual(none);
   });
 
+  it('reads space- and semicolon-separated directives', () => {
+    expect(parseRobotsDirectives('noindex nofollow', '', T)).toEqual({ noindex: true, nofollow: true });
+    expect(parseRobotsDirectives('noindex;nofollow', '', T)).toEqual({ noindex: true, nofollow: true });
+    expect(parseRobotsDirectives('', 'noindex nofollow', T)).toEqual({ noindex: true, nofollow: true });
+    expect(parseRobotsDirectives('', 'mumblingtoad: noindex; nofollow', T)).toEqual({ noindex: true, nofollow: true });
+  });
+
+  it('does not take a comma inside an unavailable_after date for a bot prefix', () => {
+    expect(parseRobotsDirectives('', 'unavailable_after: Wed, 25 Jun 2026 15:00:00 PST, nofollow', T)).toEqual({
+      noindex: false,
+      nofollow: true,
+    });
+    expect(
+      parseRobotsDirectives('', 'unavailable_after: Wednesday, 25-Jun-26 15:00:00 PST, noindex', T),
+    ).toEqual({ noindex: true, nofollow: false });
+  });
+
+  it('does not take a URL scheme for a bot prefix', () => {
+    expect(parseRobotsDirectives('', 'https://example.com/, nofollow', T)).toEqual({ noindex: false, nofollow: true });
+  });
+
   it('combines meta and header directives', () => {
     expect(parseRobotsDirectives('noindex', 'nofollow', T)).toEqual({ noindex: true, nofollow: true });
   });
