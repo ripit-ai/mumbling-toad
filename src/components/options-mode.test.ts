@@ -73,6 +73,18 @@ describe('options sections', () => {
     expect([...all].sort()).toEqual([...ALL_FIELDS].sort());
   });
 
+  it('lists Respect meta robots directly after Respect robots.txt in Requests', () => {
+    expect(OPTIONS_SECTIONS.find((s) => s.id === 'requests')!.fields).toEqual([
+      'userAgent', 'respectRobotsTxt', 'respectMetaRobots', 'robotsUserAgent',
+    ]);
+  });
+
+  it('defaults Respect meta robots to on, locked once a crawl starts', () => {
+    expect(DEFAULT_CRAWL_OPTIONS.respectMetaRobots).toBe(true);
+    expect(editableFields('edit')).toContain('respectMetaRobots');
+    expect(editableFields('runtime-only')).not.toContain('respectMetaRobots');
+  });
+
   it('nextSection wraps in both directions', () => {
     expect(nextSection('browser', 1)).toBe('crawl');
     expect(nextSection('crawl', -1)).toBe('browser');

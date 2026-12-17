@@ -82,6 +82,9 @@ export interface CrawlOptions {
   /** Whether to respect robots.txt file (default: true) */
   respectRobotsTxt: boolean;
 
+  /** Whether to honour meta robots / X-Robots-Tag nofollow and rel=nofollow links when queueing (default: true) */
+  respectMetaRobots: boolean;
+
   /** Whether to render JavaScript (default: false) */
   renderJs: boolean;
 

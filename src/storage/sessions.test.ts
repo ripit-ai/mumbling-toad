@@ -33,6 +33,15 @@ describe('SessionRepo', () => {
         expect(read.userAgent).toBe('OldBot/1.0');
     });
 
+    it('defaults respectMetaRobots to true for sessions stored before it existed', () => {
+        const repo = new SessionRepo(db);
+        const s = repo.create(input);
+        db.prepare('UPDATE sessions SET options_json = ? WHERE id = ?').run(JSON.stringify({ maxPages: 7, respectRobotsTxt: false }), s.id);
+        const read = repo.get(s.id)!.options;
+        expect(read.respectMetaRobots).toBe(true);
+        expect(read.respectRobotsTxt).toBe(false);
+    });
+
     it('defaults browser options for sessions stored before they existed', () => {
         const repo = new SessionRepo(db);
         const s = repo.create(input);

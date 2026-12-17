@@ -404,6 +404,7 @@ export class CrawlEngine {
 
         const { reasons } = deriveIndexability({
           fields: { canonical: '', metaRobots: '', xRobotsTag: '' },
+      robotsToken: this.options.robotsUserAgent,
           statusCode: null,
           fetchStatus: 'network-error',
           finalUrl,
@@ -694,7 +695,9 @@ export class CrawlEngine {
         // A failed render is 'render-error' whatever the status: a 4xx/5xx page whose render failed keeps its
         // real statusCode but is counted as a render error, not an HTTP error (spec: Failures).
         const fetchStatus = renderFailure !== null ? 'render-error' : decision.status >= 400 ? 'http-error' : 'ok';
-        const { isIndexable, reasons } = deriveIndexability({ fields, statusCode: decision.status, fetchStatus, finalUrl: url });
+        const { isIndexable, reasons } = deriveIndexability({
+          fields, statusCode: decision.status, fetchStatus, finalUrl: url, robotsToken: this.options.robotsUserAgent,
+        });
         const follow = redirect ? this.admitRedirect(context, redirect.url) : false;
         const edges: LinkInput[] = extracted.map(({ url: toUrl, ...l }) => ({ ...l, toUrl, isInternal: isInternal(toUrl, this.scope) }));
         if (redirect) {
@@ -862,6 +865,7 @@ export class CrawlEngine {
   private fieldlessPage(base: RowBase, fetchStatus: 'redirect' | 'http-error' | 'non-html'): NewPage {
     const { reasons } = deriveIndexability({
       fields: { canonical: '', metaRobots: '', xRobotsTag: '' },
+      robotsToken: this.options.robotsUserAgent,
       statusCode: base.statusCode,
       fetchStatus,
       finalUrl: base.finalUrl,

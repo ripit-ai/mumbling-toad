@@ -65,6 +65,7 @@ export const DEFAULT_CRAWL_OPTIONS: CrawlOptions = {
   maxPages: 10000,
   maxDepth: 10,
   respectRobotsTxt: true,
+  respectMetaRobots: true,
   renderJs: false,
   blockAssets: false,
   renderWaitMs: 5000,

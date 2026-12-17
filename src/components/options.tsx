@@ -36,6 +36,7 @@ const FIELDS: Record<keyof CrawlOptions, FieldConfig> = {
   exclude: { label: 'Exclude patterns (regex)', type: 'list' },
   userAgent: { label: 'User-Agent', type: 'text' },
   respectRobotsTxt: { label: 'Respect robots.txt', type: 'boolean' },
+  respectMetaRobots: { label: 'Respect meta robots', type: 'boolean' },
   robotsUserAgent: { label: 'robots.txt User-Agent', type: 'text' },
   renderJs: { label: 'JavaScript rendering', type: 'boolean' },
   blockAssets: { label: 'Block images, media, fonts', type: 'boolean' },

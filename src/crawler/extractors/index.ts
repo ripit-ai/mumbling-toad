@@ -16,6 +16,8 @@ export interface ExtractContext {
   response: Response;
   url: string;
   finalUrl: string;
+  /** The crawl's robots.txt User-Agent token: meta tags named after it count as robots meta. */
+  robotsToken?: string;
 }
 
 export interface Extractor<T extends object> {

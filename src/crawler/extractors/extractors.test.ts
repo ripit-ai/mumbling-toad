@@ -19,15 +19,17 @@ const fakeResponse = (status: number, headers: Record<string, string | string[]>
 /** Run extractors then derive indexability, mirroring the engine's flow. */
 function analyze(
   html: string,
-  opts: { status?: number; headers?: Record<string, string | string[]>; url?: string; loadedUrl?: string } = {}
+  opts: { status?: number; headers?: Record<string, string | string[]>; url?: string; loadedUrl?: string; robotsToken?: string } = {}
 ) {
   const url = opts.url ?? 'https://example.com/';
   const finalUrl = opts.loadedUrl ?? url;
   const status = opts.status ?? 200;
   const response = fakeResponse(status, opts.headers);
-  const fields = runExtractors({ $: cheerio.load(html), response, url, finalUrl });
+  const robotsToken = opts.robotsToken ?? 'MumblingToad';
+  const fields = runExtractors({ $: cheerio.load(html), response, url, finalUrl, robotsToken });
   const indexability = deriveIndexability({
     fields,
+    robotsToken,
     statusCode: status,
     fetchStatus: status >= 400 ? 'http-error' : 'ok',
     finalUrl,
@@ -106,6 +108,34 @@ describe('runExtractors', () => {
       expect(b.fields.metaRobots).toBe('');
       expect(b.fields.xRobotsTag).toBe('');
       expect(b.fields.canonical).toBe('');
+    });
+  });
+
+  describe('Robots meta for our token', () => {
+    it('stores the robots meta and the token-named meta joined, ignoring other bots', () => {
+      const r = analyze(
+        '<head><meta name="robots" content="index"><meta name="MumblingToad" content="NoFollow">' +
+          '<meta name="googlebot" content="noindex"></head><body>x</body>'
+      );
+      expect(r.fields.metaRobots).toBe('index, nofollow');
+      expect(r.isIndexable).toBe(true);
+    });
+
+    it('combines repeated robots metas', () => {
+      const r = analyze('<head><meta name="robots" content="noindex"><meta name="ROBOTS" content="nofollow"></head><body>x</body>');
+      expect(r.fields.metaRobots).toBe('noindex, nofollow');
+    });
+
+    it('stores only the robots meta without a token', () => {
+      const $ = cheerio.load('<head><meta name="robots" content="noindex"><meta name="mumblingtoad" content="nofollow"></head>');
+      const fields = runExtractors({ $, response: fakeResponse(200), url: 'https://e.com/', finalUrl: 'https://e.com/' });
+      expect(fields.metaRobots).toBe('noindex');
+    });
+
+    it('honours a token-named meta noindex', () => {
+      const r = analyze('<head><meta name="mumblingtoad" content="noindex"></head><body>x</body>');
+      expect(r.isIndexable).toBe(false);
+      expect(r.reasons).toEqual(['noindex meta tag']);
     });
   });
 
