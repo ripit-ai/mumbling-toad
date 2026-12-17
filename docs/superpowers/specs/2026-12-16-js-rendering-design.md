@@ -142,9 +142,15 @@ hold *(the split of today's fields is my call; the user asked for a Browser sect
 ### The renderer (`src/crawler/renderer.ts`)
 
 - Uses the `playwright` package directly (a new regular dependency), not crawlee's browser pool.
-- One Chromium per crawl, launched headless when the crawl starts and closed when it stops, finishes or aborts.
-  One browser context with `ignoreHTTPSErrors: true` (as the HTTP crawler ignores TLS errors), the crawl's
-  User-Agent, and the viewport (size, and `isMobile`/`hasTouch` for mobile presets).
+- One Chromium per crawl, launched headless with Chromium's sandbox on when the crawl starts, and closed when it
+  stops, finishes or aborts. `MUMBLING_TOAD_NO_SANDBOX=1` turns the sandbox off for machines that can't run it.
+  *(Revised during implementation after a security review.)*
+- A fresh browser context per render, closed afterwards, so cookies, storage, service workers and pop-ups never
+  carry over between pages. Each has `ignoreHTTPSErrors: true` (as the HTTP crawler ignores TLS errors), the
+  crawl's User-Agent, the viewport (size, and `isMobile`/`hasTouch` for mobile presets), service workers
+  blocked, and Chromium's local-network-access permission (no private-network guards). Pop-ups are closed.
+- Waiting, the screenshot and reading the page share one deadline, `renderWaitMs` + 30 s; past it the render
+  fails as a page error.
 - One new page per render, closed afterwards. The number of pages open at once is bounded by the crawler's
   concurrency, because each render runs inside a request handler.
 - Request interception (`page.route('**/*')`):
