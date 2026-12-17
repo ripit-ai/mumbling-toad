@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { dirname, join } from 'node:path';
 import { Box, Text, useInput } from 'ink';
 import type { PageData } from '../crawler/types.js';
 import type { Store } from '../storage/store.js';
@@ -8,6 +9,7 @@ import {
   listPosition, nextDetailSection, type DetailSection,
 } from './detail-sections.js';
 import { sanitizeForTerminal } from '../utils.js';
+import { openInViewer } from '../viewer.js';
 import { getChainFor, type RedirectChain } from '../analysis/redirect-chains.js';
 
 interface PageDetailProps {
@@ -83,6 +85,7 @@ export function buildFields(page: PageData, chain?: RedirectChain): DetailField[
     { label: 'Word Count', value: String(page.wordCount) },
     { label: 'Response Time', value: `${page.responseTimeMs}ms` },
     { label: 'Content Type', value: page.contentType || '(none)' },
+    { label: 'Screenshot', value: page.screenshotPath ?? '—' },
   ];
   // Values come from crawled pages, which can carry ESC/OSC sequences.
   return fields.map((f) => ({ ...f, value: sanitizeForTerminal(f.value) }));
@@ -102,6 +105,8 @@ export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive,
   const [cursor, setCursor] = useState(0);
   const [fieldScroll, setFieldScroll] = useState(0);
   const [status, setStatus] = useState('');
+  const statusTimer = useRef<NodeJS.Timeout | undefined>(undefined);
+  useEffect(() => () => clearTimeout(statusTimer.current), []);
 
   const pageSize = linkPageSize(height);
   const fieldHeight = fieldViewHeight(height);
@@ -146,6 +151,16 @@ export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive,
     if (!isActive) return;
     if (key.tab) {
       switchSection(key.shift ? -1 : 1);
+      return;
+    }
+    if (_input === 'v') {
+      if (!page.screenshotPath) return;
+      void openInViewer(join(dirname(store.path), page.screenshotPath)).then((result) => {
+        if (result.ok) return;
+        setStatus(result.message);
+        clearTimeout(statusTimer.current);
+        statusTimer.current = setTimeout(() => setStatus(''), 3000);
+      });
       return;
     }
     if (key.escape || (key.return && !listSection)) {
@@ -212,8 +227,8 @@ export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive,
       <Box marginTop={1} borderStyle="single" borderColor="gray" paddingX={1}>
         <Text color="gray">
           {listSection
-            ? 'Tab/Shift+Tab: Section  ↑/↓ PgUp/PgDn: Move  Enter: Open  Escape: Close'
-            : 'Tab/Shift+Tab: Section  ↑/↓ PgUp/PgDn: Scroll  Escape/Enter: Close'}
+            ? `Tab/Shift+Tab: Section  ↑/↓ PgUp/PgDn: Move  Enter: Open  ${page.screenshotPath ? 'v: Screenshot  ' : ''}Escape: Close`
+            : `Tab/Shift+Tab: Section  ↑/↓ PgUp/PgDn: Scroll  ${page.screenshotPath ? 'v: Screenshot  ' : ''}Escape/Enter: Close`}
         </Text>
       </Box>
     </Box>

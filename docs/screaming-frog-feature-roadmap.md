@@ -96,7 +96,7 @@ Dependencies matter more than individual scores. The link graph and an issues en
 | F31 | Page size and response time issues | Response Times, page size columns | 2 | S | — |
 | F32 | Pagination | Pagination tab | 2 | S | F4 |
 | F33 | JSON configuration file | JSON Config (v25) | 2 | S | — |
-| F34 | JavaScript rendering | Rendering: JavaScript, JavaScript tab | 3 | L | — |
+| ~~F34~~ | ~~JavaScript rendering~~ (done) | ~~Rendering: JavaScript, JavaScript tab~~ | 3 | L | — |
 | F35 | Google Search Console, GA4, PageSpeed | API Access | 3 | L | F25 |
 | F36 | Accessibility checks | Accessibility tab (axe) | 3 | L | F34 |
 | F37 | Authentication, custom headers, cookies | Authentication, HTTP Header config | 3 | M | — |
@@ -508,7 +508,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 ## 8. Tier 3: Later, or heavier lifts
 
-### F34. JavaScript rendering
+### ~~F34. JavaScript rendering~~ (done)
 
 **Screaming Frog:** renders pages in headless Chromium, with a JavaScript tab that compares raw and rendered HTML (titles, links, canonicals changed by JavaScript) and reports JavaScript errors.
 
@@ -636,7 +636,7 @@ F19 list mode, F20 headless CLI, F18 sitemaps, F24 custom extraction, F28 social
 ~~F25 disk storage~~, F21 ~~saved crawls~~ and comparison, F26 hreflang, F27 structured data, F42 MCP server.
 
 **Phase 5: Heavy features, by demand**
-F34 JS rendering (then F36 accessibility), F35 Google integrations, F37 authentication, F38–F41, F43.
+~~F34 JS rendering~~ (then F36 accessibility), F35 Google integrations, F37 authentication, F38–F41, F43.
 
 ## 11. Architecture changes these features need
 
