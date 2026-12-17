@@ -47,22 +47,33 @@ const STATUS_SQL: Record<StatusClass, string> = {
     none: "p.fetch_status IN ('network-error', 'render-error')",
 };
 
-/** The search text that filters, or undefined when the search is empty or whitespace only (ignored). */
+/** Longest search, in characters, that filters; the rest is dropped (SQLite rejects very long LIKE patterns). */
+export const MAX_SEARCH_LENGTH = 500;
+
+/**
+ * The search text that filters: NULs stripped (SQLite's LIKE would stop at one) and capped at
+ * MAX_SEARCH_LENGTH code points. Undefined when what is left is empty or whitespace only (ignored).
+ */
 function activeSearch(q: PageQuery): string | undefined {
-    return q.search !== undefined && q.search.trim() !== '' ? q.search : undefined;
+    if (q.search === undefined) return undefined;
+    const s = Array.from(q.search.replace(/\0/g, '')).slice(0, MAX_SEARCH_LENGTH).join('');
+    return s.trim() !== '' ? s : undefined;
+}
+
+/** True when `q` filters rows (sort aside): the count needs the WHERE clause. */
+export function hasFilters(q: PageQuery): boolean {
+    return (
+        activeSearch(q) !== undefined ||
+        q.statusClass !== undefined ||
+        q.indexable !== undefined ||
+        q.html !== undefined ||
+        q.issueId !== undefined
+    );
 }
 
 /** True for crawl order with no filter: the query `window` can seek by seq instead of using OFFSET. */
 export function isDefaultQuery(q: PageQuery): boolean {
-    return (
-        activeSearch(q) === undefined &&
-        q.statusClass === undefined &&
-        q.indexable === undefined &&
-        q.html === undefined &&
-        q.issueId === undefined &&
-        (q.sort === undefined || q.sort === 'seq') &&
-        q.dir !== 'desc'
-    );
+    return !hasFilters(q) && (q.sort === undefined || q.sort === 'seq') && q.dir !== 'desc';
 }
 
 /** Escapes LIKE's wildcards (`%`, `_`) and its escape character (`\`) so `s` matches literally under `ESCAPE '\'`. */
@@ -90,10 +101,12 @@ export function buildWhere(sessionId: number, q: PageQuery): { sql: string; para
         params.push(pattern, pattern);
     }
     if (q.issueId !== undefined) {
+        // IN (not a correlated EXISTS) so SQLite drives from the issue's rows. INDEXED BY: without ANALYZE
+        // statistics the planner would pick the covering PK index on session_id alone and scan every issue.
         parts.push(
-            'EXISTS (SELECT 1 FROM page_issues i WHERE i.session_id = p.session_id AND i.url_id = p.url_id AND i.issue_id = ?)',
+            'p.url_id IN (SELECT url_id FROM page_issues INDEXED BY page_issues_session_issue WHERE session_id = ? AND issue_id = ?)',
         );
-        params.push(q.issueId);
+        params.push(sessionId, q.issueId);
     }
     return { sql: parts.join(' AND '), params };
 }

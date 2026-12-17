@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NO_AUDIT_FIELDS, type CrawlOptions, type NewPage } from '../crawler/types.js';
 import { openDatabase } from './db.js';
-import type { SortKey } from './page-query.js';
+import { buildWhere, type SortKey } from './page-query.js';
 import { PageRepo } from './pages.js';
 import { SessionRepo } from './sessions.js';
 import { UrlRepo } from './urls.js';
@@ -293,6 +293,57 @@ describe('UrlRepo / PageRepo', () => {
         const rows = [...pages.iterate(sid, 4, { statusClass: '4xx' })];
         expect(rows).toHaveLength(6);
         expect(rows.map((p) => p.seq)).toEqual([2, 4, 6, 8, 10, 12]);
+    });
+
+    it('iterate returns each row exactly once, in sort order, when rows are written between batches', () => {
+        for (const [i, t] of ['d', 'b', 'f', 'a', 'e', 'c'].entries()) pages.upsert(sid, page(`https://e.com/${i}`, { title: t }));
+        const expected = pages.window(sid, 0, 100, { sort: 'title' }).map((p) => p.seq);
+        const it = pages.iterate(sid, 2, { sort: 'title' });
+        const seen: number[] = [];
+        let r = it.next();
+        while (!r.done) {
+            seen.push(r.value.seq);
+            if (seen.length === 1) {
+                // New rows that sort first, and an update that moves a not-yet-read row, between batches.
+                pages.upsert(sid, page('https://e.com/new1', { title: '0' }));
+                pages.upsert(sid, page('https://e.com/new2', { title: '1' }));
+                pages.upsert(sid, page('https://e.com/5', { title: '00' }));
+            }
+            r = it.next();
+        }
+        expect(seen).toEqual(expected);
+        expect(new Set(seen).size).toBe(seen.length);
+    });
+
+    it('strips NUL from the search and caps it at 500 characters', () => {
+        pages.upsert(sid, page('https://e.com/1', { title: 'abc' }));
+        pages.upsert(sid, page('https://e.com/2', { title: 'ab' }));
+        pages.upsert(sid, page('https://e.com/3', { title: 'x'.repeat(600) }));
+        expect(pages.count(sid, { search: 'ab\0c' })).toBe(1);
+        expect(pages.count(sid, { search: '\0' })).toBe(3);
+        expect(pages.count(sid, { search: 'x'.repeat(500) + 'nope' })).toBe(1);
+        expect(() => pages.count(sid, { search: 'y'.repeat(100_000) })).not.toThrow();
+        expect(pages.window(sid, 0, 10, { search: 'y'.repeat(100_000) })).toEqual([]);
+    });
+
+    it('count validates the sort key and ignores a valid sort', () => {
+        pages.upsert(sid, page('https://e.com/a'));
+        expect(() => pages.count(sid, { sort: 'x; DROP' as SortKey })).toThrow(/unknown sort key/);
+        const prepare = vi.spyOn(db, 'prepare');
+        expect(pages.count(sid, { sort: 'title', dir: 'desc' })).toBe(1);
+        expect(prepare.mock.calls.map(([sql]) => sql)).toEqual(['SELECT COUNT(*) AS n FROM pages WHERE session_id = ?']);
+    });
+
+    it('drives the issue filter from the (session_id, issue_id) index', () => {
+        const where = buildWhere(sid, { issueId: 'title-missing' });
+        const plan = (
+            db.prepare(`EXPLAIN QUERY PLAN SELECT COUNT(*) FROM pages p WHERE ${where.sql}`).all(...where.params) as {
+                detail: string;
+            }[]
+        )
+            .map((r) => r.detail)
+            .join('\n');
+        expect(plan).toMatch(/page_issues_session_issue/);
     });
 
     it('window seeks by seq instead of scanning an OFFSET', () => {

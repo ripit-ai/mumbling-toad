@@ -2,7 +2,7 @@ import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
 import type { FetchStatus, MixedContent, NewPage, PageData, RedirectType, SecurityHeaders, StoredDirectives } from '../crawler/types.js';
 import { runPageChecks } from '../analysis/issues/registry.js';
 import { IssueRepo } from './issues.js';
-import { buildOrderBy, buildWhere, isDefaultQuery, type PageQuery } from './page-query.js';
+import { buildOrderBy, buildWhere, hasFilters, isDefaultQuery, type PageQuery } from './page-query.js';
 import type { UrlRepo } from './urls.js';
 
 type Row = Record<string, SQLInputValue>;
@@ -225,9 +225,13 @@ export class PageRepo {
         return this.upsertPage(sessionId, page).inserted;
     }
 
-    /** Pages matching `query` (all of the session's pages for the default query). */
+    /**
+     * Pages matching `query`'s filters; its sort cannot change the count, but an unknown sort key throws,
+     * as in `window`.
+     */
     count(sessionId: number, query: PageQuery = {}): number {
-        if (isDefaultQuery(query)) {
+        buildOrderBy(query);
+        if (!hasFilters(query)) {
             return (this.db.prepare('SELECT COUNT(*) AS n FROM pages WHERE session_id = ?').get(sessionId) as { n: number }).n;
         }
         const where = buildWhere(sessionId, query);
@@ -276,16 +280,33 @@ export class PageRepo {
     }
 
     /**
-     * Stream the pages matching `query` in its order: keyset pagination on seq for the default query,
-     * `window` OFFSET batches otherwise.
+     * Stream the pages matching `query` in its order. The default query uses keyset pagination on seq. Any
+     * other query reads its ordered seq list in one statement first (a snapshot: rows written later are not
+     * yielded, and each row is yielded once), then loads the rows in seq batches, keeping that order.
      */
     *iterate(sessionId: number, batchSize = 5000, query: PageQuery = {}): Generator<PageData> {
         if (!isDefaultQuery(query)) {
-            for (let offset = 0; ; offset += batchSize) {
-                const rows = this.window(sessionId, offset, batchSize, query);
-                for (const p of rows) yield p;
-                if (rows.length < batchSize) return;
+            const orderBy = buildOrderBy(query);
+            const where = buildWhere(sessionId, query);
+            const seqs = (
+                this.db.prepare(`SELECT p.seq ${FROM} WHERE ${where.sql} ORDER BY ${orderBy}`).all(...where.params) as {
+                    seq: number;
+                }[]
+            ).map((r) => r.seq);
+            const batch = this.db.prepare(`${SELECT} WHERE p.session_id = ? AND p.seq IN (SELECT value FROM json_each(?))`);
+            for (let i = 0; i < seqs.length; i += batchSize) {
+                const ids = seqs.slice(i, i + batchSize);
+                const bySeq = new Map<number, PageData>();
+                for (const r of batch.all(sessionId, JSON.stringify(ids))) {
+                    const p = toPage(r as Row);
+                    bySeq.set(p.seq, p);
+                }
+                for (const seq of ids) {
+                    const p = bySeq.get(seq);
+                    if (p) yield p;
+                }
             }
+            return;
         }
         let after = 0;
         for (;;) {
