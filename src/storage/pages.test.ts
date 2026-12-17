@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CrawlOptions, NewPage } from '../crawler/types.js';
+import { NO_AUDIT_FIELDS, type CrawlOptions, type NewPage } from '../crawler/types.js';
 import { openDatabase } from './db.js';
 import { PageRepo } from './pages.js';
 import { SessionRepo } from './sessions.js';
@@ -30,6 +30,7 @@ function page(url: string, over: Partial<NewPage> = {}): NewPage {
         outlinksCount: 0,
         crawledAt: 1,
         screenshotPath: null,
+        ...NO_AUDIT_FIELDS,
         ...over,
     };
 }
@@ -151,8 +152,9 @@ describe('UrlRepo / PageRepo', () => {
         db.prepare(
             "INSERT INTO queue (session_id,id,unique_key,url,request_json,state) VALUES (?,1,'k','u','{}','pending')",
         ).run(sid);
+        db.prepare("INSERT INTO page_issues (session_id,url_id,issue_id,source) VALUES (?,1,'x','test')").run(sid);
         pages.clearSession(sid);
-        for (const t of ['pages', 'urls', 'links', 'queue', 'redirect_chains']) {
+        for (const t of ['pages', 'urls', 'links', 'queue', 'redirect_chains', 'page_issues']) {
             const n = db.prepare(`SELECT COUNT(*) n FROM ${t} WHERE session_id = ?`).get(sid) as { n: number };
             expect(n.n).toBe(0);
         }
@@ -160,6 +162,33 @@ describe('UrlRepo / PageRepo', () => {
         expect(pages.getByUrl(other, 'https://o.com/a')).toBeDefined();
         // cache cleared: re-interning works
         expect(urls.intern(sid, 'https://e.com/a')).toBeGreaterThan(0);
+    });
+
+    it('round-trips every audit field, including nulls', () => {
+        const set = {
+            noindex: true, nofollow: false, none: false, noarchive: false, nosnippet: false, noimageindex: false,
+            notranslate: false, maxSnippet: 50, maxImagePreview: 'large', maxVideoPreview: null, unavailableAfter: null,
+        };
+        const audit = {
+            titleCount: 2, metaDescriptionCount: 0, h1Count: 2, h1Second: 'B', h2Count: 1, h2: '', firstHeadingLevel: 2,
+            titleOutsideHead: true, metaDescriptionOutsideHead: false, canonicalOutsideHead: false,
+            canonicals: ['/a', 'https://e.com/b'], canonicalHeader: 'https://e.com/h',
+            directives: { all: set, googlebot: { ...set, noindex: false, nofollow: true } },
+            security: { hsts: true, csp: false, xContentTypeOptions: true, xFrameOptions: false, referrerPolicy: false },
+            mixedContent: { count: 25, urls: ['http://x/1'] },
+            insecureFormCount: 1, unsafeBlankCount: 0, protocolRelativeCount: 3,
+        };
+        pages.upsert(sid, page('https://e.com/a', audit));
+        pages.upsert(sid, page('https://e.com/b', NO_AUDIT_FIELDS));
+        expect(pages.getByUrl(sid, 'https://e.com/a')).toMatchObject({ ...audit, linkScore: null });
+        expect(pages.getByUrl(sid, 'https://e.com/b')).toMatchObject({ ...NO_AUDIT_FIELDS, linkScore: null });
+    });
+
+    it('a re-crawl keeps the link score', () => {
+        pages.upsert(sid, page('https://e.com/a'));
+        db.prepare('UPDATE pages SET link_score = 0.5 WHERE session_id = ?').run(sid);
+        pages.upsert(sid, page('https://e.com/a', { title: 'again' }));
+        expect(pages.getByUrl(sid, 'https://e.com/a')).toMatchObject({ title: 'again', linkScore: 0.5 });
     });
 
     it('upsertPage reports whether the row was inserted or updated', () => {

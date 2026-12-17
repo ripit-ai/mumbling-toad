@@ -13,8 +13,10 @@ import {
 // The slim build, as crawlee's own parser uses: htmlparser2 only, none of the full build's fetch/encoding deps.
 import { load as loadHtml } from 'cheerio/slim';
 import { createTuiLogger, debugLevelToCrawlee } from './tui-logger.js';
-import type {
-  OnStatsUpdate, OnCrawlComplete, OnCrawlError, CrawlOptions, CrawlStats, NewPage, RedirectType,
+import {
+  NO_AUDIT_FIELDS,
+  type OnStatsUpdate, type OnCrawlComplete, type OnCrawlError, type CrawlOptions, type CrawlStats, type NewPage,
+  type RedirectType,
 } from './types.js';
 import { runExtractors } from './extractors/index.js';
 import { extractLinks } from './extractors/links.js';
@@ -428,6 +430,7 @@ export class CrawlEngine {
           isIndexable: false,
           indexabilityReasons: reasons,
           screenshotPath: null,
+          ...NO_AUDIT_FIELDS,
         });
         if (this.isRunning) this.callbacks.onCrawlError(error, request.url);
       },
@@ -715,6 +718,7 @@ export class CrawlEngine {
         if (!this.isRunning) await this.putBackStopped(request, 'stopped while saving the screenshot');
         this.recordPage({
           ...base,
+          ...NO_AUDIT_FIELDS,
           ...fields,
           ...(redirect ? { redirectUrl: redirect.url, redirectType: redirect.type } : {}),
           ...(renderFailure !== null ? { errorMessage: `render failed: ${renderFailure}` } : {}),
@@ -908,6 +912,7 @@ export class CrawlEngine {
       isIndexable: reasons.length === 0,
       indexabilityReasons: reasons,
       screenshotPath: null,
+      ...NO_AUDIT_FIELDS,
     };
   }
 
@@ -937,6 +942,7 @@ export class CrawlEngine {
       redirectType: null,
       outlinksCount: null,
       crawledAt: Date.now(),
+      ...NO_AUDIT_FIELDS,
     };
   }
 

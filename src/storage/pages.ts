@@ -1,5 +1,5 @@
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
-import type { FetchStatus, NewPage, PageData, RedirectType } from '../crawler/types.js';
+import type { FetchStatus, MixedContent, NewPage, PageData, RedirectType, SecurityHeaders, StoredDirectives } from '../crawler/types.js';
 import type { UrlRepo } from './urls.js';
 
 type Row = Record<string, SQLInputValue>;
@@ -9,13 +9,33 @@ SELECT p.seq, u.url AS url, f.url AS final_url, r.url AS redirect_url,
        p.status_code, p.fetch_status, p.error_message, p.content_type, p.response_time_ms, p.crawl_depth,
        p.title, p.meta_description, p.h1, p.word_count, p.canonical, p.meta_robots, p.x_robots_tag,
        p.is_indexable, p.indexability_reasons_json, p.redirect_type,
-       p.inlinks_count, p.unique_inlinks_count, p.outlinks_count, p.crawled_at, p.screenshot_path
+       p.inlinks_count, p.unique_inlinks_count, p.outlinks_count, p.crawled_at, p.screenshot_path,
+       p.title_count, p.meta_description_count, p.h1_count, p.h1_2, p.h2_count, p.h2, p.first_heading_level,
+       p.title_outside_head, p.meta_description_outside_head, p.canonical_outside_head,
+       p.canonicals_json, p.canonical_header, p.directives_json, p.security_json, p.mixed_content_json,
+       p.insecure_form_count, p.unsafe_blank_count, p.protocol_relative_count, p.link_score
 FROM pages p
 JOIN urls u ON u.session_id = p.session_id AND u.id = p.url_id
 LEFT JOIN urls f ON f.session_id = p.session_id AND f.id = p.final_url_id
 LEFT JOIN urls r ON r.session_id = p.session_id AND r.id = p.redirect_url_id`;
 
 const WINDOW_SQL = `${SELECT} WHERE p.session_id = ? AND p.seq > ? ORDER BY p.seq LIMIT ?`;
+
+function nullableBool(v: SQLInputValue | undefined): boolean | null {
+    return v === null || v === undefined ? null : v === 1;
+}
+
+function parseJson<T>(v: SQLInputValue | undefined): T | null {
+    return typeof v === 'string' ? (JSON.parse(v) as T) : null;
+}
+
+function jsonOrNull(v: unknown): string | null {
+    return v === null || v === undefined ? null : JSON.stringify(v);
+}
+
+function boolOrNull(v: boolean | null): 0 | 1 | null {
+    return v === null ? null : v ? 1 : 0;
+}
 
 function toPage(r: Row): PageData {
     return {
@@ -46,15 +66,38 @@ function toPage(r: Row): PageData {
         outlinksCount: r['outlinks_count'] as number | null,
         crawledAt: (r['crawled_at'] as number | null) ?? 0,
         screenshotPath: (r['screenshot_path'] as string | null) ?? null,
+        titleCount: (r['title_count'] as number | null) ?? null,
+        metaDescriptionCount: (r['meta_description_count'] as number | null) ?? null,
+        h1Count: (r['h1_count'] as number | null) ?? null,
+        h1Second: (r['h1_2'] as string | null) ?? null,
+        h2Count: (r['h2_count'] as number | null) ?? null,
+        h2: (r['h2'] as string | null) ?? null,
+        firstHeadingLevel: (r['first_heading_level'] as number | null) ?? null,
+        titleOutsideHead: nullableBool(r['title_outside_head']),
+        metaDescriptionOutsideHead: nullableBool(r['meta_description_outside_head']),
+        canonicalOutsideHead: nullableBool(r['canonical_outside_head']),
+        canonicals: parseJson<string[]>(r['canonicals_json']),
+        canonicalHeader: (r['canonical_header'] as string | null) ?? null,
+        directives: parseJson<StoredDirectives>(r['directives_json']),
+        security: parseJson<SecurityHeaders>(r['security_json']),
+        mixedContent: parseJson<MixedContent>(r['mixed_content_json']),
+        insecureFormCount: (r['insecure_form_count'] as number | null) ?? null,
+        unsafeBlankCount: (r['unsafe_blank_count'] as number | null) ?? null,
+        protocolRelativeCount: (r['protocol_relative_count'] as number | null) ?? null,
+        linkScore: (r['link_score'] as number | null) ?? null,
     };
 }
 
 const UPSERT_SQL = `INSERT INTO pages (session_id, url_id, seq, final_url_id, status_code, fetch_status, error_message,
         content_type, response_time_ms, crawl_depth, title, meta_description, h1, word_count, canonical,
         meta_robots, x_robots_tag, is_indexable, indexability_reasons_json, redirect_url_id, redirect_type,
-        outlinks_count, crawled_at, screenshot_path)
+        outlinks_count, crawled_at, screenshot_path,
+        title_count, meta_description_count, h1_count, h1_2, h2_count, h2, first_heading_level,
+        title_outside_head, meta_description_outside_head, canonical_outside_head,
+        canonicals_json, canonical_header, directives_json, security_json, mixed_content_json,
+        insecure_form_count, unsafe_blank_count, protocol_relative_count)
      VALUES (?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM pages WHERE session_id = ?),
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (session_id, url_id) DO UPDATE SET
         final_url_id = excluded.final_url_id, status_code = excluded.status_code,
         fetch_status = excluded.fetch_status, error_message = excluded.error_message,
@@ -66,7 +109,16 @@ const UPSERT_SQL = `INSERT INTO pages (session_id, url_id, seq, final_url_id, st
         indexability_reasons_json = excluded.indexability_reasons_json,
         redirect_url_id = excluded.redirect_url_id, redirect_type = excluded.redirect_type,
         outlinks_count = excluded.outlinks_count, crawled_at = excluded.crawled_at,
-        screenshot_path = excluded.screenshot_path`;
+        screenshot_path = excluded.screenshot_path,
+        title_count = excluded.title_count, meta_description_count = excluded.meta_description_count,
+        h1_count = excluded.h1_count, h1_2 = excluded.h1_2, h2_count = excluded.h2_count, h2 = excluded.h2,
+        first_heading_level = excluded.first_heading_level, title_outside_head = excluded.title_outside_head,
+        meta_description_outside_head = excluded.meta_description_outside_head,
+        canonical_outside_head = excluded.canonical_outside_head, canonicals_json = excluded.canonicals_json,
+        canonical_header = excluded.canonical_header, directives_json = excluded.directives_json,
+        security_json = excluded.security_json, mixed_content_json = excluded.mixed_content_json,
+        insecure_form_count = excluded.insecure_form_count, unsafe_blank_count = excluded.unsafe_blank_count,
+        protocol_relative_count = excluded.protocol_relative_count`;
 
 export class PageRepo {
     /** upsertPage's statements, prepared on first use (they run in every buffered page op). */
@@ -131,6 +183,24 @@ export class PageRepo {
             page.outlinksCount,
             page.crawledAt,
             page.screenshotPath,
+            page.titleCount,
+            page.metaDescriptionCount,
+            page.h1Count,
+            page.h1Second,
+            page.h2Count,
+            page.h2,
+            page.firstHeadingLevel,
+            boolOrNull(page.titleOutsideHead),
+            boolOrNull(page.metaDescriptionOutsideHead),
+            boolOrNull(page.canonicalOutsideHead),
+            jsonOrNull(page.canonicals),
+            page.canonicalHeader,
+            jsonOrNull(page.directives),
+            jsonOrNull(page.security),
+            jsonOrNull(page.mixedContent),
+            page.insecureFormCount,
+            page.unsafeBlankCount,
+            page.protocolRelativeCount,
         );
         if (existing) return { seq: existing.seq, inserted: false };
         return { seq: (seqOf.get(sessionId, urlId) as { seq: number }).seq, inserted: true };
@@ -215,7 +285,7 @@ export class PageRepo {
      */
     clearSessionInTransaction(sessionId: number): void {
         if (!this.db.isTransaction) throw new Error('clearSessionInTransaction needs an open transaction');
-        for (const t of ['pages', 'links', 'queue', 'redirect_chains', 'urls']) {
+        for (const t of ['pages', 'links', 'queue', 'redirect_chains', 'page_issues', 'urls']) {
             this.db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sessionId);
         }
     }

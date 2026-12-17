@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
-import type { NewPage } from '../crawler/types.js';
+import { NO_AUDIT_FIELDS, type NewPage } from '../crawler/types.js';
 import { rebuildStats } from './stats.js';
 import { Store } from './store.js';
 import { tmpFile } from './test-helpers.js';
@@ -29,6 +29,7 @@ function page(url: string, over: Partial<NewPage> = {}): NewPage {
         outlinksCount: 0,
         crawledAt: 1,
         screenshotPath: null,
+        ...NO_AUDIT_FIELDS,
         ...over,
     };
 }

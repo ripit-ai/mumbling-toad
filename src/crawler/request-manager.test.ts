@@ -6,7 +6,7 @@ import { tmpFile } from '../storage/test-helpers.js';
 import { startFixtureSite, type FixtureSite } from '../test-support/fixture-site.js';
 import { canonicalizeUrl } from '../utils.js';
 import { SqliteRequestManager } from './request-manager.js';
-import type { NewPage } from './types.js';
+import { NO_AUDIT_FIELDS, type NewPage } from './types.js';
 
 const BASE = 'https://e.com';
 
@@ -43,6 +43,7 @@ function page(url: string): NewPage {
         outlinksCount: 0,
         crawledAt: Date.now(),
         screenshotPath: null,
+        ...NO_AUDIT_FIELDS,
     };
 }
 
