@@ -1,9 +1,12 @@
 import { EventEmitter } from 'node:events';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import React from 'react';
 import { render } from 'ink';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './app.js';
 import { Store } from './storage/store.js';
+import { tmpDir } from './storage/test-helpers.js';
 import { makeNewPage, makeSession, seedPages } from './test-support/pages.js';
 
 /** A TTY-like stdout that keeps the last frame Ink wrote. */
@@ -193,6 +196,124 @@ describe('App Issues view', () => {
             await tick();
             await press('2');
             expect(stdout.lastFrame).toContain('No issues found (run a crawl, or press a to analyze)');
+        } finally {
+            app.unmount();
+        }
+    });
+});
+
+describe('App exports', () => {
+    let store: Store;
+    let dir: string;
+    let cwd: string;
+    beforeEach(() => {
+        vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+        store = Store.open(':memory:');
+        // Exports go to the working directory: a temp one, so the repo isn't littered.
+        cwd = process.cwd();
+        dir = tmpDir();
+        process.chdir(dir);
+    });
+    afterEach(() => {
+        process.chdir(cwd);
+        vi.restoreAllMocks();
+        store.close();
+    });
+
+    const renderApp = (id: number) => {
+        const stdout = new FakeStdout();
+        const stdin = new FakeStdin();
+        const app = render(React.createElement(App, { store, launch: { kind: 'open', id } }), {
+            stdout: stdout as unknown as NodeJS.WriteStream,
+            stdin: stdin as unknown as NodeJS.ReadStream,
+            debug: true,
+            exitOnCtrlC: false,
+            patchConsole: false,
+        });
+        const press = async (key: string) => {
+            stdin.write(key);
+            await tick();
+        };
+        return { stdout, app, press };
+    };
+    /** The one file in the temp cwd ending in `suffix`, as lines. */
+    const exported = (suffix: string): { name: string; lines: string[] } => {
+        const names = readdirSync(dir).filter((n) => n.endsWith(suffix));
+        expect(names).toHaveLength(1);
+        return { name: names[0]!, lines: readFileSync(join(dir, names[0]!), 'utf8').trim().split('\n') };
+    };
+    const seed = (id: number) => {
+        seedPages(store, id, 3);
+        store.pages.upsert(id, makeNewPage('https://e.com/gone', { statusCode: 404, fetchStatus: 'http-error' }));
+        store.links.replaceFrom(id, 'https://e.com/p0', [
+            { toUrl: 'https://e.com/gone', type: 'hyperlink', anchor: 'Gone', rel: '', nofollow: false, isInternal: true, position: 0 },
+        ]);
+    };
+
+    it('E → Broken links CSV writes the broken links report', async () => {
+        const id = makeSession(store);
+        seed(id);
+        const { stdout, app, press } = renderApp(id);
+        try {
+            await tick();
+            await press('E');
+            expect(stdout.lastFrame).toContain('Issues summary (Markdown)');
+            await press('\u001b[B');
+            await press('\u001b[B'); // ↓↓ to Broken links CSV
+            await press('\r');
+            const { name, lines } = exported('-broken-links.csv');
+            expect(lines).toEqual(['source,target,anchor,status', 'https://e.com/p0,https://e.com/gone,Gone,404']);
+            expect(stdout.lastFrame).toContain(`Exported to ${name}`);
+            expect(stdout.lastFrame).not.toContain('Issues summary (Markdown)');
+        } finally {
+            app.unmount();
+        }
+    });
+
+    it('e in Pages with a filter exports only the filtered rows and names their count, buffered rows included', async () => {
+        const id = makeSession(store);
+        seed(id);
+        const { stdout, app, press } = renderApp(id);
+        try {
+            await tick();
+            await press('F');
+            for (let i = 0; i < 3; i++) await press('\u001b[B'); // ↓↓↓ to 4xx
+            await press('\r');
+            expect(stdout.lastFrame).toContain('filter: 4xx');
+            await press('e');
+            const first = exported('.csv');
+            expect(first.lines).toHaveLength(2);
+            expect(first.lines[1]).toContain('https://e.com/gone');
+            expect(stdout.lastFrame).toContain(`Exported 1 row to ${first.name}`);
+
+            // A crawl's pending write: the flash counts what the file holds.
+            store.buffer.enqueue(() => {
+                store.pages.upsert(id, makeNewPage('https://e.com/gone2', { statusCode: 410, fetchStatus: 'http-error' }));
+            });
+            await new Promise((resolve) => setTimeout(resolve, 1100)); // a new file name (one-second resolution)
+            await press('e');
+            const names = readdirSync(dir).filter((n) => n.endsWith('.csv') && n !== first.name);
+            expect(names).toHaveLength(1);
+            expect(readFileSync(join(dir, names[0]!), 'utf8').trim().split('\n')).toHaveLength(3);
+            expect(stdout.lastFrame).toContain(`Exported 2 rows to ${names[0]}`);
+        } finally {
+            app.unmount();
+        }
+    });
+
+    it('e in the Issues view writes the issues CSV', async () => {
+        const id = makeSession(store);
+        seed(id);
+        const { stdout, app, press } = renderApp(id);
+        try {
+            await tick();
+            await press('2');
+            await press('e');
+            const { name, lines } = exported('-issues.csv');
+            expect(lines[0]).toBe('issue_id,type,priority,category,issue,url,detail');
+            expect(lines).toContain('response-4xx,issue,high,response,4xx client error,https://e.com/gone,404');
+            expect(stdout.lastFrame).toContain(`Exported to ${name}`);
+            expect(readdirSync(dir).filter((n) => n.endsWith('.json'))).toEqual([]);
         } finally {
             app.unmount();
         }

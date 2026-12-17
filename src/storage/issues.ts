@@ -9,6 +9,8 @@ import type { UrlRepo } from './urls.js';
  */
 export class IssueRepo {
     private stmts?: { deletePage: StatementSync; insert: StatementSync };
+    /** forPage's statement, prepared on first use: an export calls forPage for every page. */
+    private forPageStmt?: StatementSync;
 
     constructor(
         private readonly db: DatabaseSync,
@@ -52,9 +54,10 @@ export class IssueRepo {
     forPage(sessionId: number, url: string): { issueId: string; detail: string | null }[] {
         const urlId = this.urls.idOf(sessionId, url);
         if (urlId === undefined) return [];
-        const rows = this.db
-            .prepare('SELECT issue_id, detail FROM page_issues WHERE session_id = ? AND url_id = ? ORDER BY issue_id')
-            .all(sessionId, urlId) as { issue_id: string; detail: string | null }[];
+        this.forPageStmt ??= this.db.prepare(
+            'SELECT issue_id, detail FROM page_issues WHERE session_id = ? AND url_id = ? ORDER BY issue_id',
+        );
+        const rows = this.forPageStmt.all(sessionId, urlId) as { issue_id: string; detail: string | null }[];
         return rows
             .map((r) => ({ issueId: r.issue_id, detail: r.detail }))
             .sort((a, b) => {

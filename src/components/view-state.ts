@@ -34,7 +34,8 @@ export const EXPORT_CHOICES: readonly { id: ExportChoice; label: string }[] = [
 
 /** The flash after `e` in Pages: the row count is named when the query filters or sorts. */
 export function pagesExportMessage(fileName: string, q: PageQuery, total: number): string {
-    return isDefaultQuery(q) ? `Exported to ${fileName}` : `Exported ${total} rows to ${fileName}`;
+    if (isDefaultQuery(q)) return `Exported to ${fileName}`;
+    return `Exported ${total} ${total === 1 ? 'row' : 'rows'} to ${fileName}`;
 }
 
 /** What `S` cycles through: every table column, in COLUMN_DEFINITIONS order, whether or not it is in view. */

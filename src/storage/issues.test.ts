@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { compareIssues, ISSUE_BY_ID, ISSUES } from '../analysis/issues/registry.js';
 import { makeNewPage, makeSession } from '../test-support/pages.js';
 import { Store } from './store.js';
@@ -161,6 +161,19 @@ describe('IssueRepo', () => {
         store.db.exec('COMMIT');
         const ids = store.issues.idsForUrl(sid, a);
         expect(ids.indexOf(high.id)).toBeLessThan(ids.indexOf(low.id));
+        store.close();
+    });
+
+    it('forPage prepares its statement once across calls', () => {
+        const store = Store.open(tmpFile());
+        const sid = makeSession(store);
+        store.pages.upsert(sid, makeNewPage('https://e.com/a'));
+        store.pages.upsert(sid, makeNewPage('https://e.com/b'));
+        const prepare = vi.spyOn(store.db, 'prepare');
+        store.issues.forPage(sid, 'https://e.com/a');
+        store.issues.idsForUrl(sid, 'https://e.com/b');
+        store.issues.forPage(sid, 'https://e.com/a');
+        expect(prepare.mock.calls.filter(([sql]) => sql.includes('FROM page_issues'))).toHaveLength(1);
         store.close();
     });
 });

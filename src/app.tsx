@@ -512,16 +512,21 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     }
   };
 
-  /** `e`: in Pages, the current query's rows as CSV and JSON; in Issues, every issue row as CSV. */
+  /**
+   * `e`: in Pages, the current query's rows as CSV and JSON; in Issues, every issue row as CSV. The Pages
+   * count is the query's `total` re-read after flushing the write buffer (as the export does), so during a
+   * live crawl it matches the rows in the file rather than the last render.
+   */
   const runExport = () => {
-    exportWith((id, domain) =>
-      view === 'issues'
-        ? { path: exportIssues(store, id, domain), message: (name) => `Exported to ${name}` }
-        : {
-            path: exportResults(store, id, domain, undefined, query).csvPath,
-            message: (name) => pagesExportMessage(name, query, total),
-          },
-    );
+    exportWith((id, domain) => {
+      if (view === 'issues') return { path: exportIssues(store, id, domain), message: (name) => `Exported to ${name}` };
+      store.buffer.flush();
+      const rows = isDefaultQuery(query) ? total : store.pages.count(id, query);
+      return {
+        path: exportResults(store, id, domain, undefined, query).csvPath,
+        message: (name) => pagesExportMessage(name, query, rows),
+      };
+    });
   };
 
   /** An `E` menu choice: a whole-session export. */

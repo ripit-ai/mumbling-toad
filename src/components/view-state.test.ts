@@ -78,6 +78,8 @@ describe('view state', () => {
     it('names the row count in the Pages export message only for a non-default query', () => {
         expect(pagesExportMessage('e.csv', {}, 10)).toBe('Exported to e.csv');
         expect(pagesExportMessage('e.csv', { statusClass: '4xx' }, 3)).toBe('Exported 3 rows to e.csv');
+        expect(pagesExportMessage('e.csv', { statusClass: '4xx' }, 1)).toBe('Exported 1 row to e.csv');
+        expect(pagesExportMessage('e.csv', { statusClass: '4xx' }, 0)).toBe('Exported 0 rows to e.csv');
         expect(pagesExportMessage('e.csv', { sort: 'title', dir: 'asc' }, 10)).toBe('Exported 10 rows to e.csv');
     });
 });
