@@ -296,6 +296,28 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     process.exit(0);
   };
 
+  /**
+   * `q`: back to the URL prompt (Esc there quits). A running crawl is stopped and saved, as quitting does,
+   * and can be resumed from the sessions screen. The Options values stay for the next crawl.
+   */
+  const backToPrompt = () => {
+    if (engineRef.current) {
+      engineRef.current.abort();
+      engineRef.current = null;
+    }
+    setIsPaused(false);
+    setDetailPage(null);
+    setOptionsOpen(false);
+    setFocusedPanel('table');
+    setSessionId(undefined);
+    setTargetUrl(undefined);
+    setStats(INITIAL_STATS);
+    setPageCount(0);
+    setDataVersion(v => v + 1);
+    setStartMode('new');
+    setState('prompting');
+  };
+
   useEffect(() => {
     const sigintHandler = () => {
       process.stdout.write('\x1b[?1003l\x1b[?1006l');
@@ -357,7 +379,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
 
    useInput((input, key) => {
       if (input === 'q') {
-        handleShutdown();
+        backToPrompt();
       }
       if (key.tab && statsVisible) {
         setFocusedPanel(prev => prev === 'table' ? 'sidebar' : 'table');
@@ -499,8 +521,8 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
           setOptionsOpen(true);
         } else if (hitLabel('e Export') && pageCount > 0) {
           runExport();
-        } else if (hitLabel('q Quit')) {
-          handleShutdown();
+        } else if (hitLabel('q Back')) {
+          backToPrompt();
         }
       }
     }

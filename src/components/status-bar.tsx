@@ -53,7 +53,7 @@ export function sessionLabel(dbPath: string | undefined, sessionId: number | und
 export function getHintsText(isPaused: boolean, crawling = true): string {
   const pauseHint = !crawling ? 'a Analyze' : isPaused ? 'p Resume' : 'p Pause';
   // Keep this short: with the console badge it must fit in a 100-column terminal.
-  return `↑↓ Scroll  ←→ Cols  Tab Switch  ${pauseHint}  s Stats  c Console  o Options  e Export  q Quit`;
+  return `↑↓ Scroll  ←→ Cols  Tab Switch  ${pauseHint}  s Stats  c Console  o Options  e Export  q Back`;
 }
 
 /**

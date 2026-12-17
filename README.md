@@ -100,7 +100,7 @@ Every crawl is stored in a SQLite database as a session, so crawls survive a qui
 │ /old-page                   404     Not Found   No        ││ Errors:          0  │
 │ ...                                                       ││ ...                 │
 └──────────────────────────────────────────────────────────┘└─────────────────────┘
- ↑↓ Scroll  ←→ Cols  Tab Switch  p Pause  s Stats  c Console  o Options  e Export  q Quit
+ ↑↓ Scroll  ←→ Cols  Tab Switch  p Pause  s Stats  c Console  o Options  e Export  q Back
 ```
 
 - **Results table** (left): one row per crawled URL. Columns that don't fit are hidden; scroll sideways with ← and →. Columns, in priority order: URL, Status, Title, Indexable, Redirect To, Canonical, Time (ms), H1, Words, Meta Desc, Content Type, Depth, Inlinks. Redirect To is the target of a redirect or meta refresh row; Inlinks is the number of hyperlinks pointing at the page, filled in by the [analysis](#analysis) (empty until it has run). While you're at the bottom of the table it follows new rows as they arrive.
@@ -149,7 +149,8 @@ Sessions in use by another process show `(in use by <pid>)` and can't be resumed
 | `c` | Toggle the console panel |
 | `o` | Show crawl options (read-only while a session is open; changes apply to the next session) |
 | `e` | Export results to CSV and JSON |
-| `q`, Ctrl+C | Quit immediately |
+| `q` | Back to the URL prompt; a running crawl is stopped and saved (resume it from the sessions screen) |
+| Ctrl+C | Quit immediately |
 
 ### Page detail and options
 
@@ -167,7 +168,7 @@ Sessions in use by another process show `(in use by <pid>)` and can't be resumed
 ### Mouse
 
 - The scroll wheel scrolls whichever panel has focus.
-- While a crawl is running, clicking a hint in the status bar (`p Pause`, `s Stats`, `c Console`, `o Options`, `e Export`, `q Quit`) does the same as pressing its key.
+- While a crawl is running, clicking a hint in the status bar (`p Pause`, `s Stats`, `c Console`, `o Options`, `e Export`, `q Back`) does the same as pressing its key.
 
 ## What gets collected
 
@@ -284,7 +285,7 @@ robots.txt redirects are followed for at most 5 hops and only within the scope; 
 - **HTTP client**: Crawlee 4's default `impit` client, which sends browser-like TLS fingerprints and headers.
 - **Storage**: the request queue and results are kept in the SQLite crawl database (see [Sessions and databases](#sessions-and-databases)). Nothing is written to a `./storage` directory.
 - **Pause**: pausing stops new requests from starting; requests already in flight finish. Elapsed time and pages per second exclude paused time.
-- **Quit**: `q` or Ctrl+C stops the crawler immediately without waiting for in-flight requests.
+- **Back and quit**: `q` returns to the URL prompt and Ctrl+C quits; either stops the crawler immediately, without waiting for in-flight requests, and saves the session. Esc at the URL prompt quits.
 
 ## Debug logging
 

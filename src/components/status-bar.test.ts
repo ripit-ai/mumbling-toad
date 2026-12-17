@@ -38,6 +38,14 @@ describe('getHintsText', () => {
     expect(idle).not.toContain('p Pause');
     expect('[C: 99] '.length + idle.length + 2).toBeLessThanOrEqual(100);
   });
+
+  it('labels q as going back to the URL prompt, not quitting', () => {
+    for (const hints of [getHintsText(false), getHintsText(true), getHintsText(false, false)]) {
+      expect(hints).toContain('q Back');
+      expect(hints).not.toContain('q Quit');
+      expect('[C: 99] '.length + hints.length + 2).toBeLessThanOrEqual(100);
+    }
+  });
 });
 
 describe('pauseToggleRefusal (C6)', () => {
