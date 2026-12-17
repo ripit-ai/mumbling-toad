@@ -20,8 +20,8 @@ describe('runAnalyses', () => {
         store.close();
     });
 
-    it('runs redirect chains, inlink counts, then issues', () => {
-        expect(ANALYSES.map((a) => a.id)).toEqual(['redirect-chains', 'inlink-counts', 'issues']);
+    it('runs redirect chains, inlink counts, link score, then issues', () => {
+        expect(ANALYSES.map((a) => a.id)).toEqual(['redirect-chains', 'inlink-counts', 'link-score', 'issues']);
     });
 
     it('reports progress with indexes 1..N of N in order and marks the session done', async () => {

@@ -7,7 +7,7 @@ import type { SQLInputValue } from 'node:sqlite';
 import type { Store } from '../../storage/store.js';
 import { yieldToEventLoop } from '../transaction.js';
 import { normalizeText } from './pixel-width.js';
-import type { AnalysisHit } from './types.js';
+import { countOf, type AnalysisHit } from './types.js';
 
 /** Rows read per batch before yielding to the event loop. */
 const BATCH_SIZE = 5000;
@@ -96,8 +96,8 @@ export async function linkHits(store: Store, sessionId: number): Promise<Analysi
             const urlId = r['url_id'] as number;
             const broken = r['broken'] as number;
             const redirecting = r['redirecting'] as number;
-            if (broken > 0) hits.push({ urlId, issueId: 'links-to-broken', detail: `${broken} broken targets` });
-            if (redirecting > 0) hits.push({ urlId, issueId: 'links-to-redirect', detail: `${redirecting} redirecting targets` });
+            if (broken > 0) hits.push({ urlId, issueId: 'links-to-broken', detail: countOf(broken, 'broken target') });
+            if (redirecting > 0) hits.push({ urlId, issueId: 'links-to-redirect', detail: countOf(redirecting, 'redirecting target') });
         },
     );
     return hits;
@@ -137,5 +137,66 @@ export async function redirectHits(store: Store, sessionId: number): Promise<Ana
         after = rows.at(-1)!['start_url_id'] as number;
         await yieldToEventLoop();
     }
+    return hits;
+}
+
+/** The `to_url_id` of the first canonical edge out of `{alias}.url_id` (lowest position, self canonicals skipped). */
+const firstCanonical = (alias: string) =>
+    `(SELECT c.to_url_id FROM links c
+      WHERE c.session_id = ${alias}.session_id AND c.from_url_id = ${alias}.url_id AND c.type = 'canonical' AND c.to_url_id != c.from_url_id
+      ORDER BY c.position, c.rowid LIMIT 1)`;
+
+/**
+ * Canonical target issues on each OK source page, about its first canonical to another URL: the target
+ * has a row and is not a 200 or is noindex; the target itself canonicalizes to a third URL (a chain); no
+ * hyperlink in the session points at the target. The detail is the target URL.
+ */
+export async function canonicalHits(store: Store, sessionId: number): Promise<AnalysisHit[]> {
+    const hits: AnalysisHit[] = [];
+    await forEachSeqBatch(
+        store,
+        sessionId,
+        `SELECT s.url_id, s.target_id, tu.url AS target_url,
+                (t.url_id IS NOT NULL AND (t.status_code IS NULL OR t.status_code != 200
+                    OR t.indexability_reasons_json LIKE '%noindex%')) AS non_indexable,
+                (${firstCanonical('t')} != s.url_id) IS 1 AS chained,
+                NOT EXISTS (SELECT 1 FROM links h WHERE h.session_id = s.session_id AND h.to_url_id = s.target_id
+                            AND h.type = 'hyperlink') AS unlinked
+         FROM (SELECT p.session_id, p.url_id, p.seq, ${firstCanonical('p')} AS target_id FROM pages p
+               WHERE p.session_id = ? AND p.seq > ? AND p.seq <= ? AND p.fetch_status = 'ok') s
+         JOIN urls tu ON tu.session_id = s.session_id AND tu.id = s.target_id
+         LEFT JOIN pages t ON t.session_id = s.session_id AND t.url_id = s.target_id
+         ORDER BY s.seq`,
+        (r) => {
+            const urlId = r['url_id'] as number;
+            const detail = r['target_url'] as string;
+            if (r['non_indexable'] === 1) hits.push({ urlId, issueId: 'canonical-target-non-indexable', detail });
+            if (r['chained'] === 1) hits.push({ urlId, issueId: 'canonical-chain', detail });
+            if (r['unlinked'] === 1) hits.push({ urlId, issueId: 'canonical-unlinked', detail });
+        },
+    );
+    return hits;
+}
+
+/**
+ * Architecture issues on OK pages, from the inlink counts (so run after the inlink counts analysis):
+ * exactly one unique inlink, or none on a page other than the start page (an orphan, reached only by a
+ * redirect or a canonical).
+ */
+export async function architectureHits(store: Store, sessionId: number): Promise<AnalysisHit[]> {
+    const hits: AnalysisHit[] = [];
+    await forEachSeqBatch(
+        store,
+        sessionId,
+        `SELECT url_id, unique_inlinks_count FROM pages
+         WHERE session_id = ? AND seq > ? AND seq <= ? AND fetch_status = 'ok'
+           AND (unique_inlinks_count = 1 OR (crawl_depth > 0 AND unique_inlinks_count = 0))
+         ORDER BY seq`,
+        (r) => {
+            const urlId = r['url_id'] as number;
+            const issueId = r['unique_inlinks_count'] === 1 ? 'arch-single-inlink' : 'arch-orphan';
+            hits.push({ urlId, issueId, detail: null });
+        },
+    );
     return hits;
 }

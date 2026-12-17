@@ -113,7 +113,7 @@ describe('issues analysis', () => {
             link(u('/r'), { type: 'canonical' }),
         ]);
         await run();
-        expect(issuesOf('/')).toMatchObject({ 'links-to-broken': '2 broken targets', 'links-to-redirect': '1 redirecting targets' });
+        expect(issuesOf('/')).toMatchObject({ 'links-to-broken': '2 broken targets', 'links-to-redirect': '1 redirecting target' });
         expect(issuesOf('/ext-source')).not.toHaveProperty('links-to-broken');
         expect(issuesOf('/ext-source')).not.toHaveProperty('links-to-redirect');
         expect(issuesOf('/ok')).not.toHaveProperty('links-to-broken');
@@ -138,6 +138,54 @@ describe('issues analysis', () => {
         expect(issuesOf('/n')['response-redirect-non-indexable']).toBe(u('/noindexed'));
         expect(issuesOf('/n')).not.toHaveProperty('response-redirect-chain');
         expect(issuesOf('/m')).not.toHaveProperty('response-redirect-non-indexable');
+    });
+
+    it('flags canonical targets that are non-indexable, chained or unlinked, on the source page', async () => {
+        for (const p of ['/', '/a', '/b', '/c', '/d', '/e', '/f', '/self']) page(p);
+        page('/t404', { statusCode: 404, fetchStatus: 'http-error' });
+        const canonical = (to: string) => link(u(to), { type: 'canonical' });
+        // Hyperlinks to every target but /f, so only /e's canonical is unlinked.
+        store.links.replaceFrom(sid, u('/'), ['/t404', '/c', '/d', '/self'].map((t, position) => link(u(t), { position })));
+        store.links.replaceFrom(sid, u('/a'), [canonical('/t404')]);
+        store.links.replaceFrom(sid, u('/b'), [canonical('/c')]);
+        store.links.replaceFrom(sid, u('/c'), [canonical('/d')]);
+        store.links.replaceFrom(sid, u('/e'), [canonical('/f')]);
+        store.links.replaceFrom(sid, u('/self'), [canonical('/self')]);
+        await run();
+        expect(issuesOf('/a')['canonical-target-non-indexable']).toBe(u('/t404'));
+        expect(issuesOf('/a')).not.toHaveProperty('canonical-chain');
+        expect(issuesOf('/a')).not.toHaveProperty('canonical-unlinked');
+        expect(issuesOf('/b')['canonical-chain']).toBe(u('/c'));
+        expect(issuesOf('/b')).not.toHaveProperty('canonical-target-non-indexable');
+        expect(issuesOf('/b')).not.toHaveProperty('canonical-unlinked');
+        expect(issuesOf('/c')).not.toHaveProperty('canonical-chain');
+        expect(issuesOf('/e')['canonical-unlinked']).toBe(u('/f'));
+        expect(issuesOf('/e')).not.toHaveProperty('canonical-chain');
+        expect(issuesOf('/e')).not.toHaveProperty('canonical-target-non-indexable');
+        for (const id of ['canonical-target-non-indexable', 'canonical-chain', 'canonical-unlinked']) {
+            expect(issuesOf('/self')).not.toHaveProperty(id);
+        }
+    });
+
+    it('flags orphan and single-inlink pages', async () => {
+        page('/', { crawlDepth: 0 });
+        page('/o');
+        page('/s');
+        page('/m');
+        store.links.replaceFrom(sid, u('/'), [
+            link(u('/s'), { position: 0 }),
+            link(u('/s'), { position: 1 }),
+            link(u('/m'), { position: 2 }),
+            link(u('/o'), { type: 'canonical', position: 3 }),
+        ]);
+        store.links.replaceFrom(sid, u('/s'), [link(u('/m'))]);
+        await run();
+        expect(issuesOf('/')).not.toHaveProperty('arch-orphan');
+        expect(issuesOf('/o')).toHaveProperty('arch-orphan', null);
+        expect(issuesOf('/s')).toHaveProperty('arch-single-inlink', null);
+        expect(issuesOf('/s')).not.toHaveProperty('arch-orphan');
+        expect(issuesOf('/m')).not.toHaveProperty('arch-single-inlink');
+        expect(issuesOf('/m')).not.toHaveProperty('arch-orphan');
     });
 
     it('re-runs page checks with current thresholds and keeps page rows', async () => {

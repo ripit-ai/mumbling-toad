@@ -1,5 +1,5 @@
 import type { Analysis } from './index.js';
-import { duplicateHits, linkHits, redirectHits } from './issues/cross-page.js';
+import { architectureHits, canonicalHits, duplicateHits, linkHits, redirectHits } from './issues/cross-page.js';
 import { ISSUE_BY_ID, runPageChecks } from './issues/registry.js';
 import type { AnalysisHit } from './issues/types.js';
 import { analysisTransaction, yieldToEventLoop } from './transaction.js';
@@ -11,7 +11,7 @@ const PAGES_DONE = 50;
 const PRODUCERS_DONE = 90;
 
 /** The cross-page producers, in the order they run. */
-const PRODUCERS = [duplicateHits, linkHits, redirectHits];
+const PRODUCERS = [duplicateHits, linkHits, redirectHits, canonicalHits, architectureHits];
 
 /**
  * Throw if a hit is not of an analysis-scope issue: `replaceAnalysis` inserts with OR REPLACE, so a
@@ -28,7 +28,8 @@ export function assertAnalysisScope(hits: readonly AnalysisHit[]): void {
 /**
  * Recomputes every issue of the session: re-runs the page checks on each stored page (so threshold
  * changes apply to old sessions), then replaces the analysis-scope issues (duplicates, links to broken
- * or redirecting URLs, redirect chains). Runs after the redirect chains analysis, whose rows it reads.
+ * or redirecting URLs, redirect chains, canonical targets, orphan and single-inlink pages). Runs after
+ * the redirect chains and inlink counts analyses, whose results it reads.
  */
 export const issuesAnalysis: Analysis = {
     id: 'issues',
