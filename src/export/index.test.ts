@@ -1,9 +1,19 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { redirectChains } from '../analysis/redirect-chains.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Store } from '../storage/store.js';
 import { tmpDir } from '../storage/test-helpers.js';
-import { makeSession, seedPages } from '../test-support/pages.js';
-import { CSV_COLUMNS, exportResults } from './index.js';
+import { makeNewPage, makeSession, seedPages } from '../test-support/pages.js';
+import {
+  CSV_COLUMNS,
+  exportBaseName,
+  exportBrokenLinks,
+  exportIssues,
+  exportIssuesSummary,
+  exportRedirects,
+  exportResults,
+} from './index.js';
 
 describe('exportResults', () => {
   let store: Store;
@@ -91,5 +101,103 @@ describe('exportResults', () => {
     }
     expect(readFileSync(csvPath, 'utf8').trim().split('\n')).toHaveLength(12_001);
     expect(JSON.parse(readFileSync(jsonPath, 'utf8')).pages).toHaveLength(12_000);
+  });
+
+  it('exports only the current query, in its sort order', () => {
+    store.pages.upsert(sid, makeNewPage('https://e.com/a', { title: 'b' }));
+    store.pages.upsert(sid, makeNewPage('https://e.com/b', { title: 'c', statusCode: 404, fetchStatus: 'http-error' }));
+    store.pages.upsert(sid, makeNewPage('https://e.com/c', { title: 'a' }));
+
+    const filtered = exportResults(store, sid, 'e.com', dir, { statusClass: '4xx' });
+    const filteredLines = readFileSync(filtered.csvPath, 'utf8').trim().split('\n');
+    expect(filteredLines).toHaveLength(2);
+    expect(filteredLines[1]).toContain('https://e.com/b');
+    expect(JSON.parse(readFileSync(filtered.jsonPath, 'utf8')).pages.map((p: { url: string }) => p.url)).toEqual([
+      'https://e.com/b',
+    ]);
+
+    // A second directory: both exports may land in the same second, under the same name.
+    mkdirSync(join(dir, 'sorted'));
+    const sorted = exportResults(store, sid, 'e.com', join(dir, 'sorted'), { sort: 'title', dir: 'desc' });
+    const urls = readFileSync(sorted.csvPath, 'utf8').trim().split('\n').slice(1).map((l) => l.split(',')[0]);
+    expect(urls).toEqual(['https://e.com/b', 'https://e.com/a', 'https://e.com/c']);
+  });
+
+  it("writes each page's issue ids into the issues column", () => {
+    seedPages(store, sid, 1, 'https://e.com');
+    const urlId = store.urls.idOf(sid, 'https://e.com/p0')!;
+    store.issues.replaceForPage(sid, urlId, [
+      { issueId: 'title-missing', detail: null },
+      { issueId: 'response-4xx', detail: '404' },
+    ]);
+    const { csvPath } = exportResults(store, sid, 'e.com', dir);
+    const [header, row] = readFileSync(csvPath, 'utf8').trim().split('\n');
+    expect(header!.split(',').at(-1)).toBe('issues');
+    expect(row!.split(',').at(-1)).toBe('response-4xx;title-missing');
+  });
+});
+
+describe('reports', () => {
+  let store: Store;
+  let sid: number;
+  let dir: string;
+
+  beforeEach(() => {
+    store = Store.open(':memory:');
+    sid = makeSession(store, 'https://e.com/');
+    dir = tmpDir();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    store.close();
+  });
+
+  it('names every report with the shared base name and suffix', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-16T09:08:07.000Z'));
+    expect(exportBaseName('https://e.com')).toBe('e-com-20261216-090807');
+    const paths = [
+      exportIssues(store, sid, 'e.com', dir),
+      exportBrokenLinks(store, sid, 'e.com', dir),
+      exportRedirects(store, sid, 'e.com', dir),
+      exportIssuesSummary(store, sid, 'e.com', dir),
+    ];
+    const suffixes = ['-issues.csv', '-broken-links.csv', '-redirects.csv', '-issues.md'];
+    paths.forEach((p, i) => {
+      expect(p.startsWith(`${dir}/e-com-20261216-`)).toBe(true);
+      expect(p.endsWith(suffixes[i]!)).toBe(true);
+      expect(existsSync(p)).toBe(true);
+    });
+  });
+
+  it('writes the session issues, broken links, redirect chains and summary, flushing the buffer first', async () => {
+    store.pages.upsert(sid, makeNewPage('https://e.com/a', { statusCode: 301, fetchStatus: 'redirect', redirectUrl: 'https://e.com/b', redirectType: '301' }));
+    store.pages.upsert(sid, makeNewPage('https://e.com/b'));
+    store.pages.upsert(sid, makeNewPage('https://e.com/gone', { statusCode: 404, fetchStatus: 'http-error' }));
+    store.links.replaceFrom(sid, 'https://e.com/b', [
+      { toUrl: 'https://e.com/gone', type: 'hyperlink', anchor: 'Gone', rel: '', nofollow: false, isInternal: true, position: 0 },
+    ]);
+    await redirectChains.run({ store, sessionId: sid, progress: () => {} });
+    // Only the buffered issue below: drop the hits the page writes produced.
+    store.db.prepare('DELETE FROM page_issues WHERE session_id = ?').run(sid);
+    const goneId = store.urls.idOf(sid, 'https://e.com/gone')!;
+    store.buffer.enqueue(() => store.issues.replaceForPage(sid, goneId, [{ issueId: 'response-4xx', detail: '404' }]));
+
+    expect(readFileSync(exportIssues(store, sid, 'e.com', dir), 'utf8').trim().split('\n')).toEqual([
+      'issue_id,type,priority,category,issue,url,detail',
+      'response-4xx,issue,high,response,4xx client error,https://e.com/gone,404',
+    ]);
+    expect(readFileSync(exportBrokenLinks(store, sid, 'e.com', dir), 'utf8').trim().split('\n')).toEqual([
+      'source,target,anchor,status',
+      'https://e.com/b,https://e.com/gone,Gone,404',
+    ]);
+    expect(readFileSync(exportRedirects(store, sid, 'e.com', dir), 'utf8').trim().split('\n')).toEqual([
+      'start,hops,final,final_status,loop,temporary',
+      'https://e.com/a,1,https://e.com/b,200,no,no',
+    ]);
+    const md = readFileSync(exportIssuesSummary(store, sid, 'e.com', dir), 'utf8');
+    expect(md).toContain('# Issues summary: https://e.com/');
+    expect(md).toContain('| 4xx client error | issue | high | 1 |');
   });
 });

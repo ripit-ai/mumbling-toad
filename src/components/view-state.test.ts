@@ -5,8 +5,10 @@ import {
     canFollow,
     clearFilters,
     editLine,
+    EXPORT_CHOICES,
     filterChain,
     nextSort,
+    pagesExportMessage,
     QUICK_FILTERS,
     SORT_KEYS,
     sortLabel,
@@ -61,5 +63,21 @@ describe('view state', () => {
         expect(SORT_KEYS[0]).toBe('url');
         expect(SORT_KEYS).toContain('linkScore');
         expect(filterChain({ statusClass: 'none', indexable: false, html: false }, (id) => id)).toEqual(['No response', 'Non-indexable', 'Non-HTML']);
+    });
+
+    it('lists the E menu exports in order', () => {
+        expect(EXPORT_CHOICES.map((c) => c.label)).toEqual([
+            'Full pages CSV + JSON',
+            'All issues CSV',
+            'Broken links CSV',
+            'Redirect chains CSV',
+            'Issues summary (Markdown)',
+        ]);
+    });
+
+    it('names the row count in the Pages export message only for a non-default query', () => {
+        expect(pagesExportMessage('e.csv', {}, 10)).toBe('Exported to e.csv');
+        expect(pagesExportMessage('e.csv', { statusClass: '4xx' }, 3)).toBe('Exported 3 rows to e.csv');
+        expect(pagesExportMessage('e.csv', { sort: 'title', dir: 'asc' }, 10)).toBe('Exported 10 rows to e.csv');
     });
 });

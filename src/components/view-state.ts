@@ -1,5 +1,5 @@
 import { COLUMN_DEFINITIONS } from '../constants.js';
-import type { PageQuery, SortKey, StatusClass } from '../storage/page-query.js';
+import { isDefaultQuery, type PageQuery, type SortKey, type StatusClass } from '../storage/page-query.js';
 
 /** The app's top-level views: `1` Pages, `2` Issues. */
 export type View = 'pages' | 'issues';
@@ -20,6 +20,22 @@ export const QUICK_FILTERS: readonly { id: QuickFilter; label: string }[] = [
     { id: 'html', label: 'HTML' },
     { id: 'non-html', label: 'Non-HTML' },
 ];
+
+export type ExportChoice = 'pages' | 'issues' | 'broken-links' | 'redirects' | 'issues-summary';
+
+/** The `E` menu. */
+export const EXPORT_CHOICES: readonly { id: ExportChoice; label: string }[] = [
+    { id: 'pages', label: 'Full pages CSV + JSON' },
+    { id: 'issues', label: 'All issues CSV' },
+    { id: 'broken-links', label: 'Broken links CSV' },
+    { id: 'redirects', label: 'Redirect chains CSV' },
+    { id: 'issues-summary', label: 'Issues summary (Markdown)' },
+];
+
+/** The flash after `e` in Pages: the row count is named when the query filters or sorts. */
+export function pagesExportMessage(fileName: string, q: PageQuery, total: number): string {
+    return isDefaultQuery(q) ? `Exported to ${fileName}` : `Exported ${total} rows to ${fileName}`;
+}
 
 /** What `S` cycles through: every table column, in COLUMN_DEFINITIONS order, whether or not it is in view. */
 export const SORT_KEYS: readonly SortKey[] = COLUMN_DEFINITIONS.map((c) => c.key as SortKey);

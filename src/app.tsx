@@ -15,12 +15,15 @@ import { ChoiceMenu } from './components/choice-menu.js';
 import { IssuesView } from './components/issues-view.js';
 import { issueRows } from './components/issues-view-model.js';
 import {
+  EXPORT_CHOICES,
   QUICK_FILTERS,
   applyQuickFilter,
   canFollow,
   clearFilters,
   nextSort,
+  pagesExportMessage,
   viewForKey,
+  type ExportChoice,
   type QuickFilter,
   type View,
 } from './components/view-state.js';
@@ -34,7 +37,13 @@ import { rebuildStats } from './storage/stats.js';
 import type { LaunchPlan } from './sessions/launch.js';
 import { countPending, createSession, prepareResume, prepareRestart, recoverFailedStart } from './sessions/lifecycle.js';
 import { normalizeUrl } from './utils.js';
-import { exportResults } from './export/index.js';
+import {
+  exportBrokenLinks,
+  exportIssues,
+  exportIssuesSummary,
+  exportRedirects,
+  exportResults,
+} from './export/index.js';
 import { runAnalyses, type AnalysisProgress } from './analysis/index.js';
 import { SessionLockedError } from './storage/sessions.js';
 import { ConsoleMessage, startCapture, stopCapture } from './console-capture.js';
@@ -431,6 +440,9 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
       if (input === 'e' && pageCount > 0) {
        runExport();
      }
+     if (input === 'E' && sessionId !== undefined) {
+       setMenu('export');
+     }
      if (input === 'o' && !optionsOpen) {
        setOptionsOpen(true);
      }
@@ -489,16 +501,40 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     setIsPaused(engine.isPaused);
   };
 
-  const runExport = () => {
+  /** Run an export of the shown session; `write` returns the path and the flash message for its file name. */
+  const exportWith = (write: (id: number, domain: string) => { path: string; message: (name: string) => string }) => {
     if (sessionId === undefined) return;
     try {
-      const { csvPath } = exportResults(store, sessionId, targetUrl || 'crawl');
-      const csvName = csvPath.split('/').pop();
-      setExportMessage(`Exported to ${csvName}`);
-      setTimeout(() => setExportMessage(''), 3000);
+      const { path, message } = write(sessionId, targetUrl || 'crawl');
+      flash(message(path.split('/').pop() ?? path));
     } catch (err) {
       onCrawlError(err instanceof Error ? err : new Error(String(err)));
     }
+  };
+
+  /** `e`: in Pages, the current query's rows as CSV and JSON; in Issues, every issue row as CSV. */
+  const runExport = () => {
+    exportWith((id, domain) =>
+      view === 'issues'
+        ? { path: exportIssues(store, id, domain), message: (name) => `Exported to ${name}` }
+        : {
+            path: exportResults(store, id, domain, undefined, query).csvPath,
+            message: (name) => pagesExportMessage(name, query, total),
+          },
+    );
+  };
+
+  /** An `E` menu choice: a whole-session export. */
+  const runMenuExport = (choice: ExportChoice) => {
+    exportWith((id, domain) => {
+      const path =
+        choice === 'pages' ? exportResults(store, id, domain, undefined, {}).csvPath
+        : choice === 'issues' ? exportIssues(store, id, domain)
+        : choice === 'broken-links' ? exportBrokenLinks(store, id, domain)
+        : choice === 'redirects' ? exportRedirects(store, id, domain)
+        : exportIssuesSummary(store, id, domain);
+      return { path, message: (name) => `Exported to ${name}` };
+    });
   };
 
   /**
@@ -610,6 +646,8 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
           setConsoleOpen(prev => !prev);
         } else if (hitLabel('e Export') && pageCount > 0) {
           runExport();
+        } else if (hitLabel('E Exports') && sessionId !== undefined) {
+          setMenu('export');
         } else if (hitLabel('q Back')) {
           backToPrompt();
         }
@@ -850,6 +888,19 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
             onChoose={(f) => {
               setQuery(q => applyQuickFilter(q, f));
               setMenu(null);
+            }}
+            onCancel={() => setMenu(null)}
+          />
+        </Box>
+      )}
+      {menu === 'export' && (
+        <Box position="absolute" marginTop={TAB_LINE_HEIGHT + 1} marginLeft={2}>
+          <ChoiceMenu<ExportChoice>
+            title="Export"
+            options={EXPORT_CHOICES}
+            onChoose={(choice) => {
+              setMenu(null);
+              runMenuExport(choice);
             }}
             onCancel={() => setMenu(null)}
           />
