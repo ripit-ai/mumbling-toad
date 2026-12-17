@@ -21,7 +21,7 @@ import {
 import { runExtractors } from './extractors/index.js';
 import { extractLinks } from './extractors/links.js';
 import { deriveIndexability } from './indexability.js';
-import { parseRobotsDirectives } from './robots-directives.js';
+import { parseDirectives, parseRobotsDirectives } from './robots-directives.js';
 import { SqliteRequestManager } from './request-manager.js';
 import { createScope, isInternal, passesPatterns, redirectFollow, type Scope } from './scope.js';
 import {
@@ -676,7 +676,8 @@ export class CrawlEngine {
         this.recordPage(this.fieldlessPage(base, 'http-error'));
         return;
       case 'non-html':
-        this.recordPage(this.fieldlessPage(base, 'non-html'));
+        // Only a 2xx non-HTML row records its X-Robots-Tag and directives.
+        this.recordPage(this.fieldlessPage(base, 'non-html', decision.status >= 200 && decision.status < 300 ? response.headers : undefined));
         return;
       case 'html': {
         let rendered: RenderResult | null = null;
@@ -706,6 +707,13 @@ export class CrawlEngine {
         });
         const follow = redirect ? this.admitRedirect(context, redirect.url) : false;
         const edges: LinkInput[] = extracted.map(({ url: toUrl, ...l }) => ({ ...l, toUrl, isInternal: isInternal(toUrl, this.scope) }));
+        const { canonicalHeader } = fields;
+        if (canonicalHeader && !edges.some((e) => e.type === 'canonical' && e.toUrl === canonicalHeader)) {
+          edges.push({
+            toUrl: canonicalHeader, type: 'canonical', anchor: '', rel: 'canonical', nofollow: false,
+            isInternal: isInternal(canonicalHeader, this.scope), position: edges.length,
+          });
+        }
         if (redirect) {
           edges.push(this.redirectEdge(redirect.url, redirect.type === 'javascript' ? 'javascript-redirect' : 'meta-refresh', edges.length));
         }
@@ -733,7 +741,11 @@ export class CrawlEngine {
         // an external host is never contacted, not even for its robots.txt. With Respect meta robots on, a
         // nofollow page queues none of its links and a nofollow/sponsored/ugc link is not queued (both are
         // still recorded as edges above); redirects, meta refreshes and script redirects are followed anyway.
-        const urls = [...new Set(this.followableLinks(hyperlinks, fields, request).map((l) => l.url).filter((u) => this.inScope(u)))];
+        // Canonical targets (HTML and Link header) are queued whatever Respect meta robots says.
+        const canonicalTargets = edges.filter((e) => e.type === 'canonical' && e.toUrl !== url).map((e) => e.toUrl);
+        const urls = [...new Set(
+          [...this.followableLinks(hyperlinks, fields, request).map((l) => l.url), ...canonicalTargets].filter((u) => this.inScope(u)),
+        )];
         if (urls.length > 0) {
           await context.addRequests(urls, {
             transformRequestFunction: (r) => ({ ...r, uniqueKey: canonicalizeUrl(r.url) }),
@@ -890,11 +902,16 @@ export class CrawlEngine {
     return hyperlinks.filter((l) => !NOFOLLOW_REL.test(l.rel));
   }
 
-  /** A row with no extracted fields: redirects, error responses not parsed, non-HTML. */
-  private fieldlessPage(base: RowBase, fetchStatus: 'redirect' | 'http-error' | 'non-html'): NewPage {
+  /**
+   * A row with no extracted fields: redirects, error responses not parsed, non-HTML. `headers`, given for
+   * 2xx non-HTML rows only, supplies the X-Robots-Tag and its directives; other rows get none.
+   */
+  private fieldlessPage(base: RowBase, fetchStatus: 'redirect' | 'http-error' | 'non-html', headers?: Headers): NewPage {
+    const token = this.options.robotsUserAgent;
+    const xRobotsTag = headers ? (headers.get('x-robots-tag') || '').toLowerCase() : '';
     const { reasons } = deriveIndexability({
-      fields: { canonical: '', metaRobots: '', xRobotsTag: '' },
-      robotsToken: this.options.robotsUserAgent,
+      fields: { canonical: '', metaRobots: '', xRobotsTag },
+      robotsToken: token,
       statusCode: base.statusCode,
       fetchStatus,
       finalUrl: base.finalUrl,
@@ -908,11 +925,12 @@ export class CrawlEngine {
       wordCount: 0,
       canonical: '',
       metaRobots: '',
-      xRobotsTag: '',
+      xRobotsTag,
       isIndexable: reasons.length === 0,
       indexabilityReasons: reasons,
       screenshotPath: null,
       ...NO_AUDIT_FIELDS,
+      ...(headers ? { directives: parseDirectives({ metaRobots: '', xRobotsTag, token }) } : {}),
     };
   }
 
