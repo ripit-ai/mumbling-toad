@@ -33,6 +33,18 @@ describe('SessionRepo', () => {
         expect(read.userAgent).toBe('OldBot/1.0');
     });
 
+    it('defaults browser options for sessions stored before they existed', () => {
+        const repo = new SessionRepo(db);
+        const s = repo.create(input);
+        db.prepare('UPDATE sessions SET options_json = ? WHERE id = ?').run(JSON.stringify({ maxPages: 7 }), s.id);
+        const read = repo.get(s.id)!.options;
+        expect(read.maxPages).toBe(7);
+        expect(read.blockAssets).toBe(false);
+        expect(read.renderWaitMs).toBe(5000);
+        expect(read.screenshots).toBe('off');
+        expect(read.viewport).toEqual({ preset: 'medium-desktop', width: 1366, height: 768 });
+    });
+
     it('lists newest first', () => {
         const repo = new SessionRepo(db);
         const a = repo.create(input);

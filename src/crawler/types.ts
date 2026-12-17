@@ -49,6 +49,22 @@ export interface CrawlStats {
 /**
  * Configuration options for a crawl session.
  */
+export type ScreenshotMode = 'off' | 'viewport' | 'full-page';
+
+export type ViewportPreset =
+  | 'large-desktop'
+  | 'medium-desktop'
+  | 'small-desktop'
+  | 'large-mobile'
+  | 'small-mobile'
+  | 'custom';
+
+export interface Viewport {
+  preset: ViewportPreset;
+  width: number;
+  height: number;
+}
+
 export interface CrawlOptions {
   /** Maximum number of concurrent requests (default: 5) */
   maxConcurrency: number;
@@ -65,8 +81,20 @@ export interface CrawlOptions {
   /** Whether to respect robots.txt file (default: true) */
   respectRobotsTxt: boolean;
 
-  /** Whether to render JavaScript (default: false, not implemented in v1) */
+  /** Whether to render JavaScript (default: false) */
   renderJs: boolean;
+
+  /** Block images, fonts and media in the browser (default: false) */
+  blockAssets: boolean;
+
+  /** Extra wait after network idle, in ms, 0-60000 (default: 5000) */
+  renderWaitMs: number;
+
+  /** Screenshot capture mode (default: 'off') */
+  screenshots: ScreenshotMode;
+
+  /** Browser viewport (default: medium desktop 1366x768) */
+  viewport: Viewport;
 
   /** User-Agent header value (default: "MumblingToad SEO Crawler/1.0") */
   userAgent: string;

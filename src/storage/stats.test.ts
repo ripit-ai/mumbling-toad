@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
 import type { NewPage } from '../crawler/types.js';
 import { rebuildStats } from './stats.js';
 import { Store } from './store.js';
@@ -40,6 +41,7 @@ describe('rebuildStats', () => {
         const s = store.sessions.create({
             startUrl: 'https://a.test/',
             options: {
+                ...DEFAULT_CRAWL_OPTIONS,
                 maxConcurrency: 1,
                 requestDelayMs: 0,
                 maxPages: 10,
