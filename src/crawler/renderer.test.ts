@@ -172,6 +172,31 @@ describe('Renderer', () => {
         expect(reload.clientRedirect).toBeNull();
     });
 
+    it('does not report a reload as a redirect when the input URL is not normalised', { timeout: TIMEOUT }, async () => {
+        const s = await site();
+        const r = await launch();
+        const reload = await r.render(
+            input(s, `<title>a</title><script>if (!sessionStorage.x) { sessionStorage.x = 1; location.reload() }</script>`, {
+                url: `${s.url}/a/..`,
+            }),
+        );
+        expect(reload.clientRedirect).toBeNull();
+        const hash = await r.render(input(s, `<title>a</title><script>location.hash='#b'</script>`, { url: `${s.url}#a` }));
+        expect(hash.clientRedirect).toBeNull();
+    });
+
+    it('keeps the document when a navigation is intercepted just before the navigation timeout', { timeout: TIMEOUT }, async () => {
+        // The image holds back `load` past the timeout; the script navigates 300 ms before it, so the
+        // 1 s grace after the interception outlasts the timeout.
+        const s = await site({ '/slow.png': { body: '', delayMs: 10_000 }, '/next': { body: '<title>next</title>' } });
+        const r = await launch({ navigationTimeoutMs: 1500 });
+        const res = await r.render(
+            input(s, `<html><head><title>Start</title></head><body><img src="/slow.png"><script>setTimeout(() => { location.href = '/next' }, 1200)</script></body></html>`),
+        );
+        expect(res.clientRedirect).toBe(`${s.url}/next`);
+        expect(res.html).toContain('<title>Start</title>');
+    });
+
     it('loads third-party assets from any host', { timeout: TIMEOUT }, async () => {
         const s = await site();
         const other = await site({ '/a.js': { headers: { 'content-type': 'text/javascript' }, body: '1' } }, '127.0.0.2');
@@ -241,6 +266,19 @@ describe('Renderer', () => {
             const res = await r.render(input(s, tall(3000)));
             expect(res.screenshot).toBeNull();
             expect(res.screenshotError).toBeNull();
+        });
+
+        it('returns the html with a screenshot error when the screenshot outlasts its share of the deadline', { timeout: TIMEOUT }, async () => {
+            const s = await site();
+            const r = await launch({ screenshots: 'full-page', renderWaitMs: 0, postLoadGraceMs: 1000 });
+            // Test-only: stand in a screenshot that never finishes.
+            (r as unknown as { screenshot: () => Promise<Buffer> }).screenshot = () => new Promise(() => {});
+            const started = Date.now();
+            const res = await r.render(input(s, '<title>slow shot</title>'));
+            expect(Date.now() - started).toBeLessThan(5_000);
+            expect(res.html).toContain('<title>slow shot</title>');
+            expect(res.screenshot).toBeNull();
+            expect(res.screenshotError).toMatch(/screenshot did not finish within \d+ ms/);
         });
 
         it('clips a full-page screenshot of a very tall page at 16 384 px', { timeout: TIMEOUT }, async () => {
@@ -377,6 +415,15 @@ describe('Renderer', () => {
         await r.close();
         await expectRenderError(p, 'closed');
         expect(r.crashes).toBe(0);
+    });
+
+    it('a second close() waits for the browser to close', { timeout: TIMEOUT }, async () => {
+        const r = await launch();
+        const browser = browserOf(r);
+        const first = r.close();
+        await r.close();
+        expect(browser.isConnected()).toBe(false);
+        await first;
     });
 
     it('reports a missing Chromium with the install command', { timeout: TIMEOUT }, async () => {

@@ -19,13 +19,19 @@ export const CHROMIUM_SANDBOX_MESSAGE =
 /** Chromium cannot capture a taller image: full-page screenshots are clipped to it. */
 export const MAX_SCREENSHOT_HEIGHT = 16384;
 
-const DEFAULT_NAVIGATION_TIMEOUT_MS = 30_000;
-const DEFAULT_POST_LOAD_GRACE_MS = 30_000;
+/** Default cap on the page load (to `load`). The engine sizes its handler timeout from these. */
+export const DEFAULT_NAVIGATION_TIMEOUT_MS = 30_000;
+/** Default time after `load` (on top of `renderWaitMs`) for the wait, screenshot and content. */
+export const DEFAULT_POST_LOAD_GRACE_MS = 30_000;
+/** How long closing a render's context may take before it is abandoned. */
+export const CONTEXT_CLOSE_TIMEOUT_MS = 5_000;
 const SCREENSHOT_TIMEOUT_MS = 30_000;
-const CONTEXT_CLOSE_TIMEOUT_MS = 5_000;
+/** Part of the post-load deadline kept back from the screenshot for reading the DOM, at most. */
+const CONTENT_RESERVE_MS = 5_000;
 const DISCONNECT_GRACE_MS = 2_000;
 /** After a later main-frame navigation is intercepted, how long `load` may still take before the DOM is read as it stands. */
 const REDIRECT_LOAD_GRACE_MS = 1_000;
+// These match Playwright's error wording, checked against Playwright 1.63.0: re-check them when upgrading.
 const TARGET_CLOSED = /target page, context or browser has been closed|browser has been closed/i;
 const MISSING_EXECUTABLE = /executable doesn't exist/i;
 const SANDBOX_FAILED = /sandboxing failed|no usable sandbox/i;
@@ -84,7 +90,17 @@ interface Running {
 }
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
-const withoutFragment = (url: string) => url.split('#', 1)[0];
+
+/** The URL parsed (so equivalent spellings compare equal) without its fragment; the raw text if it doesn't parse. */
+function withoutFragment(url: string): string {
+    try {
+        const parsed = new URL(url);
+        parsed.hash = '';
+        return parsed.href;
+    } catch {
+        return url.split('#', 1)[0]!;
+    }
+}
 
 /**
  * One headless Chromium per crawl; a fresh context (no cookies, storage or service workers carried over)
@@ -94,6 +110,7 @@ export class Renderer {
     private running: Running | null = null;
     private relaunching: Promise<Running> | null = null;
     private closing = false;
+    private closed: Promise<void> | null = null;
     private crashCount = 0;
     private readonly contextOptions: BrowserContextOptions;
 
@@ -137,8 +154,13 @@ export class Renderer {
         }
     }
 
-    async close(): Promise<void> {
-        if (this.closing) return;
+    /** Closes the browser. Every call returns the same promise, settled once the browser has closed. */
+    close(): Promise<void> {
+        this.closed ??= this.shutDown();
+        return this.closed;
+    }
+
+    private async shutDown(): Promise<void> {
         this.closing = true;
         const running = this.running ?? (await this.relaunching?.catch(() => null));
         this.running = null;
@@ -246,9 +268,11 @@ export class Renderer {
         await this.load(loaded, input.url, navigated);
 
         // A script that loops after load would hang content() and the screenshot: bound the whole phase.
-        const deadlineMs = Math.max(0, this.opts.renderWaitMs) + (this.opts.postLoadGraceMs ?? DEFAULT_POST_LOAD_GRACE_MS);
+        const grace = this.opts.postLoadGraceMs ?? DEFAULT_POST_LOAD_GRACE_MS;
+        const deadlineMs = Math.max(0, this.opts.renderWaitMs) + grace;
+        const deadlineAt = Date.now() + deadlineMs;
         const { html, screenshot, screenshotError } = await withDeadline(
-            this.afterLoad(loaded),
+            this.afterLoad(loaded, deadlineAt, Math.min(CONTENT_RESERVE_MS, grace / 2)),
             deadlineMs,
             () => new RenderError('page', `render did not finish within ${deadlineMs} ms after load`),
         );
@@ -257,21 +281,29 @@ export class Renderer {
 
     /**
      * Navigate to the document and wait for `load`. A navigation the page starts while still loading stops
-     * its load, so once one is intercepted, `load` gets a short grace and the DOM is then read as it stands.
+     * its load, so once one is intercepted, `load` gets a short grace and the DOM is then read as it stands
+     * (even if `load` times out during that grace).
      */
     private async load(page: Page, url: string, navigated: Promise<void>): Promise<void> {
         const timeout = this.opts.navigationTimeoutMs ?? DEFAULT_NAVIGATION_TIMEOUT_MS;
         const started = Date.now();
+        let intercepted = false;
+        void navigated.then(() => (intercepted = true));
         await page.goto(url, { waitUntil: 'commit', timeout });
         const loaded = page.waitForLoadState('load', { timeout: Math.max(1, timeout - (Date.now() - started)) });
         loaded.catch(() => {});
         let grace: ReturnType<typeof delay> | undefined;
         try {
             await Promise.race([
-                loaded,
+                // Once a navigation was intercepted, the grace below decides when the DOM is read.
+                loaded.catch((err: unknown) => {
+                    if (!intercepted) throw err;
+                    return new Promise<void>(() => {});
+                }),
                 navigated.then(async () => {
                     grace = delay(REDIRECT_LOAD_GRACE_MS);
-                    await Promise.race([loaded.catch(() => {}), grace]);
+                    // `load` ends the grace early; its timeout does not: the DOM is read once the grace is over.
+                    await Promise.race([loaded, grace]).catch(() => grace);
                 }),
             ]);
         } finally {
@@ -279,14 +311,24 @@ export class Renderer {
         }
     }
 
-    private async afterLoad(page: Page): Promise<Omit<RenderResult, 'clientRedirect'>> {
+    /**
+     * Network-idle wait, screenshot, then the DOM. The screenshot must finish `reserveMs` before
+     * `deadlineAt`, so a slow one becomes a screenshot error and the DOM is still read in time.
+     */
+    private async afterLoad(page: Page, deadlineAt: number, reserveMs: number): Promise<Omit<RenderResult, 'clientRedirect'>> {
         await waitForNetworkIdle(page, this.opts.renderWaitMs);
 
         let screenshot: Buffer | null = null;
         let screenshotError: string | null = null;
         if (this.opts.screenshots !== 'off') {
+            const budget = Math.floor(Math.min(SCREENSHOT_TIMEOUT_MS, deadlineAt - reserveMs - Date.now()));
             try {
-                screenshot = await this.screenshot(page);
+                if (budget <= 0) throw new Error('no time left for a screenshot');
+                screenshot = await withDeadline(
+                    this.screenshot(page, budget),
+                    budget,
+                    () => new Error(`screenshot did not finish within ${budget} ms`),
+                );
             } catch (err) {
                 screenshotError = message(err);
             }
@@ -295,8 +337,8 @@ export class Renderer {
         return { html: await page.content(), screenshot, screenshotError };
     }
 
-    private async screenshot(page: Page): Promise<Buffer> {
-        if (this.opts.screenshots === 'viewport') return page.screenshot({ timeout: SCREENSHOT_TIMEOUT_MS });
+    private async screenshot(page: Page, timeout: number): Promise<Buffer> {
+        if (this.opts.screenshots === 'viewport') return page.screenshot({ timeout });
         const { width, height } = await page.evaluate(() => {
             const root = document.documentElement;
             return {
@@ -304,12 +346,8 @@ export class Renderer {
                 height: Math.max(root.scrollHeight, document.body?.scrollHeight ?? 0),
             };
         });
-        if (height <= MAX_SCREENSHOT_HEIGHT) return page.screenshot({ fullPage: true, timeout: SCREENSHOT_TIMEOUT_MS });
-        return page.screenshot({
-            fullPage: true,
-            clip: { x: 0, y: 0, width, height: MAX_SCREENSHOT_HEIGHT },
-            timeout: SCREENSHOT_TIMEOUT_MS,
-        });
+        if (height <= MAX_SCREENSHOT_HEIGHT) return page.screenshot({ fullPage: true, timeout });
+        return page.screenshot({ fullPage: true, clip: { x: 0, y: 0, width, height: MAX_SCREENSHOT_HEIGHT }, timeout });
     }
 }
 
