@@ -127,6 +127,40 @@ describe('Renderer', () => {
         expect(paths(s)).not.toContain('/next');
     });
 
+    it('keeps the document of a page that redirects after load', { timeout: TIMEOUT }, async () => {
+        const s = await site({ '/next': { body: '<title>next</title>' } });
+        const r = await launch({ renderWaitMs: 1000 });
+        const res = await r.render(
+            input(s, `<title>a</title><script>addEventListener('load', () => setTimeout(() => {document.title='Set';location.href='/next'}, 50))</script>`),
+        );
+        expect(res.clientRedirect).toBe(`${s.url}/next`);
+        expect(res.html).toContain('<title>Set</title>');
+        expect(paths(s)).not.toContain('/next');
+    });
+
+    it('keeps the document of a page that redirects while parsing, well inside the navigation timeout', { timeout: TIMEOUT }, async () => {
+        const s = await site({ '/next': { body: '<title>next</title>' } });
+        const r = await launch({ navigationTimeoutMs: 10_000 });
+        const started = Date.now();
+        const res = await r.render(input(s, `<html><head><title>Start</title><script>location.href='/next'</script></head><body></body></html>`));
+        expect(Date.now() - started).toBeLessThan(5_000);
+        expect(res.clientRedirect).toBe(`${s.url}/next`);
+        expect(res.html).toContain('<title>Start</title>');
+        expect(paths(s)).not.toContain('/next');
+    });
+
+    it('keeps the document when the browser acts on a meta refresh', { timeout: TIMEOUT }, async () => {
+        const s = await site({ '/m': { body: '<title>m</title>' } });
+        const r = await launch({ navigationTimeoutMs: 10_000 });
+        const started = Date.now();
+        const res = await r.render(input(s, `<html><head><title>Start</title><meta http-equiv="refresh" content="0;url=/m"></head><body><h1>Here</h1></body></html>`));
+        expect(Date.now() - started).toBeLessThan(5_000);
+        expect(res.clientRedirect).toBe(`${s.url}/m`);
+        expect(res.html).toContain('<title>Start</title>');
+        expect(res.html).toContain('http-equiv="refresh"');
+        expect(paths(s)).not.toContain('/m');
+    });
+
     it('ignores fragment changes and reloads', { timeout: TIMEOUT }, async () => {
         const s = await site();
         const r = await launch();

@@ -24,6 +24,8 @@ const DEFAULT_POST_LOAD_GRACE_MS = 30_000;
 const SCREENSHOT_TIMEOUT_MS = 30_000;
 const CONTEXT_CLOSE_TIMEOUT_MS = 5_000;
 const DISCONNECT_GRACE_MS = 2_000;
+/** After a later main-frame navigation is intercepted, how long `load` may still take before the DOM is read as it stands. */
+const REDIRECT_LOAD_GRACE_MS = 1_000;
 const TARGET_CLOSED = /target page, context or browser has been closed|browser has been closed/i;
 const MISSING_EXECUTABLE = /executable doesn't exist/i;
 const SANDBOX_FAILED = /sandboxing failed|no usable sandbox/i;
@@ -199,6 +201,9 @@ export class Renderer {
         let documentServed = false;
         let clientRedirect: string | null = null;
         let page: Page | null = null;
+        // Settles on the first later main-frame navigation the page attempts (a reload included).
+        let onNavigation: () => void = () => {};
+        const navigated = new Promise<void>((resolve) => (onNavigation = resolve));
 
         // On the context, not the page, so pop-ups' requests pass through it too.
         await context.route('**/*', async (route: Route) => {
@@ -218,7 +223,10 @@ export class Renderer {
                 if (clientRedirect === null && withoutFragment(request.url()) !== withoutFragment(input.url)) {
                     clientRedirect = request.url();
                 }
-                await route.abort();
+                onNavigation();
+                // 204 No Content: the browser cancels the navigation and keeps the current document. An
+                // aborted navigation would commit Chromium's error page in its place.
+                await route.fulfill({ status: 204 });
                 return;
             }
             if (this.opts.blockAssets && BLOCKED_RESOURCE_TYPES.has(request.resourceType())) {
@@ -235,10 +243,7 @@ export class Renderer {
         context.on('page', (other) => {
             if (other !== loaded) void other.close().catch(() => {});
         });
-        await loaded.goto(input.url, {
-            waitUntil: 'load',
-            timeout: this.opts.navigationTimeoutMs ?? DEFAULT_NAVIGATION_TIMEOUT_MS,
-        });
+        await this.load(loaded, input.url, navigated);
 
         // A script that loops after load would hang content() and the screenshot: bound the whole phase.
         const deadlineMs = Math.max(0, this.opts.renderWaitMs) + (this.opts.postLoadGraceMs ?? DEFAULT_POST_LOAD_GRACE_MS);
@@ -248,6 +253,30 @@ export class Renderer {
             () => new RenderError('page', `render did not finish within ${deadlineMs} ms after load`),
         );
         return { html, clientRedirect, screenshot, screenshotError };
+    }
+
+    /**
+     * Navigate to the document and wait for `load`. A navigation the page starts while still loading stops
+     * its load, so once one is intercepted, `load` gets a short grace and the DOM is then read as it stands.
+     */
+    private async load(page: Page, url: string, navigated: Promise<void>): Promise<void> {
+        const timeout = this.opts.navigationTimeoutMs ?? DEFAULT_NAVIGATION_TIMEOUT_MS;
+        const started = Date.now();
+        await page.goto(url, { waitUntil: 'commit', timeout });
+        const loaded = page.waitForLoadState('load', { timeout: Math.max(1, timeout - (Date.now() - started)) });
+        loaded.catch(() => {});
+        let grace: ReturnType<typeof delay> | undefined;
+        try {
+            await Promise.race([
+                loaded,
+                navigated.then(async () => {
+                    grace = delay(REDIRECT_LOAD_GRACE_MS);
+                    await Promise.race([loaded.catch(() => {}), grace]);
+                }),
+            ]);
+        } finally {
+            grace?.cancel();
+        }
     }
 
     private async afterLoad(page: Page): Promise<Omit<RenderResult, 'clientRedirect'>> {
