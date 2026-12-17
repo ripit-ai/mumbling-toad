@@ -25,7 +25,7 @@ MumblingToad already does the first thing Screaming Frog does: it crawls a site 
 
 The recommendations, in order:
 
-1. **Fix the foundations first.** Three options in the Options screen (depth, robots.txt, User-Agent) are shown but not applied. Redirects are followed silently, so a 301 shows up as the 200 of its destination. Nothing records which page linked to which.
+1. ~~**Fix the foundations first.** Three options in the Options screen (depth, robots.txt, User-Agent) are shown but not applied. Redirects are followed silently, so a 301 shows up as the 200 of its destination. Nothing records which page linked to which.~~ (done)
 2. **Build the link graph and an issues view.** Together they unlock broken-link sources, redirect chains, crawl depth, orphan detection and most of Screaming Frog's 300+ issue checks.
 3. **Broaden the per-page checks.** Title and description length, duplicates, heading structure, canonical problems, directives, URL hygiene and security headers are mostly cheap once the data is collected.
 4. **Add the workflows that make it a daily tool.** XML sitemap auditing, list mode, a headless CLI mode, saved crawls and crawl comparison, custom extraction.
@@ -62,12 +62,12 @@ Dependencies matter more than individual scores. The link graph and an issues en
 
 | # | Feature | Screaming Frog equivalent | Tier | Effort | Depends on |
 | --- | --- | --- | --- | --- | --- |
-| F1 | Apply depth, robots.txt and User-Agent options (done) | Spider config: limits, robots.txt, user-agent | 0 | S | — |
-| F2 | Include/exclude URL patterns (done) | Configuration > Include / Exclude | 0 | S | — |
-| F2a | Crawl scope: subdomain or registered domain (done) | Spider > Crawl > Crawl All Subdomains | 0 | S | — |
-| F3 | Record every redirect hop (done) | Response Codes tab, Redirect Chains report | 0 | M | — |
-| F4 | Link graph (inlinks/outlinks) (done) | Inlinks / Outlinks lower-window tabs, All Inlinks export | 0 | M | — |
-| F5 | Post-crawl analysis phase (done) | Crawl Analysis | 0 | M | F4 |
+| ~~F1~~ | ~~Apply depth, robots.txt and User-Agent options~~ (done) | ~~Spider config: limits, robots.txt, user-agent~~ | 0 | S | — |
+| ~~F2~~ | ~~Include/exclude URL patterns~~ (done) | ~~Configuration > Include / Exclude~~ | 0 | S | — |
+| ~~F2a~~ | ~~Crawl scope: subdomain or registered domain~~ (done) | ~~Spider > Crawl > Crawl All Subdomains~~ | 0 | S | — |
+| ~~F3~~ | ~~Record every redirect hop~~ (done) | ~~Response Codes tab, Redirect Chains report~~ | 0 | M | — |
+| ~~F4~~ | ~~Link graph (inlinks/outlinks)~~ (done) | ~~Inlinks / Outlinks lower-window tabs, All Inlinks export~~ | 0 | M | — |
+| ~~F5~~ | ~~Post-crawl analysis phase~~ (done) | ~~Crawl Analysis~~ | 0 | M | F4 |
 | F6 | Issues view with priorities | Issues tab, configurable issues (v25) | 1 | M | F5 |
 | F7 | Response code and redirect issues | Response Codes tab and filters | 1 | S | F3, F4 |
 | F8 | Broken links with source pages | Client Error (4xx) inlinks, Broken Links report | 1 | S | F4 |
@@ -83,11 +83,11 @@ Dependencies matter more than individual scores. The link graph and an issues en
 | F18 | XML sitemap audit | Sitemaps tab, Crawl Analysis | 2 | M | F5 |
 | F19 | List mode | Mode > List | 2 | S | — |
 | F20 | Headless CLI mode | Command-line interface, scheduling | 2 | M | F17 |
-| F21 | Save, reopen and compare crawls | Database storage, Compare mode, Auto Compare (v24) | 2 | L | F25 |
+| F21 | ~~Save, reopen~~ and compare crawls (save and reopen done) | Database storage, Compare mode, Auto Compare (v24) | 2 | L | F25 |
 | F22 | Duplicate and thin content | Content tab: exact/near duplicates, low content | 2 | M | F5 |
 | F23 | Image checks | Images tab | 2 | M | F4 |
 | F24 | Custom search and extraction | Custom Search, Custom Extraction | 2 | M | — |
-| F25 | Disk-backed crawl storage (done) | Database storage mode | 2 | L | — |
+| ~~F25~~ | ~~Disk-backed crawl storage~~ (done) | ~~Database storage mode~~ | 2 | L | — |
 | F26 | Hreflang checks | Hreflang tab | 2 | M | F5 |
 | F27 | Structured data extraction | Structured Data tab | 2 | M | — |
 | F28 | Social meta tags | Social tab (v25) | 2 | S | — |
@@ -111,7 +111,7 @@ Dependencies matter more than individual scores. The link graph and an issues en
 
 These aren't flashy, but most later features depend on them, and some fix things that are wrong today.
 
-### F1. Apply the depth, robots.txt and User-Agent options
+### ~~F1. Apply the depth, robots.txt and User-Agent options~~ (done)
 
 **Screaming Frog:** crawl depth limit, robots.txt respect/ignore/report, configurable user-agent with presets (Googlebot, Bingbot, etc.).
 
@@ -127,7 +127,7 @@ Use `onSkippedRequest` to record URLs skipped for robots.txt, so they can be lis
 
 **Effort:** S.
 
-### F2. Include/exclude URL patterns
+### ~~F2. Include/exclude URL patterns~~ (done)
 
 **Screaming Frog:** regex include and exclude lists, applied to discovered URLs. Version 25 added excluding links based on their link path (for example, links in a navigation block).
 
@@ -137,13 +137,13 @@ Use `onSkippedRequest` to record URLs skipped for robots.txt, so they can be lis
 
 **Effort:** S.
 
-### F2a. Crawl scope (done)
+### ~~F2a. Crawl scope~~ (done)
 
 **Screaming Frog:** crawls only the start subdomain by default; "Crawl All Subdomains" widens it to the whole domain.
 
 **Done:** `CrawlOptions.crawlScope` is `subdomain` (start host plus its www twin, the default) or `domain` (every host under the registered domain, using the public suffix list). Every request, robots.txt redirects included, stays inside the scope. There are deliberately no private-network restrictions, so staging and internal hosts can be crawled.
 
-### F3. Record every redirect hop
+### ~~F3. Record every redirect hop~~ (done)
 
 **Screaming Frog:** each redirect is its own row with status code and redirect target. There are filters and reports for redirect chains, redirect loops, redirects to non-200 URLs, and temporary vs permanent redirects.
 
@@ -159,7 +159,7 @@ Check whether `CheerioCrawler` exposes the option per request or needs a custom 
 
 **Effort:** M (the HTTP-level change needs investigation; chain reporting is easy once hops are rows).
 
-### F4. Link graph (inlinks and outlinks)
+### ~~F4. Link graph (inlinks and outlinks)~~ (done)
 
 **Screaming Frog:** for every URL, the lower window lists inlinks and outlinks with anchor text, alt text for image links, link type (hyperlink, image, canonical, hreflang, redirect), rel attributes (`nofollow`, `sponsored`, `ugc`), target and link position. There's a bulk "All Inlinks" export.
 
@@ -176,7 +176,7 @@ External links should be recorded as edges (and optionally checked with a `HEAD`
 
 **Effort:** M.
 
-### F5. Post-crawl analysis phase
+### ~~F5. Post-crawl analysis phase~~ (done)
 
 **Screaming Frog:** "Crawl Analysis" runs after the crawl to compute data that needs the whole crawl: link scores, sitemap comparisons, near duplicates, orphan pages, some canonical and hreflang checks.
 
@@ -374,7 +374,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** M.
 
-### F21. Save, reopen and compare crawls
+### F21. ~~Save, reopen~~ and compare crawls (save and reopen done)
 
 **Screaming Frog:** crawls are saved (to a database in database storage mode) and can be reopened later. Compare mode diffs two crawls (new, removed and changed URLs, and issues that appeared or were fixed). Version 24 added automatic comparison for scheduled and CLI crawls.
 
@@ -414,7 +414,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** M.
 
-### F25. Disk-backed crawl storage
+### ~~F25. Disk-backed crawl storage~~ (done)
 
 **Screaming Frog:** memory or database storage. Database mode supports crawls of millions of URLs and saves crawls automatically.
 
@@ -623,17 +623,17 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 Each phase is usable on its own.
 
 **Phase 1: Make what exists correct (Tier 0, about 1–2 weeks)**
-F1 options, F2 include/exclude, F33 config file, F3 redirect hops, F31 timing fix. (The canonical CSV column and the Options-restart fix are done.)
+~~F1 options~~, ~~F2 include/exclude~~, ~~F2a crawl scope~~, F33 config file, ~~F3 redirect hops~~, F31 timing fix. (The canonical CSV column and the Options-restart fix are done.)
 
 **Phase 2: Link graph and issues (about 2–3 weeks)**
-F4 link graph, F5 analysis phase, F6 issues view, F16 filters and views, then the cheap checks: F7, F8, F9, F10, F11, F12, F13, F14, F15, F17.
+~~F4 link graph~~, ~~F5 analysis phase~~, F6 issues view, F16 filters and views, then the cheap checks: F7, F8, F9, F10, F11, F12, F13, F14, F15, F17.
 _Result: a credible technical audit tool._
 
 **Phase 3: Workflows (about 3–4 weeks)**
 F19 list mode, F20 headless CLI, F18 sitemaps, F24 custom extraction, F28 social tags, F29 uncrawlable links, F30 auto throttle, F22 duplicates, F23 images.
 
 **Phase 4: Scale and history**
-F25 disk storage, F21 saved crawls and comparison, F26 hreflang, F27 structured data, F42 MCP server.
+~~F25 disk storage~~, F21 ~~saved crawls~~ and comparison, F26 hreflang, F27 structured data, F42 MCP server.
 
 **Phase 5: Heavy features, by demand**
 F34 JS rendering (then F36 accessibility), F35 Google integrations, F37 authentication, F38–F41, F43.
