@@ -57,3 +57,6 @@ export interface AnalysisHit extends IssueHit {
 
 /** Content checks apply only to pages fetched as HTML with a 2xx response. */
 export const isHtmlOk = (p: CheckPage): boolean => p.fetchStatus === 'ok';
+
+/** A count detail such as `1 form` or `3 forms`. */
+export const countOf = (n: number, singular: string, plural = `${singular}s`): string => `${n} ${n === 1 ? singular : plural}`;

@@ -98,6 +98,11 @@ describe('URL checks', () => {
     it.each<Row>([
         ['url-uppercase', { url: 'https://e.com/Page' }, null],
         ['url-uppercase', { url: 'https://E.COM/page' }, false],
+        ['url-uppercase', { url: 'https://e.com/About' }, null],
+        ['url-uppercase', { url: 'https://e.com/caf%C3%A9' }, false],
+        ['url-uppercase', { url: 'https://e.com/café' }, false],
+        ['url-uppercase', { url: 'https://e.com/a%2Fb' }, false],
+        ['url-uppercase', { url: 'https://e.com/a%2FB' }, null],
         ['url-underscores', { url: 'https://e.com/a_b' }, null],
         ['url-underscores', { url: 'https://e.com/a?x_y=1' }, false],
         ['url-non-ascii', { url: 'https://e.com/caf%C3%A9' }, null],
@@ -111,6 +116,8 @@ describe('URL checks', () => {
         ['url-parameters', { url: 'https://e.com/a' }, false],
         ['url-spaces', { url: 'https://e.com/a%20b' }, null],
         ['url-spaces', { url: 'https://e.com/a+b' }, null],
+        ['url-spaces', { url: 'https://e.com/a b' }, null],
+        ['url-spaces', { url: 'https://e.com/a?q=a%20b' }, false],
         ['url-spaces', { url: 'https://e.com/a?q=a+b' }, false],
         ['url-spaces', { url: 'https://e.com/a' }, false],
         ['url-too-long', { url: 'https://e.com/' + 'a'.repeat(110) }, '124 chars'],
@@ -133,12 +140,15 @@ describe('security checks', () => {
         ['security-mixed-content', { mixedContent: { count: 3, urls: [] } }, '3 resources'],
         ['security-mixed-content', { url: 'http://e.com/', mixedContent: { count: 3, urls: [] } }, false],
         ['security-mixed-content', { mixedContent: { count: 0, urls: [] } }, false],
+        ['security-mixed-content', { mixedContent: { count: 1, urls: [] } }, '1 resource'],
         ['security-form-on-http', { url: 'http://e.com/', insecureFormCount: 2 }, '2 forms'],
         ['security-form-to-http', { url: 'http://e.com/', insecureFormCount: 2 }, false],
-        ['security-form-to-http', { insecureFormCount: 1 }, '1 forms'],
+        ['security-form-to-http', { insecureFormCount: 1 }, '1 form'],
         ['security-unsafe-blank', { unsafeBlankCount: 4 }, '4 links'],
         ['security-unsafe-blank', { unsafeBlankCount: 0 }, false],
+        ['security-unsafe-blank', { unsafeBlankCount: 1 }, '1 link'],
         ['security-protocol-relative', { protocolRelativeCount: 5 }, '5 URLs'],
+        ['security-protocol-relative', { protocolRelativeCount: 1 }, '1 URL'],
         ['security-missing-hsts', { security: { ...SECURE_HEADERS, hsts: false } }, null],
         [
             'security-missing-hsts',
@@ -169,6 +179,11 @@ describe('old rows and analysis-scope definitions', () => {
     it('raises no canonical, security or directive issue when the audit fields were not measured', () => {
         const ids = runPageChecks(p({ ...NO_AUDIT_FIELDS, url: 'https://e.com/a' })).map((h) => h.issueId);
         expect(ids.filter((id) => /^(canonical|security|directive)-/.test(id))).toEqual([]);
+    });
+
+    it('raises canonical-self from the legacy canonical column on old rows, and nothing that needs the new columns', () => {
+        const ids = runPageChecks(p({ ...NO_AUDIT_FIELDS, url: 'https://e.com/a', canonical: '/a' })).map((h) => h.issueId);
+        expect(ids.filter((id) => id.startsWith('canonical-'))).toEqual(['canonical-self']);
     });
 
     it.each([

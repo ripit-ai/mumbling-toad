@@ -1,4 +1,4 @@
-import { isHtmlOk, type CheckPage, type IssueDef } from './types.js';
+import { countOf, isHtmlOk, type CheckPage, type IssueDef } from './types.js';
 
 /** The page URL's protocol (`http:`/`https:`), or null when it doesn't parse. */
 function protocol(p: CheckPage): string | null {
@@ -36,7 +36,7 @@ export const SECURITY_ISSUES: IssueDef[] = [
         scope: 'page',
         check: (p) => {
             const n = p.mixedContent?.count;
-            return isHtmlOk(p) && isHttps(p) && positive(n) && `${n} resources`;
+            return isHtmlOk(p) && isHttps(p) && positive(n) && countOf(n, 'resource');
         },
     },
     {
@@ -48,7 +48,7 @@ export const SECURITY_ISSUES: IssueDef[] = [
         description: 'The page has a form but is served over HTTP, so anything entered is sent unencrypted.',
         howToFix: 'Serve the page over HTTPS and post forms to HTTPS URLs.',
         scope: 'page',
-        check: (p) => isHtmlOk(p) && isHttp(p) && positive(p.insecureFormCount) && `${p.insecureFormCount} forms`,
+        check: (p) => isHtmlOk(p) && isHttp(p) && positive(p.insecureFormCount) && countOf(p.insecureFormCount, 'form'),
     },
     {
         id: 'security-form-to-http',
@@ -59,7 +59,7 @@ export const SECURITY_ISSUES: IssueDef[] = [
         description: 'A form on this HTTPS page submits to an HTTP URL, so anything entered is sent unencrypted.',
         howToFix: 'Change the form action to an HTTPS URL.',
         scope: 'page',
-        check: (p) => isHtmlOk(p) && isHttps(p) && positive(p.insecureFormCount) && `${p.insecureFormCount} forms`,
+        check: (p) => isHtmlOk(p) && isHttps(p) && positive(p.insecureFormCount) && countOf(p.insecureFormCount, 'form'),
     },
     {
         id: 'security-unsafe-blank',
@@ -70,7 +70,7 @@ export const SECURITY_ISSUES: IssueDef[] = [
         description: 'Links open another site in a new tab without rel="noopener", letting that site control this tab.',
         howToFix: 'Add rel="noopener" (or "noreferrer") to links with target="_blank".',
         scope: 'page',
-        check: (p) => isHtmlOk(p) && positive(p.unsafeBlankCount) && `${p.unsafeBlankCount} links`,
+        check: (p) => isHtmlOk(p) && positive(p.unsafeBlankCount) && countOf(p.unsafeBlankCount, 'link'),
     },
     {
         id: 'security-protocol-relative',
@@ -81,7 +81,7 @@ export const SECURITY_ISSUES: IssueDef[] = [
         description: 'The page uses protocol-relative URLs (//host/path), which load over HTTP when the page does.',
         howToFix: 'Use absolute HTTPS URLs.',
         scope: 'page',
-        check: (p) => isHtmlOk(p) && positive(p.protocolRelativeCount) && `${p.protocolRelativeCount} URLs`,
+        check: (p) => isHtmlOk(p) && positive(p.protocolRelativeCount) && countOf(p.protocolRelativeCount, 'URL'),
     },
     {
         id: 'security-missing-hsts',

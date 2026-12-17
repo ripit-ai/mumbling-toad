@@ -41,7 +41,8 @@ export const URL_ISSUES: IssueDef[] = [
         description: 'The path or query has uppercase letters; URLs are case-sensitive, so this can create duplicates.',
         howToFix: 'Use lowercase URLs and redirect the uppercase versions.',
         scope: 'page',
-        check: urlCheck((u) => /[A-Z]/.test(pathAndSearch(u)) && null),
+        // Percent-encoding is written in uppercase hex by the URL parser, so escapes are removed before testing.
+        check: urlCheck((u) => /[A-Z]/.test(pathAndSearch(u).replace(/%[0-9a-f]{2}/gi, '')) && null),
     },
     {
         id: 'url-underscores',
@@ -113,9 +114,8 @@ export const URL_ISSUES: IssueDef[] = [
         description: 'The URL has encoded or raw spaces, which make it hard to share and link.',
         howToFix: 'Replace spaces with hyphens.',
         scope: 'page',
-        check: urlCheck(
-            (u) => (u.pathname.includes('%20') || u.pathname.includes('+') || pathAndSearch(u).includes(' ')) && null,
-        ),
+        // The URL parser encodes raw spaces as %20, so a typed space is caught by the %20 test.
+        check: urlCheck((u) => (u.pathname.includes('%20') || u.pathname.includes('+')) && null),
     },
     {
         id: 'url-too-long',
