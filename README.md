@@ -298,7 +298,7 @@ By default the crawler reads the HTML the server sends, so a page that builds it
 - **Asset requests**: the browser's own requests (scripts, styles, XHR/fetch calls, images) go to any host. [Crawl scope](#crawl-scope) and the include/exclude patterns apply only to the URLs the crawl queues, and there is no private-network blocking, deliberately.
 - **Isolation**: each page is rendered in a fresh browser context, so no cookies or storage carry over between pages, service workers are blocked and pop-ups are closed. Chromium runs with its sandbox on; `MUMBLING_TOAD_NO_SANDBOX=1` turns it off for machines that can't run it (the launch error names the variable).
 - **Asset blocking**: with *Block images, media, fonts* on, those requests are aborted, which is faster and lighter. It's off by default, so everything loads.
-- **The wait**: after the page's `load` event the renderer waits until the network has been idle for 500 ms, at most *Wait for network idle* ms (default 5000). Page load is capped at 30 s. Waiting, the screenshot and reading the page share one deadline of the wait plus 30 s; past it the render fails.
+- **The wait**: after the page's `load` event the renderer waits until the network has been idle for 500 ms, at most *Wait for network idle* ms (default 5000). Page load is capped at 30 s. Waiting, the screenshot and reading the page share one deadline of the wait plus 30 s; past it the render fails. The screenshot must finish a little before that deadline (up to 5 s is kept for reading the page), so a slow screenshot only costs the screenshot.
 - **Window sizes**: Large desktop 1920×1080, Medium desktop 1366×768 (default), Small desktop / tablet 1024×768, Large mobile 414×896, Small mobile 360×640, or Custom. The mobile presets turn on the browser's mobile and touch mode. The User-Agent is always the crawl's User-Agent.
 
 ### Screenshots
@@ -371,7 +371,7 @@ src/
 ├── crawler/
 │   ├── engine.ts         CrawlEngine: wraps CheerioCrawler, stats, pause/resume/abort
 │   ├── renderer.ts       Headless Chromium rendering (JavaScript rendering mode)
-│   ├── extractor.ts      Pulls SEO fields and indexability out of each page
+│   ├── extractors/       Pull SEO fields, directives and links out of each page
 │   ├── tui-logger.ts     Routes Crawlee's logs into the UI console panel
 │   └── types.ts          PageData, CrawlStats, CrawlOptions, callback types
 ├── components/           Ink components: table, sidebar, status bar, prompt,
@@ -384,6 +384,7 @@ src/
 ├── console-capture.ts    Captures console.* output for the console panel
 ├── debug-logger.ts       --debug log file writer
 ├── scrollbar.ts          Scrollbar geometry
+├── viewer.ts             Opens a page's screenshot in the system image viewer
 └── utils.ts              URL normalization and validation
 ```
 

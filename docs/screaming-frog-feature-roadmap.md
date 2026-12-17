@@ -512,11 +512,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Screaming Frog:** renders pages in headless Chromium, with a JavaScript tab that compares raw and rendered HTML (titles, links, canonicals changed by JavaScript) and reports JavaScript errors.
 
-**Why:** Required for single-page apps and JavaScript-heavy sites. The Options screen already has a "JS Rendering (coming soon)" placeholder.
-
-**How it fits:** Crawlee's `PlaywrightCrawler` shares most of the API with `CheerioCrawler`. Abstract the engine's crawler construction, keep the extractor working on a Cheerio object built from `page.content()`, and add raw-vs-rendered diffs as issues. Costs: a Playwright and Chromium dependency (hundreds of MB), much slower crawls, more memory.
-
-**Effort:** L.
+**Done:** fetch-then-render. The `CheerioCrawler` still fetches every URL (redirects, status codes, retries, robots.txt and scope unchanged); with *JavaScript rendering* on, each HTML response is then opened in headless Chromium through Playwright, with the fetched document served as the page so the server isn't hit twice, and the fields and links are extracted from the rendered DOM. Script and meta-refresh navigations are recorded as client-side redirects, not followed by the browser. The Options screen's Browser section sets rendering, asset blocking, the network-idle wait, window size and screenshots (viewport or full page, saved next to the database, opened from the page detail with `v`). A page that fails to render is a `render-error` row built from the raw HTML. Raw-versus-rendered comparison and JavaScript error reporting aren't built.
 
 ### F35. Google Search Console, GA4 and PageSpeed Insights
 

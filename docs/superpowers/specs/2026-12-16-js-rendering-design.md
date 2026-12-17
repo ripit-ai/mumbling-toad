@@ -150,7 +150,8 @@ hold *(the split of today's fields is my call; the user asked for a Browser sect
   crawl's User-Agent, the viewport (size, and `isMobile`/`hasTouch` for mobile presets), service workers
   blocked, and Chromium's local-network-access permission (no private-network guards). Pop-ups are closed.
 - Waiting, the screenshot and reading the page share one deadline, `renderWaitMs` + 30 s; past it the render
-  fails as a page error.
+  fails as a page error. The screenshot has its own bound inside it, ending min(5 s, half the grace) before the
+  deadline (and at most 30 s), so a slow or failed screenshot gives the HTML plus a screenshot error instead.
 - One new page per render, closed afterwards. The number of pages open at once is bounded by the crawler's
   concurrency, because each render runs inside a request handler.
 - Request interception (`page.route('**/*')`):
@@ -165,10 +166,10 @@ hold *(the split of today's fields is my call; the user asked for a Browser sect
     document, and its URL is kept as the page's client-side redirect target. The first one wins. *(Revised
     during implementation: aborting the navigation made Chromium commit its error page in place of the
     document.)* A navigation to the same URL, or one that changes only the `#fragment`, is ignored (a reload,
-    not a redirect).
+    not a redirect); URLs are compared parsed, so equivalent spellings of the input URL count as the same.
   - A navigation started while the page is still loading (during parsing) stops that load. Once one is
-    intercepted, `load` gets a short grace (1 s), after which the DOM is read as it stands. *(Revised during
-    implementation.)*
+    intercepted, `load` gets a short grace (1 s), after which the DOM is read as it stands, even if the page-load
+    timeout passes during the grace. *(Revised during implementation.)*
   - With `blockAssets` on, image, media and font requests (Playwright resource types `image`, `media`, `font`)
     are aborted. Off by default: everything loads.
   - Every other request (scripts, styles, XHR/fetch, frames, and assets when not blocked) goes to the network
