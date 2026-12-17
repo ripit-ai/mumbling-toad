@@ -19,6 +19,7 @@ import type {
 import { runExtractors } from './extractors/index.js';
 import { extractLinks } from './extractors/links.js';
 import { deriveIndexability } from './indexability.js';
+import { parseRobotsDirectives } from './robots-directives.js';
 import { SqliteRequestManager } from './request-manager.js';
 import { createScope, isInternal, passesPatterns, redirectFollow, type Scope } from './scope.js';
 import {
@@ -71,6 +72,8 @@ export interface EngineTuning {
 }
 
 const STATS_UI_INTERVAL_MS = 500;
+/** Link `rel` values that ask crawlers not to follow the link (sponsored and ugc are nofollow hints). */
+const NOFOLLOW_REL = /(?:^|\s)(?:nofollow|sponsored|ugc)(?:\s|$)/i;
 const STATS_PERSIST_INTERVAL_MS = 5_000;
 /** Retries after the first attempt for 5xx, 429 and network errors. */
 const MAX_REQUEST_RETRIES = 2;
@@ -681,7 +684,7 @@ export class CrawlEngine {
           else renderFailure = outcome.failure;
         }
         const page$ = rendered ? loadHtml(rendered.html) : $;
-        const ctx = { $: page$, response, url: request.url, finalUrl: url };
+        const ctx = { $: page$, response, url: request.url, finalUrl: url, robotsToken: this.options.robotsUserAgent };
         const { metaRefreshUrl, ...fields } = runExtractors(ctx);
         const extracted = extractLinks(ctx);
         // As every other redirect target: http(s) only, credentials dropped (null when unusable).
@@ -723,8 +726,10 @@ export class CrawlEngine {
         }, edges);
         if (follow) await this.queueRedirect(context, redirect!.url);
         // Only internal, pattern-passing URLs reach crawlee, which checks robots.txt before the transform:
-        // an external host is never contacted, not even for its robots.txt. Nofollow links are followed.
-        const urls = [...new Set(hyperlinks.map((l) => l.url).filter((u) => this.inScope(u)))];
+        // an external host is never contacted, not even for its robots.txt. With Respect meta robots on, a
+        // nofollow page queues none of its links and a nofollow/sponsored/ugc link is not queued (both are
+        // still recorded as edges above); redirects, meta refreshes and script redirects are followed anyway.
+        const urls = [...new Set(this.followableLinks(hyperlinks, fields, request).map((l) => l.url).filter((u) => this.inScope(u)))];
         if (urls.length > 0) {
           await context.addRequests(urls, {
             transformRequestFunction: (r) => ({ ...r, uniqueKey: canonicalizeUrl(r.url) }),
@@ -859,6 +864,26 @@ export class CrawlEngine {
   private cancelWaits(): void {
     this.waitAbort.abort();
     this.waitAbort = new AbortController();
+  }
+
+  /** The hyperlinks to queue: all of them, unless Respect meta robots rules some or all out. */
+  private followableLinks<L extends { rel: string }>(
+    hyperlinks: L[],
+    fields: { metaRobots: string; xRobotsTag: string },
+    request: Context['request'],
+  ): L[] {
+    if (!this.options.respectMetaRobots) return hyperlinks;
+    if (parseRobotsDirectives(fields.metaRobots, fields.xRobotsTag, this.options.robotsUserAgent).nofollow) {
+      if (request.userData.startChain === true) {
+        this.callbacks.onLogMessage?.(
+          'WARNING',
+          `The start page ${request.url} has a nofollow robots directive, so its links are not followed ` +
+            '(turn off Respect meta robots in Options to crawl them).',
+        );
+      }
+      return [];
+    }
+    return hyperlinks.filter((l) => !NOFOLLOW_REL.test(l.rel));
   }
 
   /** A row with no extracted fields: redirects, error responses not parsed, non-HTML. */

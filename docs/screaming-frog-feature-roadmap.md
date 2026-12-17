@@ -63,6 +63,7 @@ Dependencies matter more than individual scores. The link graph and an issues en
 | # | Feature | Screaming Frog equivalent | Tier | Effort | Depends on |
 | --- | --- | --- | --- | --- | --- |
 | ~~F1~~ | ~~Apply depth, robots.txt and User-Agent options~~ (done) | ~~Spider config: limits, robots.txt, user-agent~~ | 0 | S | — |
+| ~~F1a~~ | ~~Respect meta robots and nofollow links~~ (done) | ~~Spider > Crawl > Follow Internal "nofollow"; Respect Nofollow~~ | 0 | S | F1 |
 | ~~F2~~ | ~~Include/exclude URL patterns~~ (done) | ~~Configuration > Include / Exclude~~ | 0 | S | — |
 | ~~F2a~~ | ~~Crawl scope: subdomain or registered domain~~ (done) | ~~Spider > Crawl > Crawl All Subdomains~~ | 0 | S | — |
 | ~~F3~~ | ~~Record every redirect hop~~ (done) | ~~Response Codes tab, Redirect Chains report~~ | 0 | M | — |
@@ -126,6 +127,12 @@ These aren't flashy, but most later features depend on them, and some fix things
 Use `onSkippedRequest` to record URLs skipped for robots.txt, so they can be listed as "Blocked by robots.txt" (Screaming Frog reports these as their own response category). Add user-agent presets to Options.
 
 **Effort:** S.
+
+### ~~F1a. Respect meta robots~~ (done)
+
+**Screaming Frog:** "Respect Nofollow" and "Follow Internal/External nofollow" (nofollow links aren't followed by default).
+
+**Done:** `CrawlOptions.respectMetaRobots` (default on, Options > Requests). A page whose meta robots (`robots` or our robots.txt token) or `X-Robots-Tag` (un-prefixed, or prefixed with our token) says `nofollow`/`none` queues none of its links, and `rel` `nofollow`/`sponsored`/`ugc` links aren't queued; edges are still recorded. Redirects, meta refreshes and JavaScript redirects are followed regardless. Indexability's noindex checks use the same parser, so `googlebot: noindex` no longer marks a page non-indexable for MumblingToad.
 
 ### ~~F2. Include/exclude URL patterns~~ (done)
 

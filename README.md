@@ -91,7 +91,7 @@ Every crawl is stored in a SQLite database as a session, so crawls survive a qui
 
 - **Default path**: Linux `$XDG_DATA_HOME/mumbling-toad/crawls.db` (else `~/.local/share/mumbling-toad/crawls.db`); macOS `~/Library/Application Support/mumbling-toad/crawls.db`; Windows `%LOCALAPPDATA%\mumbling-toad\crawls.db`. Use `--db <path>` to keep a project's crawls in its own file. Files that aren't this app's database (or are from a newer version) are refused and left untouched.
 - **New session**: created when a crawl starts, so cancelling the URL prompt leaves nothing behind.
-- **Resume** (`--resume <id>`, or `r` on the sessions screen) continues from the stored queue. Pages already crawled are kept and URLs that were in flight are crawled again. Before it starts you see the Options screen with only Max Pages, Concurrency Limit and Request Delay editable; the rest (scope, depth, robots.txt, User-Agent) stay as they were. A session that has reached its Max Pages opens the same step so you can raise it; if you don't, it opens read-only.
+- **Resume** (`--resume <id>`, or `r` on the sessions screen) continues from the stored queue. Pages already crawled are kept and URLs that were in flight are crawled again. Before it starts you see the Options screen with only Max Pages, Concurrency Limit and Request Delay editable; the rest (scope, depth, robots.txt, meta robots, User-Agent) stay as they were. A session that has reached its Max Pages opens the same step so you can raise it; if you don't, it opens read-only.
 - **Restart** (`--restart <id>`, or `R`) deletes the session's pages and queue and crawls it again from its start URL under the same id, with the same runtime-only Options step. Its start URL, crawl scope and other settings stay as they were: crawling a different host needs a new crawl.
 - **Open** (`--open <id>`, or `v`) browses a session without crawling. Export works as usual.
 - **Locking**: a session being crawled by another live process can't be resumed, restarted or deleted ("session N is being crawled by process P"). A `running` or `paused` session with no heartbeat for 30 seconds, or whose process is gone, is shown as `interrupted` and can be resumed.
@@ -206,8 +206,8 @@ Only HTML (`text/html`, `application/xhtml+xml`) is parsed. Other responses are 
 
 A page is indexable unless one of these applies. Every matching reason is recorded.
 
-1. **`noindex meta tag`**: `<meta name="robots">` contains `noindex`.
-2. **`X-Robots-Tag noindex`**: the `X-Robots-Tag` response header contains `noindex` (case-insensitive).
+1. **`noindex meta tag`**: `<meta name="robots">`, or a meta tag named after the robots.txt User-Agent (e.g. `<meta name="mumblingtoad">`), says `noindex` or `none`.
+2. **`X-Robots-Tag noindex`**: the `X-Robots-Tag` response header says `noindex` or `none` (case-insensitive). A value prefixed with another crawler's name (`googlebot: noindex`) is ignored; one prefixed with the robots.txt User-Agent applies.
 3. **`canonical mismatch`**: the page has a canonical link, and it points to a different URL. Both URLs are compared after resolving the canonical against the page URL and removing fragments and trailing slashes.
 4. **`HTTP <code>`**: the status code is 400 or higher.
 5. **`redirect`**: the row is a redirect hop.
@@ -266,6 +266,7 @@ The screen has four sections in a left sidebar: **Crawl**, **Scope**, **Requests
 | Max Pages | 10000 | Applied. The crawl stops after this many requests. |
 | Crawl Depth (0 = start only) | 10 | Applied. Links followed from the start URL; 0 crawls the start URL only. A redirect target counts as one level deeper. |
 | Respect robots.txt | on | Applied. Disallowed URLs are recorded as `blocked by robots.txt` rows without being requested. |
+| Respect meta robots | on | Applied. Links on a page whose robots meta tag or `X-Robots-Tag` says `nofollow` (or `none`), and links with `rel` `nofollow`, `sponsored` or `ugc`, are recorded but not crawled (see [How the crawler behaves](#how-the-crawler-behaves)). |
 | JavaScript rendering | off | Applied. Render HTML pages in headless Chromium (see [JavaScript rendering](#javascript-rendering)). |
 | Block images, media, fonts | off | Applied (Browser). Abort those requests in the browser. |
 | Wait for network idle (ms) | 5000 | Applied (Browser). 0–60000; 0 reads the page at `load`. |
@@ -325,6 +326,7 @@ Each open browser page uses roughly 100–300 MB of memory and a render takes se
 
 - **Scope**: links are followed only on hosts inside the [crawl scope](#crawl-scope) (the start host and its www twin by default, or the whole registered domain) and only when they pass the include/exclude patterns. Hosts outside the scope are never contacted for pages. With [JavaScript rendering](#javascript-rendering) on, the browser's own asset requests (scripts, styles, API calls, images) may go to any host; scope governs only the pages the crawl queues and fetches.
 - **Redirects**: not followed by the HTTP client; each hop is a row (see [Redirects](#redirects)).
+- **Meta robots**: with **Respect meta robots** on (the default), a page whose directives say `nofollow` or `none` has none of its links crawled, and a link whose `rel` contains `nofollow`, `sponsored` or `ugc` is not crawled (a URL also linked without them still is). The directives are those of `<meta name="robots">`, a meta tag named after the robots.txt User-Agent, and the `X-Robots-Tag` header (un-prefixed values, or values prefixed with that User-Agent); with [JavaScript rendering](#javascript-rendering) on, meta tags come from the rendered page. The links are still recorded in the link graph. Redirects, meta refreshes and JavaScript redirects are followed regardless, and `noindex` never changes what is crawled (it is an [indexability](#indexability-rules) reason). A start page with `nofollow` ends the crawl after that page, with a console warning saying so. Sessions saved before this option existed resume with it on.
 - **Accepted responses**: HTML is parsed for links and SEO data. Other content types (images, PDFs, XML, ...) are recorded as non-HTML rows without downloading the body, and without counting as errors. 4xx responses are rows too; 5xx and 429 responses are retried (429 waits for `Retry-After`, up to 60 seconds) and recorded as error rows if they keep failing.
 - **Errors**: requests that still fail after Crawlee's retries count as errors and appear in the status bar and console.
 - **TLS**: invalid or self-signed certificates don't stop the crawl. This keeps sites with certificate problems auditable.
