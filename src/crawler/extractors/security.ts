@@ -4,6 +4,8 @@ import type { Extractor } from './index.js';
 /** Storage bound on the mixed-content URLs kept per page; not an issue threshold. */
 export const MIXED_CONTENT_SAMPLE = 20;
 
+const MAX_MIXED_URL = 2048;
+
 const RESOURCES: readonly (readonly [selector: string, attr: string])[] = [
   ['img[src]', 'src'],
   ['script[src]', 'src'],
@@ -51,7 +53,7 @@ export const securityExtractor: Extractor<{
         const url = resolve(raw, finalUrl);
         if (url?.protocol !== 'http:') continue;
         mixedContent.count++;
-        if (mixedContent.urls.length < MIXED_CONTENT_SAMPLE) mixedContent.urls.push(url.href);
+        if (mixedContent.urls.length < MIXED_CONTENT_SAMPLE) mixedContent.urls.push(url.href.slice(0, MAX_MIXED_URL));
       }
     }
 
@@ -69,7 +71,8 @@ export const securityExtractor: Extractor<{
       const rel = ($(el).attr('rel') ?? '').toLowerCase().split(/\s+/);
       if (rel.includes('noopener') || rel.includes('noreferrer')) continue;
       const url = resolve(href, finalUrl);
-      if (url && url.origin !== pageOrigin) unsafeBlankCount++;
+      // Only http(s) targets open a window with an opener; mailto:, tel:, javascript: do not.
+      if (url && (url.protocol === 'http:' || url.protocol === 'https:') && url.origin !== pageOrigin) unsafeBlankCount++;
     }
 
     return { security, mixedContent, insecureFormCount, unsafeBlankCount, protocolRelativeCount };

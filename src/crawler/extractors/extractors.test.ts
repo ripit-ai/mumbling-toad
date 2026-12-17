@@ -357,3 +357,21 @@ describe('audit extraction', () => {
     expect(performance.now() - t).toBeLessThan(3000);
   });
 });
+
+describe('audit extraction fixes', () => {
+  it('does not count mailto/tel/javascript _blank links as unsafe', () => {
+    const { fields } = analyze('<a href="mailto:a@b.test" target="_blank">m</a><a href="tel:123" target="_blank">t</a><a href="javascript:void(0)" target="_blank">j</a>');
+    expect(fields.unsafeBlankCount).toBe(0);
+  });
+  it('falls back to the header canonical when the link href is empty', () => {
+    const { fields } = analyze('<head><link rel="canonical" href=""></head>', { headers: { link: '</h>; rel="canonical"' } });
+    expect(fields).toMatchObject({ canonical: 'https://example.com/h', canonicals: [''] });
+  });
+  it('parses a Link header full of < quickly and caps stored mixed-content URLs', () => {
+    const t = performance.now();
+    expect(analyze('<p>x</p>', { headers: { link: '<'.repeat(100_000) } }).fields.canonicalHeader).toBeNull();
+    expect(performance.now() - t).toBeLessThan(500);
+    const { fields } = analyze(`<img src="http://x/${'a'.repeat(5000)}">`);
+    expect(fields.mixedContent!.urls[0]).toHaveLength(2048);
+  });
+});
