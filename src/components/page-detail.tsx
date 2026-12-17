@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { dirname, join } from 'node:path';
 import { Box, Text, useInput } from 'ink';
 import type { PageData } from '../crawler/types.js';
 import type { Store } from '../storage/store.js';
@@ -9,7 +8,7 @@ import {
   listPosition, nextDetailSection, type DetailSection,
 } from './detail-sections.js';
 import { sanitizeForTerminal } from '../utils.js';
-import { openInViewer } from '../viewer.js';
+import { openInViewer, screenshotToOpen } from '../viewer.js';
 import { getChainFor, type RedirectChain } from '../analysis/redirect-chains.js';
 
 interface PageDetailProps {
@@ -153,13 +152,20 @@ export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive,
       switchSection(key.shift ? -1 : 1);
       return;
     }
-    if (_input === 'v') {
+    if (_input === 'v' && !listSection) {
       if (!page.screenshotPath) return;
-      void openInViewer(join(dirname(store.path), page.screenshotPath)).then((result) => {
-        if (result.ok) return;
-        setStatus(result.message);
+      const flash = (message: string) => {
+        setStatus(sanitizeForTerminal(message));
         clearTimeout(statusTimer.current);
         statusTimer.current = setTimeout(() => setStatus(''), 3000);
+      };
+      const file = screenshotToOpen(store.path, sessionId, page);
+      if (!file) {
+        flash('Screenshot file not found');
+        return;
+      }
+      void openInViewer(file).then((result) => {
+        if (!result.ok) flash(result.message);
       });
       return;
     }
@@ -227,7 +233,7 @@ export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive,
       <Box marginTop={1} borderStyle="single" borderColor="gray" paddingX={1}>
         <Text color="gray">
           {listSection
-            ? `Tab/Shift+Tab: Section  ↑/↓ PgUp/PgDn: Move  Enter: Open  ${page.screenshotPath ? 'v: Screenshot  ' : ''}Escape: Close`
+            ? 'Tab/Shift+Tab: Section  ↑/↓ PgUp/PgDn: Move  Enter: Open  Escape: Close'
             : `Tab/Shift+Tab: Section  ↑/↓ PgUp/PgDn: Scroll  ${page.screenshotPath ? 'v: Screenshot  ' : ''}Escape/Enter: Close`}
         </Text>
       </Box>

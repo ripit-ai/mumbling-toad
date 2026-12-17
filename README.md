@@ -226,7 +226,7 @@ After the crawl, the [analysis](#analysis) joins the hops into **redirect chains
 
 ## Links
 
-Every fetched page's links are stored as a link graph: hyperlinks (with anchor text, `rel`, nofollow and whether the target is internal), the canonical link, and the redirect or meta refresh edge. The page detail's Inlinks and Outlinks sections list them a page at a time, so a page with thousands of links stays quick to open. Nofollow links are still followed. Only internal links that pass the include/exclude patterns are crawled; external hosts are never contacted.
+Every fetched page's links are stored as a link graph: hyperlinks (with anchor text, `rel`, nofollow and whether the target is internal), the canonical link, and the redirect or meta refresh edge. The page detail's Inlinks and Outlinks sections list them a page at a time, so a page with thousands of links stays quick to open. Nofollow links are still followed. Only internal links that pass the include/exclude patterns are crawled; external hosts are never contacted as pages. With [JavaScript rendering](#javascript-rendering) on, the browser's own asset requests (scripts, styles, API calls, images) may go to any host; scope governs only the pages the crawl queues and fetches.
 
 ## Analysis
 
@@ -281,7 +281,7 @@ Patterns are case-insensitive regular expressions matched against the full URL; 
 
 ## Crawl scope
 
-The crawl scope decides which hosts the crawler may send a request to. Nothing outside it is ever requested: not pages, redirect hops, meta refresh targets or robots.txt. Links and redirects to hosts outside the scope are still recorded (as external links, or as the redirect's target on its row).
+The crawl scope decides which hosts the crawler may send a request to. Nothing outside it is ever requested: not pages, redirect hops, meta refresh targets or robots.txt. With [JavaScript rendering](#javascript-rendering) on, the browser's own asset requests (scripts, styles, API calls, images) may go to any host; scope governs only the pages the crawl queues and fetches. Links and redirects to hosts outside the scope are still recorded (as external links, or as the redirect's target on its row).
 
 - **Subdomain** (default): the start URL's host and its www twin. Starting at `example.com` covers `example.com` and `www.example.com`; starting at `blog.example.com` covers `blog.example.com` and `www.blog.example.com`. Other subdomains count as external.
 - **Domain**: every host under the start URL's registered domain, found with the public suffix list. Starting at `www.example.co.uk` covers `example.co.uk`, `shop.example.co.uk` and so on, but not `other.co.uk`. Hosting platforms on the list's private section count as suffixes too, so `alice.github.io` and `bob.github.io` (or two `netlify.app` sites) are separate domains. Wildcard-DNS services that aren't on the list, such as `nip.io`, are not: Domain scope there spans every `*.nip.io` host.
@@ -323,7 +323,7 @@ Each open browser page uses roughly 100–300 MB of memory and a render takes se
 
 ## How the crawler behaves
 
-- **Scope**: links are followed only on hosts inside the [crawl scope](#crawl-scope) (the start host and its www twin by default, or the whole registered domain) and only when they pass the include/exclude patterns. Hosts outside the scope are never contacted.
+- **Scope**: links are followed only on hosts inside the [crawl scope](#crawl-scope) (the start host and its www twin by default, or the whole registered domain) and only when they pass the include/exclude patterns. Hosts outside the scope are never contacted for pages. With [JavaScript rendering](#javascript-rendering) on, the browser's own asset requests (scripts, styles, API calls, images) may go to any host; scope governs only the pages the crawl queues and fetches.
 - **Redirects**: not followed by the HTTP client; each hop is a row (see [Redirects](#redirects)).
 - **Accepted responses**: HTML is parsed for links and SEO data. Other content types (images, PDFs, XML, ...) are recorded as non-HTML rows without downloading the body, and without counting as errors. 4xx responses are rows too; 5xx and 429 responses are retried (429 waits for `Retry-After`, up to 60 seconds) and recorded as error rows if they keep failing.
 - **Errors**: requests that still fail after Crawlee's retries count as errors and appear in the status bar and console.
