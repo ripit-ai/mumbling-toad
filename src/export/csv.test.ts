@@ -42,7 +42,7 @@ describe('CSV_COLUMNS', () => {
       'responseTimeMs', 'contentType',
       'canonical', 'fetchStatus', 'crawlDepth',
       'redirectUrl', 'redirectType', 'outlinksCount',
-      'inlinksCount', 'uniqueInlinksCount',
+      'inlinksCount', 'uniqueInlinksCount', 'screenshot',
     ]);
   });
 });
@@ -51,6 +51,15 @@ describe('exportToCsv', () => {
   it('writes a header equal to CSV_COLUMNS', () => {
     const csv = exportAndRead([]);
     expect(csv.trim()).toBe(CSV_COLUMNS.join(','));
+  });
+
+  it('writes the absolute screenshot path, empty when there is none', () => {
+    const path = join(tmpDir(), 'out.csv');
+    const withShot = makePage('https://example.com/a', { screenshotPath: 'crawls.screenshots/1/ab.png' });
+    exportToCsv([withShot, makePage('https://example.com/b')], path, '/d/crawls.db');
+    const rows = parse(readFileSync(path, 'utf8'));
+    expect(rows[0]!['screenshot']).toBe('/d/crawls.screenshots/1/ab.png');
+    expect(rows[1]!['screenshot']).toBe('');
   });
 
   it('writes one row per page', () => {

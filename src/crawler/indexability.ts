@@ -26,6 +26,7 @@ export function deriveIndexability(input: IndexabilityInput): { isIndexable: boo
   if (fetchStatus === 'blocked-robots') reasons.push('blocked by robots.txt');
   if (fetchStatus === 'non-html') reasons.push('non-HTML content');
   if (fetchStatus === 'network-error') reasons.push('no response');
+  if (fetchStatus === 'render-error') reasons.push('render failed');
 
   return { isIndexable: reasons.length === 0, reasons };
 }

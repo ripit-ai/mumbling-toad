@@ -29,6 +29,7 @@ function page(url: string, over: Partial<NewPage> = {}): NewPage {
         redirectType: null,
         outlinksCount: 0,
         crawledAt: 1,
+        screenshotPath: null,
         ...over,
     };
 }
@@ -48,6 +49,26 @@ describe('UrlRepo / PageRepo', () => {
             appVersion: '1',
             crawleeVersion: '1',
         }).id;
+    });
+
+    it('round-trips a render-error page with a javascript redirect and a screenshot path', () => {
+        const p = page('https://a.test/js', {
+            fetchStatus: 'render-error',
+            redirectType: 'javascript',
+            redirectUrl: 'https://a.test/next',
+            screenshotPath: 'crawls.screenshots/1/ab.png',
+        });
+        pages.upsert(sid, p);
+        expect(pages.window(sid, 0, 10)[0]).toMatchObject({
+            fetchStatus: 'render-error',
+            redirectType: 'javascript',
+            screenshotPath: 'crawls.screenshots/1/ab.png',
+        });
+    });
+
+    it('reads a page without a screenshot as null', () => {
+        pages.upsert(sid, page('https://a.test/plain'));
+        expect(pages.window(sid, 0, 10)[0]?.screenshotPath).toBeNull();
     });
 
     it('interns consistently and distinguishes /a from /a/', () => {

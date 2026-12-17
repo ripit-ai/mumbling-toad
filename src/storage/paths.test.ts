@@ -1,5 +1,35 @@
 import { describe, it, expect } from 'vitest';
-import { defaultDbPath } from './paths.js';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpDir } from './test-helpers.js';
+import { defaultDbPath, removeSessionScreenshots, screenshotFile, screenshotsRoot } from './paths.js';
+
+describe('screenshot paths', () => {
+  it('screenshotsRoot sits next to the database', () =>
+    expect(screenshotsRoot('/d/crawls.db')).toBe('/d/crawls.screenshots'));
+
+  it('screenshotFile hashes the canonical URL', () => {
+    const sha = createHash('sha1').update('https://e.com/').digest('hex');
+    expect(screenshotFile('/d/crawls.db', 3, 'https://e.com/')).toEqual({
+      absolute: `/d/crawls.screenshots/3/${sha}.png`,
+      relative: `crawls.screenshots/3/${sha}.png`,
+    });
+  });
+
+  it('removeSessionScreenshots removes one session folder and tolerates a missing one', () => {
+    const dir = tmpDir();
+    const db = join(dir, 'x.db');
+    for (const id of [1, 2]) {
+      mkdirSync(join(dir, 'x.screenshots', String(id)), { recursive: true });
+      writeFileSync(join(dir, 'x.screenshots', String(id), 'a.png'), 'p');
+    }
+    removeSessionScreenshots(db, 1);
+    expect(existsSync(join(dir, 'x.screenshots', '1'))).toBe(false);
+    expect(existsSync(join(dir, 'x.screenshots', '2', 'a.png'))).toBe(true);
+    expect(() => removeSessionScreenshots(db, 9)).not.toThrow();
+  });
+});
 
 describe('defaultDbPath', () => {
   it('linux uses XDG_DATA_HOME', () =>

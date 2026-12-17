@@ -133,8 +133,8 @@ export type OnCrawlComplete = (stats: CrawlStats) => void;
  */
 export type OnCrawlError = (error: Error, url?: string) => void;
 
-export type FetchStatus = 'ok' | 'redirect' | 'http-error' | 'network-error' | 'blocked-robots' | 'non-html';
-export type RedirectType = '301' | '302' | '303' | '307' | '308' | 'meta-refresh';
+export type FetchStatus = 'ok' | 'redirect' | 'http-error' | 'network-error' | 'blocked-robots' | 'non-html' | 'render-error';
+export type RedirectType = '301' | '302' | '303' | '307' | '308' | 'meta-refresh' | 'javascript';
 
 /** A persisted crawled page (SQLite-backed). */
 export interface PageData {
@@ -162,6 +162,8 @@ export interface PageData {
   uniqueInlinksCount: number | null;
   outlinksCount: number | null;
   crawledAt: number;
+  /** PNG path relative to the database's folder; null when no screenshot was taken. */
+  screenshotPath: string | null;
 }
 
 export type NewPage = Omit<PageData, 'seq' | 'inlinksCount' | 'uniqueInlinksCount'>;

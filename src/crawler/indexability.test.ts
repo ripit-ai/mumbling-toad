@@ -15,6 +15,12 @@ describe('deriveIndexability', () => {
     expect(run()).toEqual({ isIndexable: true, reasons: [] });
   });
 
+  it('is not indexable when rendering failed', () => {
+    const r = run({}, 200, 'render-error');
+    expect(r.isIndexable).toBe(false);
+    expect(r.reasons).toContain('render failed');
+  });
+
   it('reports noindex + canonical mismatch in order', () => {
     const r = run({ metaRobots: 'noindex', canonical: 'https://example.com/other' });
     expect(r.isIndexable).toBe(false);

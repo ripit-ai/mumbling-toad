@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { screenshotFile } from '../storage/paths.js';
 import { SessionLockedError } from '../storage/sessions.js';
 import { Store } from '../storage/store.js';
 import { tmpFile } from '../storage/test-helpers.js';
@@ -113,6 +116,19 @@ describe('session lifecycle', () => {
         expect(queueStates(store, sid)).toEqual({ pending: 1 });
         const row = store.db.prepare('SELECT url FROM queue WHERE session_id = ?').get(sid) as { url: string };
         expect(row.url).toBe('https://e.com/');
+    });
+
+    it('prepareRestart removes the session screenshot folder only', () => {
+        const a = makeSession(store, 'https://e.com/');
+        const b = makeSession(store, 'https://e.com/');
+        for (const id of [a, b]) {
+            const f = screenshotFile(store.path, id, 'https://e.com/');
+            mkdirSync(dirname(f.absolute), { recursive: true });
+            writeFileSync(f.absolute, 'png');
+        }
+        prepareRestart(store, a);
+        expect(existsSync(dirname(screenshotFile(store.path, a, 'https://e.com/').absolute))).toBe(false);
+        expect(existsSync(screenshotFile(store.path, b, 'https://e.com/').absolute)).toBe(true);
     });
 
     it('prepareRestart seeds the start URL as the start of a redirect chain and leaves the stored scope host alone', () => {

@@ -122,6 +122,10 @@ ALTER TABLE queue ADD COLUMN order_key REAL;
 UPDATE queue SET order_key = id;
 CREATE INDEX queue_session_state_order ON queue (session_id, state, order_key, id);
 `,
+    // Version 3: path of a page's screenshot, relative to the database's folder.
+    `
+ALTER TABLE pages ADD COLUMN screenshot_path TEXT;
+`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

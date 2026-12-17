@@ -344,6 +344,7 @@ export class CrawlEngine {
           xRobotsTag: '',
           isIndexable: false,
           indexabilityReasons: reasons,
+          screenshotPath: null,
         });
         if (this.isRunning) this.callbacks.onCrawlError(error, request.url);
       },
@@ -598,6 +599,7 @@ export class CrawlEngine {
           fetchStatus,
           isIndexable,
           indexabilityReasons: reasons,
+          screenshotPath: null,
         }, edges);
         if (follow) await this.queueRedirect(context, metaRefreshUrl!);
         // Only internal, pattern-passing URLs reach crawlee, which checks robots.txt before the transform:
@@ -686,6 +688,7 @@ export class CrawlEngine {
       xRobotsTag: '',
       isIndexable: reasons.length === 0,
       indexabilityReasons: reasons,
+      screenshotPath: null,
     };
   }
 
@@ -710,6 +713,7 @@ export class CrawlEngine {
       xRobotsTag: '',
       isIndexable: false,
       indexabilityReasons: ['blocked by robots.txt'],
+      screenshotPath: null,
       redirectUrl: null,
       redirectType: null,
       outlinksCount: null,
@@ -747,7 +751,7 @@ export class CrawlEngine {
 
     const s = this.stats;
     s.pagesCrawled++;
-    if (page.fetchStatus === 'http-error' || page.fetchStatus === 'network-error') s.errors++;
+    if (page.fetchStatus === 'http-error' || page.fetchStatus === 'network-error' || page.fetchStatus === 'render-error') s.errors++;
     if (page.isIndexable) s.indexableCount++;
     else s.nonIndexableCount++;
     if (page.fetchStatus !== 'network-error') s.totalResponseTimeMs += page.responseTimeMs;

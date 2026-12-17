@@ -50,6 +50,20 @@ describe('exportToJson', () => {
     expect(out.pages.map((p) => p['url'])).toEqual(['https://example.com/a', 'https://example.com/b']);
   });
 
+  it('carries the relative screenshot path and the absolute one', () => {
+    const path = join(tmpDir(), 'out.json');
+    exportToJson(session, stats, [
+      makePage('https://example.com/a', { screenshotPath: 'crawls.screenshots/1/ab.png' }),
+      makePage('https://example.com/b'),
+    ], path, '/d/crawls.db');
+    const out = JSON.parse(readFileSync(path, 'utf8')) as { pages: Record<string, unknown>[] };
+    expect(out.pages[0]).toMatchObject({
+      screenshotPath: 'crawls.screenshots/1/ab.png',
+      screenshot: '/d/crawls.screenshots/1/ab.png',
+    });
+    expect(out.pages[1]).toMatchObject({ screenshotPath: null, screenshot: null });
+  });
+
   it('keeps every page field, including the new ones', () => {
     const page = makePage('https://example.com/x', {
       statusCode: null,
@@ -59,7 +73,7 @@ describe('exportToJson', () => {
       crawlDepth: 3,
     });
     const [p] = exportAndParse([page]).pages;
-    expect(p).toEqual(JSON.parse(JSON.stringify(page)));
+    expect(p).toEqual({ ...JSON.parse(JSON.stringify(page)), screenshot: null });
   });
 
   it('writes an empty pages array when there are no pages', () => {

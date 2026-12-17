@@ -42,6 +42,7 @@ function page(url: string): NewPage {
         redirectType: null,
         outlinksCount: 0,
         crawledAt: Date.now(),
+        screenshotPath: null,
     };
 }
 

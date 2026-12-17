@@ -1,7 +1,7 @@
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
 import type { UrlRepo } from './urls.js';
 
-export type LinkType = 'hyperlink' | 'canonical' | 'redirect' | 'meta-refresh';
+export type LinkType = 'hyperlink' | 'canonical' | 'redirect' | 'meta-refresh' | 'javascript-redirect';
 
 export interface LinkInput {
     toUrl: string;

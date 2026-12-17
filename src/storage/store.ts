@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase } from './db.js';
+import { removeSessionScreenshots } from './paths.js';
 import { LinkRepo } from './links.js';
 import { PageRepo } from './pages.js';
 import { SessionRepo } from './sessions.js';
@@ -31,6 +32,7 @@ export class Store {
     deleteSession(id: number): void {
         this.sessions.delete(id);
         this.urls.clearCache();
+        removeSessionScreenshots(this.path, id);
     }
 
     /** Flushes and stops the buffer, then closes the database. */

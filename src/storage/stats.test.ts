@@ -28,6 +28,7 @@ function page(url: string, over: Partial<NewPage> = {}): NewPage {
         redirectType: null,
         outlinksCount: 0,
         crawledAt: 1,
+        screenshotPath: null,
         ...over,
     };
 }
@@ -61,6 +62,12 @@ describe('rebuildStats', () => {
         store.sessions.update(sid, { pausedDurationMs: 1234 });
     });
     afterEach(() => store.close());
+
+    it('counts a render-error row as an error', () => {
+        store.pages.upsert(sid, page('https://a.test/ok'));
+        store.pages.upsert(sid, page('https://a.test/bad', { fetchStatus: 'render-error', isIndexable: false }));
+        expect(rebuildStats(store, sid, 0).errors).toBe(1);
+    });
 
     it('aggregates stats from page rows', () => {
         const p = store.pages;

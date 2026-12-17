@@ -12,7 +12,7 @@ export function rebuildStats(store: Store, sessionId: number, pendingInQueue: nu
     const totals = db
         .prepare(
             `SELECT
-                COALESCE(SUM(fetch_status IN ('http-error', 'network-error')), 0) AS errors,
+                COALESCE(SUM(fetch_status IN ('http-error', 'network-error', 'render-error')), 0) AS errors,
                 COALESCE(SUM(fetch_status = 'blocked-robots'), 0) AS blocked,
                 COALESCE(SUM(fetch_status != 'blocked-robots' AND is_indexable = 1), 0) AS indexable,
                 COALESCE(SUM(fetch_status != 'blocked-robots' AND COALESCE(is_indexable, 0) != 1), 0) AS non_indexable,

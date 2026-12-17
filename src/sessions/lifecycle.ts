@@ -11,6 +11,7 @@
 import { SqliteRequestManager } from '../crawler/request-manager.js';
 import type { CrawlOptions } from '../crawler/types.js';
 import { APP_VERSION } from '../constants.js';
+import { removeSessionScreenshots } from '../storage/paths.js';
 import type { SessionRecord } from '../storage/sessions.js';
 import type { Store } from '../storage/store.js';
 import { canonicalizeUrl, normalizeUrl } from '../utils.js';
@@ -119,6 +120,7 @@ export function prepareRestart(store: Store, id: number, overrides: RuntimeOverr
                 analysisCompletedAt: null,
             });
             db.exec('COMMIT');
+            removeSessionScreenshots(store.path, id);
         } catch (err) {
             if (db.isTransaction) db.exec('ROLLBACK');
             throw err;

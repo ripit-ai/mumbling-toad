@@ -26,6 +26,7 @@ export function makeNewPage(url: string, over: Partial<NewPage> = {}): NewPage {
         redirectType: null,
         outlinksCount: null,
         crawledAt: 0,
+        screenshotPath: null,
         ...over,
     };
 }

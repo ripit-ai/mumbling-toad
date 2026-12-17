@@ -9,7 +9,7 @@ SELECT p.seq, u.url AS url, f.url AS final_url, r.url AS redirect_url,
        p.status_code, p.fetch_status, p.error_message, p.content_type, p.response_time_ms, p.crawl_depth,
        p.title, p.meta_description, p.h1, p.word_count, p.canonical, p.meta_robots, p.x_robots_tag,
        p.is_indexable, p.indexability_reasons_json, p.redirect_type,
-       p.inlinks_count, p.unique_inlinks_count, p.outlinks_count, p.crawled_at
+       p.inlinks_count, p.unique_inlinks_count, p.outlinks_count, p.crawled_at, p.screenshot_path
 FROM pages p
 JOIN urls u ON u.session_id = p.session_id AND u.id = p.url_id
 LEFT JOIN urls f ON f.session_id = p.session_id AND f.id = p.final_url_id
@@ -45,15 +45,16 @@ function toPage(r: Row): PageData {
         uniqueInlinksCount: r['unique_inlinks_count'] as number | null,
         outlinksCount: r['outlinks_count'] as number | null,
         crawledAt: (r['crawled_at'] as number | null) ?? 0,
+        screenshotPath: (r['screenshot_path'] as string | null) ?? null,
     };
 }
 
 const UPSERT_SQL = `INSERT INTO pages (session_id, url_id, seq, final_url_id, status_code, fetch_status, error_message,
         content_type, response_time_ms, crawl_depth, title, meta_description, h1, word_count, canonical,
         meta_robots, x_robots_tag, is_indexable, indexability_reasons_json, redirect_url_id, redirect_type,
-        outlinks_count, crawled_at)
+        outlinks_count, crawled_at, screenshot_path)
      VALUES (?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM pages WHERE session_id = ?),
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (session_id, url_id) DO UPDATE SET
         final_url_id = excluded.final_url_id, status_code = excluded.status_code,
         fetch_status = excluded.fetch_status, error_message = excluded.error_message,
@@ -64,7 +65,8 @@ const UPSERT_SQL = `INSERT INTO pages (session_id, url_id, seq, final_url_id, st
         x_robots_tag = excluded.x_robots_tag, is_indexable = excluded.is_indexable,
         indexability_reasons_json = excluded.indexability_reasons_json,
         redirect_url_id = excluded.redirect_url_id, redirect_type = excluded.redirect_type,
-        outlinks_count = excluded.outlinks_count, crawled_at = excluded.crawled_at`;
+        outlinks_count = excluded.outlinks_count, crawled_at = excluded.crawled_at,
+        screenshot_path = excluded.screenshot_path`;
 
 export class PageRepo {
     /** upsertPage's statements, prepared on first use (they run in every buffered page op). */
@@ -128,6 +130,7 @@ export class PageRepo {
             page.redirectType,
             page.outlinksCount,
             page.crawledAt,
+            page.screenshotPath,
         );
         if (existing) return { seq: existing.seq, inserted: false };
         return { seq: (seqOf.get(sessionId, urlId) as { seq: number }).seq, inserted: true };
