@@ -10,6 +10,15 @@ const EDGE_BATCH = 50000;
 const READ_DONE = 30;
 const ITERATIONS_DONE = 90;
 
+/**
+ * Reads a batch of the session's followed internal hyperlinks (session id, rowid lower bound exclusive,
+ * limit). NOT INDEXED forces a rowid range scan: without ANALYZE statistics SQLite would otherwise search
+ * links_session_from and sort every remaining session edge in a temp B-tree on each batch (quadratic).
+ */
+export const EDGE_SQL = `SELECT rowid AS id, from_url_id, to_url_id FROM links NOT INDEXED
+     WHERE session_id = ? AND rowid > ? AND type = 'hyperlink' AND is_internal = 1 AND nofollow = 0
+     ORDER BY rowid LIMIT ?`;
+
 /** Append `value` at `length` to a growable Int32Array, returning the (possibly reallocated) array. */
 function push(arr: Int32Array<ArrayBuffer>, length: number, value: number): Int32Array<ArrayBuffer> {
     let out = arr;
@@ -23,7 +32,7 @@ function push(arr: Int32Array<ArrayBuffer>, length: number, value: number): Int3
 
 /**
  * Sets `link_score` on every page of the session: an iterative PageRank over internal, followed
- * hyperlinks between the session's pages (damping and iterations from THRESHOLDS, the rank of pages
+ * hyperlinks between distinct pages of the session (damping and iterations from THRESHOLDS, the rank of pages
  * without outlinks spread uniformly), scaled 0–100 on a log scale with the top page at 100. The edge
  * list is held in memory as typed arrays (about 8 bytes per edge).
  */
@@ -56,17 +65,14 @@ export const linkScore: Analysis = {
         let from = new Int32Array(1024);
         let to = new Int32Array(1024);
         let edges = 0;
-        const readEdges = db.prepare(
-            `SELECT rowid AS id, from_url_id, to_url_id FROM links
-             WHERE session_id = ? AND rowid > ? AND type = 'hyperlink' AND is_internal = 1 AND nofollow = 0
-             ORDER BY rowid LIMIT ?`,
-        );
+        const readEdges = db.prepare(EDGE_SQL);
         for (let after = 0; ; ) {
             const rows = readEdges.all(sessionId, after, EDGE_BATCH) as { id: number; from_url_id: number; to_url_id: number }[];
             for (const r of rows) {
                 const f = index.get(r.from_url_id);
                 const t = index.get(r.to_url_id);
-                if (f === undefined || t === undefined) continue;
+                // Self links are skipped: a page linking only to itself would otherwise keep its rank.
+                if (f === undefined || t === undefined || f === t) continue;
                 from = push(from, edges, f);
                 to = push(to, edges, t);
                 edges++;

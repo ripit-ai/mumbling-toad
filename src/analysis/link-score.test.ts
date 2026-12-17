@@ -3,7 +3,7 @@ import type { LinkInput } from '../storage/links.js';
 import { Store } from '../storage/store.js';
 import { tmpFile } from '../storage/test-helpers.js';
 import { makeNewPage, makeSession } from '../test-support/pages.js';
-import { linkScore } from './link-score.js';
+import { EDGE_SQL, linkScore } from './link-score.js';
 
 const E = 'https://e.com';
 const u = (p: string) => `${E}${p}`;
@@ -56,14 +56,33 @@ describe('link score analysis', () => {
     });
 
     it('ignores nofollow and external edges', async () => {
-        for (const p of ['/', '/x', '/y']) page(p);
+        for (const p of ['/', '/x', '/z', '/y']) page(p);
+        // /z has a page row, so only the is_internal filter (not the dropping of non-node edges) keeps it out.
         store.links.replaceFrom(sid, u('/'), [
             link(u('/x'), { nofollow: true, position: 0 }),
-            link('https://other.com/', { isInternal: false, position: 1 }),
+            link(u('/z'), { isInternal: false, position: 1 }),
         ]);
         await run();
         expect(scoreOf('/x')).not.toBeNull();
         expect(scoreOf('/x')).toBe(scoreOf('/y'));
+        expect(scoreOf('/z')).toBe(scoreOf('/y'));
+    });
+
+    it('ignores self links, so a page linking only to itself cannot trap its rank', async () => {
+        for (const p of ['/', '/a', '/b']) page(p);
+        store.links.replaceFrom(sid, u('/'), [link(u('/a'), { position: 0 }), link(u('/b'), { position: 1 })]);
+        store.links.replaceFrom(sid, u('/a'), [link(u('/a'))]);
+        await run();
+        // /a and /b both have one inlink from / and no other outlinks, so they score the same.
+        expect(scoreOf('/a')).toBe(scoreOf('/b'));
+    });
+
+    it('reads edges by a rowid range scan, with no temp B-tree sort per batch', () => {
+        const plan = (store.db.prepare(`EXPLAIN QUERY PLAN ${EDGE_SQL}`).all(sid, 0, 50000) as { detail: string }[])
+            .map((r) => r.detail)
+            .join('\n');
+        expect(plan).not.toContain('USE TEMP B-TREE');
+        expect(plan).toMatch(/rowid>\?/i);
     });
 
     it('leaves other sessions untouched', async () => {
@@ -79,6 +98,8 @@ describe('link score analysis', () => {
     });
 
     it('writes nothing for an empty session', async () => {
-        await expect(run()).resolves.toBeDefined();
+        // Locked by another live process: any write transaction would throw SessionLockedError.
+        store.db.prepare('UPDATE sessions SET owner_pid = ?, heartbeat_at = ? WHERE id = ?').run(process.ppid, Date.now(), sid);
+        expect(await run()).toEqual([100]);
     });
 });
