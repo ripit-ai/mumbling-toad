@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { CrawlOptions } from '../crawler/types.js';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { screenshotFile } from './paths.js';
+import { screenshotFile, screenshotsRoot } from './paths.js';
 import { Store } from './store.js';
 import { tmpFile } from './test-helpers.js';
 
@@ -34,6 +34,31 @@ describe('Store', () => {
         store.deleteSession(a);
         expect(existsSync(dirname(screenshotFile(db, a, 'https://e.com/').absolute))).toBe(false);
         expect(existsSync(screenshotFile(db, b, 'https://e.com/').absolute)).toBe(true);
+        store.close();
+    });
+
+    it.skipIf(process.getuid?.() === 0)('deleteSession still deletes the rows and returns a warning when the screenshot folder cannot be removed', () => {
+        const db = tmpFile();
+        const store = Store.open(db);
+        const id = store.sessions.create(input).id;
+        const f = screenshotFile(db, id, 'https://e.com/');
+        mkdirSync(dirname(f.absolute), { recursive: true });
+        writeFileSync(f.absolute, 'png');
+        chmodSync(screenshotsRoot(db), 0o555); // the session folder can't be unlinked from a read-only root
+        try {
+            const warning = store.deleteSession(id);
+            expect(store.sessions.get(id)).toBeUndefined();
+            expect(warning).toMatch(new RegExp(`^Could not remove the screenshots of session ${id}: .*EACCES`));
+        } finally {
+            chmodSync(screenshotsRoot(db), 0o755);
+            store.close();
+        }
+    });
+
+    it('deleteSession returns no warning when the screenshots are removed', () => {
+        const store = Store.open(tmpFile());
+        const id = store.sessions.create(input).id;
+        expect(store.deleteSession(id)).toBeNull();
         store.close();
     });
 

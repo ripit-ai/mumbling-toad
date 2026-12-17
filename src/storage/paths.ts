@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import os from 'node:os';
-import { basename, dirname, extname, join, posix, resolve, win32 } from 'node:path';
+import { basename, dirname, extname, join, posix, win32 } from 'node:path';
 
 export interface DefaultDbPathOptions {
   env?: NodeJS.ProcessEnv;
@@ -50,12 +50,29 @@ export function screenshotFile(
   };
 }
 
-/** Absolute path of a stored (db-folder-relative) screenshot path. */
-export function resolveScreenshot(dbPath: string, relative: string): string {
-  return resolve(dirname(dbPath), relative);
+/**
+ * The absolute path exports print for a page's screenshot, or null when it has none. The path is
+ * computed from the session and URL (as the crawl named the file), never from the stored text, so a
+ * tampered database can't make an export point at an arbitrary file.
+ */
+export function absoluteScreenshot(
+  dbPath: string,
+  sessionId: number,
+  page: { url: string; screenshotPath: string | null },
+): string | null {
+  return page.screenshotPath ? screenshotFile(dbPath, sessionId, page.url).absolute : null;
 }
 
-/** Remove a session's screenshot folder; a missing folder is fine. */
-export function removeSessionScreenshots(dbPath: string, sessionId: number): void {
-  rmSync(join(screenshotsRoot(dbPath), String(sessionId)), { recursive: true, force: true });
+/**
+ * Remove a session's screenshot folder; a missing folder is fine. Never throws: the session's rows are
+ * already gone when this runs, so a folder that can't be removed (e.g. EACCES) is returned as a warning
+ * for the caller to show, or null when it was removed.
+ */
+export function removeSessionScreenshots(dbPath: string, sessionId: number): string | null {
+  try {
+    rmSync(join(screenshotsRoot(dbPath), String(sessionId)), { recursive: true, force: true });
+    return null;
+  } catch (err) {
+    return `Could not remove the screenshots of session ${sessionId}: ${err instanceof Error ? err.message : String(err)}`;
+  }
 }

@@ -28,11 +28,12 @@ export class Store {
     /**
      * Delete a session and its data. Later code must delete sessions through this method (not
      * `sessions.delete` directly) so the url-id cache never holds ids of removed rows.
+     * Returns a warning to show when the rows were deleted but the screenshot folder couldn't be removed.
      */
-    deleteSession(id: number): void {
+    deleteSession(id: number): string | null {
         this.sessions.delete(id);
         this.urls.clearCache();
-        removeSessionScreenshots(this.path, id);
+        return removeSessionScreenshots(this.path, id);
     }
 
     /** Flushes and stops the buffer, then closes the database. */

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
 import type { CrawlStats } from '../crawler/types.js';
+import { screenshotFile } from '../storage/paths.js';
 import { tmpDir } from '../storage/test-helpers.js';
 import { makePage } from '../test-support/pages.js';
 import { exportToJson, type JsonSessionMeta } from './json.js';
@@ -32,7 +33,7 @@ const session: JsonSessionMeta = {
 
 function exportAndParse(pages: Parameters<typeof exportToJson>[2]) {
   const path = join(tmpDir(), 'out.json');
-  exportToJson(session, stats, pages, path);
+  exportToJson(session, stats, pages, path, '/d/crawls.db');
   return JSON.parse(readFileSync(path, 'utf8')) as {
     session: JsonSessionMeta;
     stats: CrawlStats;
@@ -59,9 +60,18 @@ describe('exportToJson', () => {
     const out = JSON.parse(readFileSync(path, 'utf8')) as { pages: Record<string, unknown>[] };
     expect(out.pages[0]).toMatchObject({
       screenshotPath: 'crawls.screenshots/1/ab.png',
-      screenshot: '/d/crawls.screenshots/1/ab.png',
+      screenshot: screenshotFile('/d/crawls.db', 7, 'https://example.com/a').absolute,
     });
     expect(out.pages[1]).toMatchObject({ screenshotPath: null, screenshot: null });
+  });
+
+  it('derives the screenshot path from the session and URL, ignoring an absolute or ".." stored path', () => {
+    const out = exportAndParse([
+      makePage('https://example.com/a', { screenshotPath: '/etc/passwd' }),
+      makePage('https://example.com/b', { screenshotPath: '../../secret.png' }),
+    ]);
+    expect(out.pages[0]!['screenshot']).toBe(screenshotFile('/d/crawls.db', 7, 'https://example.com/a').absolute);
+    expect(out.pages[1]!['screenshot']).toBe(screenshotFile('/d/crawls.db', 7, 'https://example.com/b').absolute);
   });
 
   it('keeps every page field, including the new ones', () => {

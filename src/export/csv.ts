@@ -1,7 +1,7 @@
 import { stringify } from 'csv-stringify/sync';
 import fs from 'fs';
 import type { PageData } from '../crawler/types.js';
-import { resolveScreenshot } from '../storage/paths.js';
+import { absoluteScreenshot } from '../storage/paths.js';
 
 /** Rows per write when streaming an export. */
 export const EXPORT_BATCH_SIZE = 5000;
@@ -16,21 +16,19 @@ export const CSV_COLUMNS: readonly string[] = [
   'inlinksCount', 'uniqueInlinksCount', 'screenshot',
 ];
 
-function toRecord(page: PageData, dbPath?: string): Record<string, unknown> {
+function toRecord(page: PageData, dbPath: string, sessionId: number): Record<string, unknown> {
   return {
     ...page,
     indexabilityReasons: page.indexabilityReasons.join('; '),
-    screenshot: page.screenshotPath ? absoluteScreenshot(page.screenshotPath, dbPath) : '',
+    screenshot: absoluteScreenshot(dbPath, sessionId, page) ?? '',
   };
 }
 
-/** The absolute path of a stored screenshot; without a database path it is returned as stored. */
-export function absoluteScreenshot(relative: string, dbPath?: string): string {
-  return dbPath ? resolveScreenshot(dbPath, relative) : relative;
-}
-
-/** Write pages as CSV, consuming the iterable in batches of EXPORT_BATCH_SIZE rows. */
-export function exportToCsv(pages: Iterable<PageData>, outputPath: string, dbPath?: string): void {
+/**
+ * Write pages as CSV, consuming the iterable in batches of EXPORT_BATCH_SIZE rows. The database path
+ * and session id give each screenshot's absolute path.
+ */
+export function exportToCsv(pages: Iterable<PageData>, outputPath: string, dbPath: string, sessionId: number): void {
   const columns = [...CSV_COLUMNS];
   const fd = fs.openSync(outputPath, 'w');
   try {
@@ -43,7 +41,7 @@ export function exportToCsv(pages: Iterable<PageData>, outputPath: string, dbPat
       batch = [];
     };
     for (const page of pages) {
-      batch.push(toRecord(page, dbPath));
+      batch.push(toRecord(page, dbPath, sessionId));
       if (batch.length >= EXPORT_BATCH_SIZE) write();
     }
     write();

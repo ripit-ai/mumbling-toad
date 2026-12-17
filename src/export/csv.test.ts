@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { screenshotFile } from '../storage/paths.js';
 import { tmpDir } from '../storage/test-helpers.js';
 import { makePage } from '../test-support/pages.js';
 import { CSV_COLUMNS, exportToCsv } from './csv.js';
@@ -29,7 +30,7 @@ function parse(csv: string): Record<string, string>[] {
 
 function exportAndRead(pages: Parameters<typeof exportToCsv>[0]): string {
   const path = join(tmpDir(), 'out.csv');
-  exportToCsv(pages, path);
+  exportToCsv(pages, path, '/d/crawls.db', 1);
   return readFileSync(path, 'utf8');
 }
 
@@ -56,10 +57,21 @@ describe('exportToCsv', () => {
   it('writes the absolute screenshot path, empty when there is none', () => {
     const path = join(tmpDir(), 'out.csv');
     const withShot = makePage('https://example.com/a', { screenshotPath: 'crawls.screenshots/1/ab.png' });
-    exportToCsv([withShot, makePage('https://example.com/b')], path, '/d/crawls.db');
+    exportToCsv([withShot, makePage('https://example.com/b')], path, '/d/crawls.db', 1);
     const rows = parse(readFileSync(path, 'utf8'));
-    expect(rows[0]!['screenshot']).toBe('/d/crawls.screenshots/1/ab.png');
+    expect(rows[0]!['screenshot']).toBe(screenshotFile('/d/crawls.db', 1, 'https://example.com/a').absolute);
     expect(rows[1]!['screenshot']).toBe('');
+  });
+
+  it('derives the screenshot path from the session and URL, ignoring an absolute or ".." stored path', () => {
+    const path = join(tmpDir(), 'out.csv');
+    exportToCsv([
+      makePage('https://example.com/a', { screenshotPath: '/etc/passwd' }),
+      makePage('https://example.com/b', { screenshotPath: '../../secret.png' }),
+    ], path, '/d/crawls.db', 4);
+    const rows = parse(readFileSync(path, 'utf8'));
+    expect(rows[0]!['screenshot']).toBe(screenshotFile('/d/crawls.db', 4, 'https://example.com/a').absolute);
+    expect(rows[1]!['screenshot']).toBe(screenshotFile('/d/crawls.db', 4, 'https://example.com/b').absolute);
   });
 
   it('writes one row per page', () => {

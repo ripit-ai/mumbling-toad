@@ -587,7 +587,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
       return;
     }
     try {
-      const prepared = kind === 'resume' ? prepareResume(store, id, overrides) : prepareRestart(store, id, overrides);
+      const prepared = kind === 'resume' ? prepareResume(store, id, overrides) : prepareRestart(store, id, overrides, (warning) => console.warn(warning));
       setSessionId(prepared.id);
       setTargetUrl(prepared.startUrl);
       setOptions(prepared.options);

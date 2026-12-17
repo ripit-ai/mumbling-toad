@@ -90,9 +90,16 @@ function releaseQuietly(store: Store, id: number): void {
  * reset its stats and timestamps. The start URL, scope setting and any stored scope host are kept: a session's
  * hosts are fixed when it is created, and only runtime values may change.
  * Runtime overrides apply as for `prepareResume`.
+ * The screenshot folder is removed after the commit; if that fails the restart still succeeds and the
+ * failure is passed to `onWarning` for the caller to show.
  * Throws SessionLockedError (before deleting anything) if another live process holds a fresh lock.
  */
-export function prepareRestart(store: Store, id: number, overrides: RuntimeOverrides = {}): SessionRecord {
+export function prepareRestart(
+    store: Store,
+    id: number,
+    overrides: RuntimeOverrides = {},
+    onWarning?: (message: string) => void,
+): SessionRecord {
     const session = requireSession(store, id);
     store.sessions.acquireLock(id);
 
@@ -120,7 +127,8 @@ export function prepareRestart(store: Store, id: number, overrides: RuntimeOverr
                 analysisCompletedAt: null,
             });
             db.exec('COMMIT');
-            removeSessionScreenshots(store.path, id);
+            const warning = removeSessionScreenshots(store.path, id);
+            if (warning) onWarning?.(warning);
         } catch (err) {
             if (db.isTransaction) db.exec('ROLLBACK');
             throw err;

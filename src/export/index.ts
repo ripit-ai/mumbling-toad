@@ -44,7 +44,7 @@ export function exportResults(
   ).n;
   const stats = rebuildStats(store, sessionId, pending);
 
-  exportToCsv(store.pages.iterate(sessionId, EXPORT_BATCH_SIZE), csvPath, store.path);
+  exportToCsv(store.pages.iterate(sessionId, EXPORT_BATCH_SIZE), csvPath, store.path, sessionId);
   exportToJson(
     {
       id: session.id,

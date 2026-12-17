@@ -69,8 +69,8 @@ export const SessionsScreen: React.FC<SessionsScreenProps> = ({
       try {
         // Same as `--delete-session`: refuses a session another live process is crawling.
         store.sessions.acquireLock(id);
-        store.deleteSession(id);
-        setMessage(`Deleted session ${id}.`);
+        const warning = store.deleteSession(id);
+        setMessage(warning ? `Deleted session ${id}. ${warning}` : `Deleted session ${id}.`);
       } catch (err) {
         setMessage(err instanceof SessionLockedError ? err.message : `Could not delete: ${err instanceof Error ? err.message : String(err)}`);
       }
