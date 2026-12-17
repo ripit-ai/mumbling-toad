@@ -100,6 +100,7 @@ Every crawl is stored in a SQLite database as a session, so crawls survive a qui
 ## The interface
 
 ```
+[1] Pages  [2] Issues                              filter: 4xx  sort: URL ↑  x clear
 ┌──────────────────────────────────────────────────────────┐┌─────────────────────┐
 │ URL                         Status  Title       Indexable ││ Crawl Statistics    │
 │ /                           200     Home        Yes       ││ Pages Crawled:  42  │
@@ -107,8 +108,10 @@ Every crawl is stored in a SQLite database as a session, so crawls survive a qui
 │ /old-page                   404     Not Found   No        ││ Errors:          0  │
 │ ...                                                       ││ ...                 │
 └──────────────────────────────────────────────────────────┘└─────────────────────┘
- ↑↓ Scroll  ←→ Cols  Tab Switch  p Pause  s Stats  c Console  o Options  e Export  q Back
+ / Search  F Filter  S Sort  1/2 View  p Pause  c Console  e Export  E Exports  q Back
 ```
+
+- **Tab line** (top): the current view (`1` Pages, `2` Issues) and, on the right, the active filters and sort.
 
 - **Results table** (left): one row per crawled URL. Columns that don't fit are hidden; scroll sideways with ← and →. Columns, in priority order: URL, Status, Title, Indexable, Redirect To, Canonical, Time (ms), H1, Words, Meta Desc, Content Type, Depth, Inlinks. Redirect To is the target of a redirect or meta refresh row; Inlinks is the number of hyperlinks pointing at the page, filled in by the [analysis](#analysis) (empty until it has run). While you're at the bottom of the table it follows new rows as they arrive.
 - **Statistics sidebar** (right, toggle with `s`): pages crawled, pages in queue, errors, elapsed time (excluding time spent paused), pages per second, average response time, unique URLs found, indexable and non-indexable counts, and breakdowns by status code class (`2xx`, `3xx`, ...) and content type. Hiding it gives the table the full terminal width, so more columns fit.
@@ -147,7 +150,12 @@ Sessions in use by another process show `(in use by <pid>)` and can't be resumed
 | ↑ / ↓ | Move the selected row (or scroll the sidebar when it has focus) |
 | ← / → | Scroll table columns |
 | `g` / `G` | Jump to the first / last row (`G` also turns follow mode on) |
-| `f` | Resume following new rows |
+| `f` | Resume following new rows (off while the table is sorted by a column) |
+| `/` | Search URLs and titles (case-insensitive substring). Enter applies, Esc closes and clears the search |
+| `F` | Quick filter menu: All, 2xx, 3xx, 4xx, 5xx, No response, Indexable, Non-indexable, HTML, Non-HTML. One filter per kind (status, indexability, HTML) stacks with the search; All clears the quick filters |
+| `S` | Sort: each column ascending, then descending, then back to crawl order |
+| `x` | Clear the search and filters (the sort stays) |
+| `1` / `2` | Pages view / Issues view |
 | Enter | Open page detail for the selected row |
 | Tab | Switch focus between the table and the sidebar (only while the sidebar is shown) |
 | `s` | Show or hide the statistics sidebar |

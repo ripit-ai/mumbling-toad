@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useImperativeHandle, useMemo, forwardRef } from 'react';
+import React, { useState, useEffect, useImperativeHandle, useRef, forwardRef } from 'react';
 import { Box, Text, useInput, useStdout } from 'ink';
 import type { PageData } from '../crawler/types.js';
 import { COLUMN_DEFINITIONS } from '../constants.js';
@@ -7,10 +7,17 @@ import { formatCellText, formatDepthCell, formatStatusCell, windowRange } from '
 
 export { formatStatusCell, windowRange };
 
+/**
+ * At most one window read per this many milliseconds. A sorted or filtered window costs tens of milliseconds
+ * at 100k rows; while an arrow key is held, the key presses queued during one read are applied together and
+ * only the latest window is read.
+ */
+const WINDOW_FETCH_DELAY_MS = 30;
+
 export interface TableProps {
-  /** Total number of rows in the session. */
+  /** Total number of rows (in the session, or matching the query). */
   total: number;
-  /** Reads one window of rows (in crawl order). Only the visible window is ever requested. */
+  /** Reads one window of rows (in the view's order). Only the visible window is ever requested. */
   getRows: (offset: number, limit: number) => PageData[];
   /** Bumped whenever new rows were written, so the visible window is re-read. */
   dataVersion: number;
@@ -19,18 +26,26 @@ export interface TableProps {
   width: number;
   availableHeight?: number;
   onSelect?: (page: PageData) => void;
+  /** Replaces the "Crawled Pages" title line. */
+  header?: React.ReactNode;
+  /**
+   * False when new rows don't land at the end (a sorted view): follow is off, `f` does nothing, `G` jumps
+   * without following, and the footer says so. Default true.
+   */
+  followAllowed?: boolean;
 }
 
 export interface TableHandle {
   adjustScroll: (delta: number) => void;
 }
 
-export const Table = forwardRef<TableHandle, TableProps>(({ total, getRows, dataVersion, isFocused, width, availableHeight, onSelect }, ref) => {
+export const Table = forwardRef<TableHandle, TableProps>(({ total, getRows, dataVersion, isFocused, width, availableHeight, onSelect, header, followAllowed = true }, ref) => {
   const { stdout } = useStdout();
   const [selectedRowIndex, setSelectedRowIndex] = useState(0);
   const [columnOffset, setColumnOffset] = useState(0);
   const [scrollOffset, setScrollOffset] = useState(0);
-  const [autoFollow, setAutoFollow] = useState(true);
+  const [followWanted, setFollowWanted] = useState(true);
+  const autoFollow = followWanted && followAllowed;
 
   const TABLE_HEIGHT = availableHeight !== undefined ? availableHeight : (stdout ? stdout.rows - 6 : 20);
   const VISIBLE_ROWS = Math.max(1, TABLE_HEIGHT - 5);
@@ -66,20 +81,45 @@ export const Table = forwardRef<TableHandle, TableProps>(({ total, getRows, data
 
   // Only the visible window is read from the store; re-read when it moves or new rows are written.
   const { offset, limit } = windowRange(total, scrollOffset, VISIBLE_ROWS);
-  // dataVersion signals new data; getRows changes identity when the session changes.
-  const visiblePages = useMemo(() => (limit > 0 ? getRows(offset, limit) : []), [offset, limit, dataVersion, getRows]);
+  // The first window is read at once. Later requests are coalesced: one read at most every
+  // WINDOW_FETCH_DELAY_MS, of the latest window asked for (a held key never starves it). Until then the
+  // previous window stays on screen at its own offset.
+  const [fetched, setFetched] = useState(() => ({ offset, pages: limit > 0 ? getRows(offset, limit) : [] }));
+  const latestRequest = useRef({ offset, limit, getRows });
+  latestRequest.current = { offset, limit, getRows };
+  const fetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // dataVersion signals new data; getRows changes identity when the session or query changes.
+  const mounted = useRef(false);
+  useEffect(() => {
+    // The first window was read by useState above.
+    if (!mounted.current) {
+      mounted.current = true;
+      return;
+    }
+    if (fetchTimer.current) return;
+    fetchTimer.current = setTimeout(() => {
+      fetchTimer.current = null;
+      const { offset: o, limit: l, getRows: read } = latestRequest.current;
+      setFetched({ offset: o, pages: l > 0 ? read(o, l) : [] });
+    }, WINDOW_FETCH_DELAY_MS);
+  }, [offset, limit, dataVersion, getRows]);
+  useEffect(() => () => {
+    if (fetchTimer.current) clearTimeout(fetchTimer.current);
+  }, []);
+  const visiblePages = fetched.pages;
+  const shownOffset = fetched.offset;
 
   useInput((input, key) => {
     if (!isFocused) return;
 
     if (key.upArrow) {
-      setAutoFollow(false);
+      setFollowWanted(false);
       setSelectedRowIndex(prev => Math.max(0, prev - 1));
     }
     else if (key.downArrow) {
       setSelectedRowIndex(prev => {
         const next = Math.min(total - 1, prev + 1);
-        if (next >= total - 1) setAutoFollow(true);
+        if (next >= total - 1) setFollowWanted(true);
         return next;
       });
     }
@@ -92,19 +132,19 @@ export const Table = forwardRef<TableHandle, TableProps>(({ total, getRows, data
       }
     }
     else if (input === 'g') {
-      setAutoFollow(false);
+      setFollowWanted(false);
       setSelectedRowIndex(0);
     }
     else if (input === 'G') {
-      setAutoFollow(true);
+      setFollowWanted(followAllowed);
       setSelectedRowIndex(total - 1);
     }
-    else if (input === 'f' && !autoFollow) {
-      setAutoFollow(true);
+    else if (input === 'f' && followAllowed && !autoFollow) {
+      setFollowWanted(true);
       setSelectedRowIndex(total - 1);
     }
     else if (key.return && onSelect) {
-      const page = visiblePages[selectedRowIndex - offset];
+      const page = visiblePages[selectedRowIndex - shownOffset];
       if (page) onSelect(page);
     }
   }, { isActive: isFocused });
@@ -126,10 +166,10 @@ export const Table = forwardRef<TableHandle, TableProps>(({ total, getRows, data
 
   useImperativeHandle(ref, () => ({
     adjustScroll: (delta: number) => {
-      if (delta < 0) setAutoFollow(false);
+      if (delta < 0) setFollowWanted(false);
       setSelectedRowIndex(prev => {
         const next = Math.max(0, Math.min(total - 1, prev + delta));
-        if (next >= total - 1) setAutoFollow(true);
+        if (next >= total - 1) setFollowWanted(true);
         return next;
       });
     }
@@ -188,9 +228,11 @@ export const Table = forwardRef<TableHandle, TableProps>(({ total, getRows, data
 
   return (
     <Box flexDirection="column" width={TABLE_WIDTH} height={TABLE_HEIGHT} overflowY="hidden">
-       <Box justifyContent="center">
-         <Text bold underline={isFocused}>Crawled Pages</Text>
-       </Box>
+       {header ?? (
+         <Box justifyContent="center">
+           <Text bold underline={isFocused}>Crawled Pages</Text>
+         </Box>
+       )}
        <Box borderStyle="single" borderTop={false} borderLeft={false} borderRight={false} borderColor={isFocused ? 'cyan' : 'gray'}>
           <Box flexGrow={1}>
             {visibleColumns.map(col => (
@@ -203,7 +245,7 @@ export const Table = forwardRef<TableHandle, TableProps>(({ total, getRows, data
         </Box>
 
        {visiblePages.map((page, idx) => {
-         const globalIndex = offset + idx;
+         const globalIndex = shownOffset + idx;
          const isSelected = globalIndex === selectedRowIndex;
          
          return (
@@ -217,7 +259,7 @@ export const Table = forwardRef<TableHandle, TableProps>(({ total, getRows, data
                    const scrollbar = computeScrollbar({
                      totalRows: total,
                      visibleRows: VISIBLE_ROWS,
-                     scrollOffset: offset,
+                     scrollOffset: shownOffset,
                      trackHeight: VISIBLE_ROWS
                    });
                    const char = idx >= scrollbar.thumbStart && idx < scrollbar.thumbEnd ? '█' : '░';
@@ -242,7 +284,9 @@ export const Table = forwardRef<TableHandle, TableProps>(({ total, getRows, data
           {visiblePages.length > 0 ? `${offset + 1}-${Math.min(total, offset + VISIBLE_ROWS)} of ${total}` : 'No pages'}
           {hasHiddenRight ? ' ►' : '  '}
         </Text>
-        {autoFollow ? <Text color="cyan">⬇ Following</Text> : <Text dimColor>f Follow</Text>}
+        {!followAllowed
+          ? <Text dimColor>Follow off (sorted)</Text>
+          : autoFollow ? <Text color="cyan">⬇ Following</Text> : <Text dimColor>f Follow</Text>}
       </Box>
     </Box>
   );

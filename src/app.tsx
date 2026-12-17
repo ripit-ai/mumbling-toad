@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Box, useApp, useInput, useStdout, Text as InkText } from 'ink';
 import { Prompt } from './components/prompt.js';
 import { Sidebar, type SidebarHandle } from './components/sidebar.js';
@@ -9,6 +9,21 @@ import { SessionsScreen } from './components/sessions-screen.js';
 import { maxPagesMessage, runtimeOverrides } from './components/options-mode.js';
 import { PageDetail } from './components/page-detail.js';
 import { ConsolePanel } from './components/console-panel.js';
+import { TabLine } from './components/tab-line.js';
+import { SearchBox } from './components/search-box.js';
+import { ChoiceMenu } from './components/choice-menu.js';
+import {
+  QUICK_FILTERS,
+  applyQuickFilter,
+  canFollow,
+  clearFilters,
+  nextSort,
+  viewForKey,
+  type QuickFilter,
+  type View,
+} from './components/view-state.js';
+import { hasFilters, isDefaultQuery, type PageQuery } from './storage/page-query.js';
+import { ISSUE_BY_ID } from './analysis/issues/registry.js';
 import { CrawlEngine } from './crawler/engine.js';
 import type { CrawlStats, PageData, CrawlOptions, OnStatsUpdate, OnCrawlComplete, OnCrawlError } from './crawler/types.js';
 import { DEFAULT_CRAWL_OPTIONS } from './constants.js';
@@ -38,6 +53,17 @@ interface AppProps {
 }
 
 type AppState = 'idle' | 'prompting' | 'preparing' | 'crawling' | 'finished';
+
+/** An issue's title for the tab line's filter chain; an unknown id shows as itself. */
+const issueTitle = (id: string): string => ISSUE_BY_ID.get(id)?.title ?? id;
+
+/** `q` with `search` set to `value`, or without a search when `value` is blank. */
+function withSearch(q: PageQuery, value: string): PageQuery {
+  const next = { ...q };
+  if (value.trim() === '') delete next.search;
+  else next.search = value;
+  return next;
+}
 
 /** A resume or restart waiting on its runtime-only Options step. */
 interface PendingStart {
@@ -132,6 +158,12 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
    // Progress of a running analysis (after a natural finish, or started with `a`); null when none runs.
    const [analysis, setAnalysis] = useState<AnalysisProgress | null>(null);
    const analyzingRef = useRef(false);
+   // The Pages view's filters and sort, and the text inputs that own the keyboard while open.
+   const [view, setView] = useState<View>('pages');
+   const [query, setQuery] = useState<PageQuery>({});
+   const [searchOpen, setSearchOpen] = useState(false);
+   const [menu, setMenu] = useState<'filter' | 'export' | null>(null);
+   const textInputOpen = searchOpen || menu !== null;
   
    const engineRef = useRef<CrawlEngine | null>(null);
    const tableRef = useRef<TableHandle | null>(null);
@@ -142,7 +174,10 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
 
   const CONSOLE_PANEL_HEIGHT = 11;
   const STATUS_BAR_HEIGHT = 2;
-  const tableAvailableHeight = (stdout?.rows || 24) - STATUS_BAR_HEIGHT;
+  const TAB_LINE_HEIGHT = 1;
+  const SEARCH_BOX_HEIGHT = 1;
+  const tableAvailableHeight =
+    (stdout?.rows || 24) - STATUS_BAR_HEIGHT - TAB_LINE_HEIGHT - (searchOpen ? SEARCH_BOX_HEIGHT : 0);
 
   if (termWidth < MIN_WIDTH && state !== 'prompting' && state !== 'preparing') {
     return (
@@ -309,6 +344,10 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     setDetailPage(null);
     setOptionsOpen(false);
     setFocusedPanel('table');
+    setView('pages');
+    setQuery({});
+    setSearchOpen(false);
+    setMenu(null);
     setSessionId(undefined);
     setTargetUrl(undefined);
     setStats(INITIAL_STATS);
@@ -402,7 +441,39 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
      if (input === 'a') {
        runAnalysisNow();
      }
-   }, { isActive: state !== 'prompting' && state !== 'preparing' && !optionsOpen && !detailPage });
+     const nextView = viewForKey(input);
+     if (nextView) {
+       setView(nextView);
+     }
+     if (input === 'x') {
+       setQuery(clearFilters);
+     }
+     if (view === 'pages') {
+       if (input === '/') {
+         setSearchOpen(true);
+       }
+       if (input === 'F') {
+         setMenu('filter');
+       }
+       if (input === 'S') {
+         applyNextSort();
+       }
+     }
+     // While the search box or a menu is open, it owns the keyboard.
+   }, { isActive: state !== 'prompting' && state !== 'preparing' && !optionsOpen && !detailPage && !textInputOpen });
+
+  /** Show `message` in the status bar for 3 s. */
+  const flash = (message: string) => {
+    setExportMessage(message);
+    setTimeout(() => setExportMessage(''), 3000);
+  };
+
+  /** `S`: the next sort; says so when it turns follow off. */
+  const applyNextSort = () => {
+    const next = nextSort(query);
+    setQuery(next);
+    if (canFollow(query) && !canFollow(next)) flash('Follow is off while sorted');
+  };
 
   /** `p`: pause or resume the crawl, unless an `a` analysis must finish first (pauseToggleRefusal). */
   const togglePause = (engine: CrawlEngine) => {
@@ -459,8 +530,14 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
 
   const getRows = useCallback(
     (offset: number, limit: number): PageData[] =>
-      sessionId === undefined ? [] : store.pages.window(sessionId, offset, limit),
-    [store, sessionId],
+      sessionId === undefined ? [] : store.pages.window(sessionId, offset, limit, query),
+    [store, sessionId, query],
+  );
+
+  // Rows matching the query: the session's page count when nothing filters.
+  const total = useMemo(
+    () => (sessionId === undefined || isDefaultQuery(query) ? pageCount : store.pages.count(sessionId, query)),
+    [store, sessionId, query, pageCount, dataVersion],
   );
 
   const openDetail = (page: PageData) => {
@@ -486,7 +563,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
       return;
     }
 
-    if (state !== 'crawling') return;
+    if (state !== 'crawling' || textInputOpen) return;
 
     if (event.type === 'press') {
       const statusBarY = (stdout?.rows || 24) - 2;
@@ -513,12 +590,8 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
         const pauseLabel = isPaused ? 'p Resume' : 'p Pause';
         if (hitLabel(pauseLabel) && engineRef.current) {
           togglePause(engineRef.current);
-        } else if (hitLabel('s Stats')) {
-          toggleStats();
         } else if (hitLabel('c Console')) {
           setConsoleOpen(prev => !prev);
-        } else if (hitLabel('o Options')) {
-          setOptionsOpen(true);
         } else if (hitLabel('e Export') && pageCount > 0) {
           runExport();
         } else if (hitLabel('q Back')) {
@@ -697,15 +770,68 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
   }
 
   const termHeight = stdout?.rows || 24;
+  const tableWidth = statsVisible ? Math.floor(termWidth * 0.7) : termWidth;
 
   return (
     <Box flexDirection="column" width="100%" height={termHeight}>
+      <TabLine view={view} query={query} width={termWidth} issueTitle={issueTitle} />
+      {searchOpen && (
+        <SearchBox
+          initialValue={query.search ?? ''}
+          width={termWidth}
+          onSubmit={(value) => {
+            setQuery(q => withSearch(q, value));
+            setSearchOpen(false);
+          }}
+          onCancel={() => {
+            setQuery(q => withSearch(q, ''));
+            setSearchOpen(false);
+          }}
+        />
+      )}
       <Box flexDirection="row" flexGrow={1} overflowY="hidden">
-        <Table ref={tableRef} total={pageCount} getRows={getRows} dataVersion={dataVersion} isFocused={!optionsOpen && focusedPanel === 'table'} width={statsVisible ? Math.floor(termWidth * 0.7) : termWidth} availableHeight={tableAvailableHeight} onSelect={openDetail} />
+        {view === 'pages' ? (
+          <Table
+            // A new query starts a new table: selection and scroll reset.
+            key={JSON.stringify(query)}
+            ref={tableRef}
+            total={total}
+            getRows={getRows}
+            dataVersion={dataVersion}
+            isFocused={!optionsOpen && !textInputOpen && focusedPanel === 'table'}
+            width={tableWidth}
+            availableHeight={tableAvailableHeight}
+            onSelect={openDetail}
+            followAllowed={canFollow(query)}
+            header={
+              <Box justifyContent="center">
+                <InkText bold underline={!textInputOpen && focusedPanel === 'table'}>
+                  {hasFilters(query) ? `Crawled Pages · ${total} of ${pageCount} match` : 'Crawled Pages'}
+                </InkText>
+              </Box>
+            }
+          />
+        ) : (
+          // The Issues view arrives with Task 11.
+          <Box width={tableWidth} height={tableAvailableHeight} />
+        )}
         {statsVisible && (
-          <Sidebar ref={sidebarRef} stats={stats} isFocused={focusedPanel === 'sidebar'} availableHeight={tableAvailableHeight} />
+          <Sidebar ref={sidebarRef} stats={stats} isFocused={!textInputOpen && focusedPanel === 'sidebar'} availableHeight={tableAvailableHeight} />
         )}
       </Box>
+      {menu === 'filter' && (
+        <Box position="absolute" marginTop={TAB_LINE_HEIGHT + 1} marginLeft={2}>
+          <ChoiceMenu<QuickFilter>
+            title="Filter"
+            options={QUICK_FILTERS}
+            onChoose={(f) => {
+              setQuery(q => applyQuickFilter(q, f));
+              setMenu(null);
+            }}
+            onCancel={() => setMenu(null)}
+          />
+        </Box>
+      )}
 
        {consoleOpen && (
          <Box position="absolute" marginTop={(stdout?.rows || 24) - CONSOLE_PANEL_HEIGHT - STATUS_BAR_HEIGHT} width="100%">
