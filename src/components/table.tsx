@@ -19,7 +19,7 @@ export interface TableProps {
   total: number;
   /** Reads one window of rows (in the view's order). Only the visible window is ever requested. */
   getRows: (offset: number, limit: number) => PageData[];
-  /** Bumped whenever new rows were written, so the visible window is re-read. */
+  /** Bumped when new rows were written (the app throttles it for costly queries), so the visible window is re-read. */
   dataVersion: number;
   isFocused: boolean;
   /** Total width available to the table, in columns. */

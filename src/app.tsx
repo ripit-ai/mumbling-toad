@@ -4,6 +4,7 @@ import { Prompt } from './components/prompt.js';
 import { Sidebar, type SidebarHandle } from './components/sidebar.js';
 import { StatusBar, getHintsText, pauseToggleRefusal } from './components/status-bar.js';
 import { Table, type TableHandle } from './components/table.js';
+import { useRefreshVersion } from './components/refresh-version.js';
 import { Options } from './components/options.js';
 import { SessionsScreen } from './components/sessions-screen.js';
 import { maxPagesMessage, runtimeOverrides } from './components/options-mode.js';
@@ -175,6 +176,9 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
    const [searchOpen, setSearchOpen] = useState(false);
    const [menu, setMenu] = useState<'filter' | 'export' | null>(null);
    const textInputOpen = searchOpen || menu !== null;
+   // During a crawl, a filtered or sorted query and the Issues counts cost tens of milliseconds a read at
+   // 100k pages: they re-read after writes at most once a second. The default view follows every flush.
+   const refreshVersion = useRefreshVersion(dataVersion, state === 'crawling' && (!isDefaultQuery(query) || view === 'issues'));
   
    const engineRef = useRef<CrawlEngine | null>(null);
    const tableRef = useRef<TableHandle | null>(null);
@@ -577,16 +581,18 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     [store, sessionId, query],
   );
 
-  // Rows matching the query: the session's page count when nothing filters.
-  const total = useMemo(
-    () => (sessionId === undefined || isDefaultQuery(query) ? pageCount : store.pages.count(sessionId, query)),
-    [store, sessionId, query, pageCount, dataVersion],
+  // Rows matching the query: the session's page count when nothing filters. A filtered count is re-read at
+  // the (throttled) refresh version, not on each page count change.
+  const filteredTotal = useMemo(
+    () => (sessionId === undefined || isDefaultQuery(query) ? undefined : store.pages.count(sessionId, query)),
+    [store, sessionId, query, refreshVersion],
   );
+  const total = filteredTotal ?? pageCount;
 
-  // The Issues view's rows: counted only while it is shown, and again after each write or analysis.
+  // The Issues view's rows: counted only while it is shown, and again after writes (throttled while crawling) or an analysis.
   const issuesList = useMemo(
     () => (view === 'issues' && sessionId !== undefined ? issueRows(store.issues.counts(sessionId)) : []),
-    [store, sessionId, dataVersion, view],
+    [store, sessionId, refreshVersion, view],
   );
 
   /** Enter on an issue: the Pages view, showing only the pages that have it (other filters cleared, sort kept). */
@@ -857,7 +863,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
             ref={tableRef}
             total={total}
             getRows={getRows}
-            dataVersion={dataVersion}
+            dataVersion={refreshVersion}
             isFocused={view === 'pages' && !optionsOpen && !textInputOpen && focusedPanel === 'table'}
             width={tableWidth}
             availableHeight={tableAvailableHeight}
