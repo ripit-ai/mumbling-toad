@@ -66,7 +66,10 @@ describe('IssueRepo', () => {
                 makeNewPage(url, { fetchStatus: 'blocked-robots', statusCode: null, title: '', contentType: '' }),
             ),
         ).not.toThrow();
-        expect(rowsFor(store, sid, url).some((r) => r.issue_id === 'title-missing')).toBe(false);
+        const rows = rowsFor(store, sid, url);
+        expect(rows.filter((r) => !r.issue_id.startsWith('url-'))).toEqual([
+            { issue_id: 'response-blocked-robots', source: 'page', detail: null },
+        ]);
         store.close();
     });
 
