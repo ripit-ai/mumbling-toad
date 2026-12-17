@@ -26,7 +26,7 @@ import {
 } from './http-client.js';
 import { RenderError, Renderer, type RenderResult, type RendererLike, type RendererOptions } from './renderer.js';
 import { decideResponse, MAX_RETRY_AFTER_MS } from './handle-response.js';
-import { canonicalizeUrl, normalizeUrl } from '../utils.js';
+import { canonicalizeUrl, normalizeUrl, resolveHttpUrl } from '../utils.js';
 import { HEARTBEAT_INTERVAL_MS } from '../storage/sessions.js';
 import { rebuildStats } from '../storage/stats.js';
 import { screenshotFile } from '../storage/paths.js';
@@ -668,11 +668,13 @@ export class CrawlEngine {
         const ctx = { $: page$, response, url: request.url, finalUrl: url };
         const { metaRefreshUrl, ...fields } = runExtractors(ctx);
         const extracted = extractLinks(ctx);
+        // As every other redirect target: http(s) only, credentials dropped (null when unusable).
+        const scriptRedirect = rendered?.clientRedirect ? resolveHttpUrl(rendered.clientRedirect, url) : null;
         // A meta refresh in the DOM wins over a navigation the page's script attempted.
         const redirect: { url: string; type: 'meta-refresh' | 'javascript' } | null = metaRefreshUrl
           ? { url: metaRefreshUrl, type: 'meta-refresh' }
-          : rendered?.clientRedirect
-            ? { url: rendered.clientRedirect, type: 'javascript' }
+          : scriptRedirect
+            ? { url: scriptRedirect, type: 'javascript' }
             : null;
         const fetchStatus = renderFailure !== null ? 'render-error' : decision.status >= 400 ? 'http-error' : 'ok';
         const { isIndexable, reasons } = deriveIndexability({ fields, statusCode: decision.status, fetchStatus, finalUrl: url });

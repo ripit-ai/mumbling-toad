@@ -141,6 +141,55 @@ describe('CrawlEngine with JavaScript rendering', () => {
         expect(rows).toHaveLength(1);
     }, TIMEOUT);
 
+    it('strips credentials from a script redirect target', async () => {
+        const { site, sid, byPath } = await setUpAndCrawlCredentials();
+        const host = new URL(site.url).host;
+        expect(byPath.get('/')).toMatchObject({ redirectType: 'javascript', redirectUrl: `http://${host}/next` });
+        const edges = store!.links.outlinks(sid, `${site.url}/`, 0, 100);
+        expect(edges.map((e) => e.toUrl)).toEqual([`http://${host}/next`]);
+        const queued = queueStates(sid).map((q) => q.url);
+        expect(queued).toContain(`http://${host}/next`);
+        expect(JSON.stringify(queued)).not.toContain('user:pass');
+        expect(JSON.stringify(store!.db.prepare('SELECT request_json FROM queue WHERE session_id = ?').all(sid))).not.toContain('user:pass');
+    }, TIMEOUT);
+
+    async function setUpAndCrawlCredentials() {
+        const site = await startFixtureSite({ '/next': plain('next') });
+        sites.push(site);
+        const host = new URL(site.url).host;
+        // The redirect target needs the site's port, so the start page's body is swapped in at render time
+        // (the real renderer and Chromium still run it).
+        const { cb } = callbacks();
+        store = Store.open(tmpFile('crawl.db'));
+        const sid = makeSession(store, `${site.url}/`, RENDER);
+        const body = `<html><head><title>start</title></head><body><script>location.href='http://user:pass@${host}/next'</script></body></html>`;
+        await new CrawlEngine(store, sid, cb, {
+            rendererFactory: async (opts) => {
+                const r = await Renderer.launch(opts);
+                const render = r.render.bind(r);
+                r.render = (input) => render(new URL(input.url).pathname === '/' ? { ...input, body } : input);
+                return r;
+            },
+        }).start('new');
+        const rows = store.pages.window(sid, 0, 1000);
+        return { site, sid, byPath: new Map<string, PageData>(rows.map((r) => [new URL(r.url).pathname, r])) };
+    }
+
+    it('stores a reported script redirect without credentials, and ignores a non-http one', async () => {
+        const fake = fakeRenderer(async (input) => ({
+            html: input.body,
+            clientRedirect: new URL(input.url).pathname === '/' ? 'http://user:pass@example.test/x' : 'data:text/html,hi',
+            screenshot: null,
+            screenshotError: null,
+        }));
+        const { sid, site, byPath } = await crawl({ '/': plain('home', ['/b']), '/b': plain('b') }, {}, { rendererFactory: async () => fake });
+        expect(byPath.get('/')).toMatchObject({ redirectType: 'javascript', redirectUrl: 'http://example.test/x' });
+        expect(store!.links.outlinks(sid, `${site.url}/`, 0, 100).filter((l) => l.type === 'javascript-redirect').map((l) => l.toUrl))
+            .toEqual(['http://example.test/x']);
+        expect(byPath.get('/b')).toMatchObject({ redirectType: null, redirectUrl: null, fetchStatus: 'ok' });
+        expect(store!.links.outlinks(sid, `${site.url}/b`, 0, 100)).toEqual([]);
+    }, TIMEOUT);
+
     it('lets a meta refresh in the rendered DOM win over a script redirect', async () => {
         const { site, sid, byPath } = await crawl({
             '/': plain('start', [], `<meta http-equiv="refresh" content="30;url=/m"><script>location.href='/j'</script>`),
