@@ -46,9 +46,7 @@ export interface CrawlStats {
   pausedDurationMs: number;
 }
 
-/**
- * Configuration options for a crawl session.
- */
+/** Screenshot capture mode for rendered pages. */
 export type ScreenshotMode = 'off' | 'viewport' | 'full-page';
 
 export type ViewportPreset =
@@ -65,6 +63,9 @@ export interface Viewport {
   height: number;
 }
 
+/**
+ * Configuration options for a crawl session.
+ */
 export interface CrawlOptions {
   /** Maximum number of concurrent requests (default: 5) */
   maxConcurrency: number;
@@ -87,7 +88,10 @@ export interface CrawlOptions {
   /** Block images, fonts and media in the browser (default: false) */
   blockAssets: boolean;
 
-  /** Extra wait after network idle, in ms, 0-60000 (default: 5000) */
+  /**
+   * Cap, after load, on waiting for the network to be idle, in ms, 0-60000 (default: 5000).
+   * 0 reads the page at load.
+   */
   renderWaitMs: number;
 
   /** Screenshot capture mode (default: 'off') */

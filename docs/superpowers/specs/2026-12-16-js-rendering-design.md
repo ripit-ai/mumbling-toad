@@ -161,9 +161,14 @@ hold *(the split of today's fields is my call; the user asked for a Browser sect
       through. *(My call: crawlee has already decoded the body, so this keeps non-UTF-8 pages correct. Dropping
       `set-cookie` keeps the cookie non-goal.)*
   - Any later main-frame navigation (a script setting `location`, a form submit, a meta refresh the browser
-    acts on) is aborted, and its URL is kept as the page's client-side redirect target. The first one wins.
-    A navigation to the same URL, or one that changes only the `#fragment`, is ignored (a reload, not a
-    redirect).
+    acts on) is answered with an empty `204 No Content`, so the browser cancels it and keeps the current
+    document, and its URL is kept as the page's client-side redirect target. The first one wins. *(Revised
+    during implementation: aborting the navigation made Chromium commit its error page in place of the
+    document.)* A navigation to the same URL, or one that changes only the `#fragment`, is ignored (a reload,
+    not a redirect).
+  - A navigation started while the page is still loading (during parsing) stops that load. Once one is
+    intercepted, `load` gets a short grace (1 s), after which the DOM is read as it stands. *(Revised during
+    implementation.)*
   - With `blockAssets` on, image, media and font requests (Playwright resource types `image`, `media`, `font`)
     are aborted. Off by default: everything loads.
   - Every other request (scripts, styles, XHR/fetch, frames, and assets when not blocked) goes to the network

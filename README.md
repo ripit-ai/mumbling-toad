@@ -222,7 +222,7 @@ Redirects are not followed silently. Each hop is its own row with its status cod
 
 An empty or malformed `Location` header gives a redirect row with no target and the error `invalid Location header`. Redirect loops end because every URL is fetched at most once.
 
-After the crawl, the [analysis](#analysis) joins the hops into **redirect chains**: from the first URL to the page the chain ends on (which may be an error page or a URL that wasn't crawled), with the number of hops, the final status code, whether any hop is temporary (`302`, `303`, `307` or meta refresh) and whether it loops. The page detail of any URL in a chain shows the whole chain. A chain is recorded for at most 100 hops; a longer one stops there, with its last recorded URL as the final URL and no final status.
+After the crawl, the [analysis](#analysis) joins the hops into **redirect chains**: from the first URL to the page the chain ends on (which may be an error page or a URL that wasn't crawled), with the number of hops, the final status code, whether any hop is temporary (`302`, `303`, `307`, meta refresh or JavaScript redirect) and whether it loops. The page detail of any URL in a chain shows the whole chain. A chain is recorded for at most 100 hops; a longer one stops there, with its last recorded URL as the final URL and no final status.
 
 ## Links
 
@@ -257,7 +257,7 @@ You can export mid-crawl (the files contain the pages crawled so far) and from a
 
 Open with Ctrl+O (URL prompt) to set them for a new crawl. `o` on the main screen shows them read-only: closing it never touches the crawl. When resuming or restarting a stored session only Concurrency Limit, Request Delay and Max Pages can be changed.
 
-The screen has four sections in a left sidebar: **Crawl**, **Scope**, **Requests** and **Browser**. Tab and Shift+Tab switch sections, ↑/↓ move between a section's fields, Enter edits or toggles, and ←/→ change values. The Browser fields are greyed out until JavaScript rendering is on, and every field is locked once a crawl starts.
+The screen has four sections in a left sidebar: **Crawl**, **Scope**, **Requests** and **Browser**. Tab and Shift+Tab switch sections, ↑/↓ move between a section's fields, Enter edits or toggles, and ←/→ change values. The Browser fields are greyed out until JavaScript rendering is on, and once a crawl starts every field is locked except Concurrency Limit, Request Delay and Max Pages, which stay editable on resume and restart.
 
 | Option | Default | Status |
 | --- | --- | --- |
@@ -306,7 +306,7 @@ By default the crawler reads the HTML the server sends, so a page that builds it
 With *Screenshots* set to Viewport or Full page, each rendered page gets a PNG taken after the wait. A full-page shot is clipped at 16,384 px tall. A failed screenshot doesn't fail the page; the row just has none.
 
 - Files live next to the database, in `<database name>.screenshots/<session id>/<sha1 of the URL>.png` (for the default database, `crawls.screenshots/3/<sha1>.png`). Restarting a session or deleting it deletes its folder.
-- The page detail shows the path and `v` opens the file in the system viewer (`open`, `cmd /c start`, `wslview` under WSL, otherwise `xdg-open`). The terminal never shows the image itself.
+- The page detail shows the path and `v` opens the file in the system viewer (`open` on macOS, `explorer.exe` on Windows, `wslview` under WSL, otherwise `xdg-open`). The terminal never shows the image itself.
 - The CSV has a `screenshot` column and the JSON a `screenshotPath` and `screenshot` on each page (see [Exporting results](#exporting-results)).
 
 ### Client-side redirects
