@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { tmpDir } from './test-helpers.js';
-import { defaultDbPath, removeSessionScreenshots, screenshotFile, screenshotsRoot } from './paths.js';
+import { absoluteScreenshot, defaultDbPath, removeSessionScreenshots, screenshotFile, screenshotsRoot } from './paths.js';
 
 describe('screenshot paths', () => {
   it('screenshotsRoot sits next to the database', () =>
@@ -40,4 +40,13 @@ describe('defaultDbPath', () => {
     expect(defaultDbPath({ env: {}, platform: 'darwin', home: '/h' })).toBe('/h/Library/Application Support/mumbling-toad/crawls.db'));
   it('win32', () =>
     expect(defaultDbPath({ env: { LOCALAPPDATA: 'C:\\L' }, platform: 'win32', home: 'C:\\h' })).toBe('C:\\L\\mumbling-toad\\crawls.db'));
+});
+
+describe('absoluteScreenshot with a relative database path', () => {
+  it('returns an absolute path resolved against the current directory', () => {
+    const p = absoluteScreenshot('crawls.db', 2, { url: 'https://e.com/', screenshotPath: 'x' });
+    expect(p).not.toBeNull();
+    expect(isAbsolute(p!)).toBe(true);
+    expect(p).toBe(resolve(screenshotFile('crawls.db', 2, 'https://e.com/').absolute));
+  });
 });

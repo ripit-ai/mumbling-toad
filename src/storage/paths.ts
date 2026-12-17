@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import os from 'node:os';
-import { basename, dirname, extname, join, posix, win32 } from 'node:path';
+import { basename, dirname, extname, join, posix, resolve, win32 } from 'node:path';
 
 export interface DefaultDbPathOptions {
   env?: NodeJS.ProcessEnv;
@@ -60,7 +60,7 @@ export function absoluteScreenshot(
   sessionId: number,
   page: { url: string; screenshotPath: string | null },
 ): string | null {
-  return page.screenshotPath ? screenshotFile(dbPath, sessionId, page.url).absolute : null;
+  return page.screenshotPath ? resolve(screenshotFile(dbPath, sessionId, page.url).absolute) : null;
 }
 
 /**
