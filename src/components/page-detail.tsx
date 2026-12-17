@@ -8,7 +8,7 @@ import {
   listPosition, nextDetailSection, type DetailSection,
 } from './detail-sections.js';
 import { sanitizeForTerminal } from '../utils.js';
-import { openInViewer, screenshotToOpen } from '../viewer.js';
+import { openInViewer, openScreenshot, screenshotToOpen } from '../viewer.js';
 import { getChainFor, type RedirectChain } from '../analysis/redirect-chains.js';
 
 interface PageDetailProps {
@@ -105,7 +105,16 @@ export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive,
   const [fieldScroll, setFieldScroll] = useState(0);
   const [status, setStatus] = useState('');
   const statusTimer = useRef<NodeJS.Timeout | undefined>(undefined);
-  useEffect(() => () => clearTimeout(statusTimer.current), []);
+  /** Bumped on unmount and on a page switch: a viewer result for an older value is dropped. */
+  const viewGeneration = useRef(0);
+  useEffect(() => {
+    // A status (and its timer) belongs to the page it was shown for.
+    setStatus('');
+    return () => {
+      viewGeneration.current++;
+      clearTimeout(statusTimer.current);
+    };
+  }, [page.url]);
 
   const pageSize = linkPageSize(height);
   const fieldHeight = fieldViewHeight(height);
@@ -164,9 +173,8 @@ export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive,
         flash('Screenshot file not found');
         return;
       }
-      void openInViewer(file).then((result) => {
-        if (!result.ok) flash(result.message);
-      });
+      const generation = viewGeneration.current;
+      void openScreenshot(file, openInViewer, () => generation === viewGeneration.current, flash);
       return;
     }
     if (key.escape || (key.return && !listSection)) {

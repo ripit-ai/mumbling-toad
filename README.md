@@ -167,7 +167,7 @@ Sessions in use by another process show `(in use by <pid>)` and can't be resumed
 | Tab / Shift+Tab | Switch between the Fields, Inlinks and Outlinks sections |
 | ↑ / ↓, PgUp / PgDn | Scroll the Fields section, or move through an Inlinks or Outlinks list (as many rows per page as the terminal height allows) |
 | Enter | On an Inlinks or Outlinks row, open that page's detail (or show "Not crawled") |
-| `v` | Open the page's screenshot in the system image viewer (only when it has one; a missing viewer shows a message with the path) |
+| `v` | Open the page's screenshot in the system image viewer (only when it has one; shows "Opened screenshot", or a message with the path when there is no viewer) |
 | Tab / Shift+Tab | Options: switch between the Crawl, Scope, Requests and Browser sections |
 | ↑ / ↓ | Options: move between the section's fields |
 | Enter | Options: toggle an on/off option, start editing a value, or save the edit |
