@@ -1,9 +1,13 @@
-import type { Browser } from 'playwright';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { chromium, type Browser } from 'playwright';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { requireChromium } from '../test-support/chromium.js';
 import { startFixtureSite, type FixtureRoute, type FixtureSite } from '../test-support/fixture-site.js';
 import {
     CHROMIUM_MISSING_MESSAGE,
+    CHROMIUM_SANDBOX_MESSAGE,
     MAX_SCREENSHOT_HEIGHT,
     RenderError,
     Renderer,
@@ -19,8 +23,31 @@ const POLL_FOREVER = `<script>setInterval(() => fetch('/poll'), 100)</script>`;
 const cleanups: (() => Promise<void>)[] = [];
 
 afterEach(async () => {
+    vi.unstubAllEnvs();
     while (cleanups.length) await cleanups.pop()!().catch(() => {});
 });
+
+/**
+ * A stand-in Chromium executable: logs each launch's arguments, then runs the real Chromium, or, once
+ * `failWith(text)` was called, prints that text to stderr and exits 1.
+ */
+function fakeChromium() {
+    const dir = mkdtempSync(join(tmpdir(), 'renderer-test-'));
+    cleanups.push(async () => rmSync(dir, { recursive: true, force: true }));
+    const log = join(dir, 'launches.log');
+    const fail = join(dir, 'fail');
+    const executablePath = join(dir, 'chrome');
+    writeFileSync(
+        executablePath,
+        `#!/bin/sh\necho "$*" >> '${log}'\nif [ -e '${fail}' ]; then cat '${fail}' >&2; exit 1; fi\nexec '${chromium.executablePath()}' "$@"\n`,
+    );
+    chmodSync(executablePath, 0o755);
+    return {
+        executablePath,
+        launches: () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []),
+        failWith: (text: string) => writeFileSync(fail, `${text}\n`),
+    };
+}
 
 async function site(routes: Record<string, FixtureRoute> = {}, host?: string): Promise<FixtureSite> {
     const s = await startFixtureSite(routes, host);
@@ -232,6 +259,79 @@ describe('Renderer', () => {
         await crash();
         expect(r.crashes).toBe(2);
         await expectRenderError(r.render(input(s, '<title>x</title>')), 'crash');
+    });
+
+    it('counts a failed relaunch as the second crash, sharing one relaunch attempt', { timeout: TIMEOUT }, async () => {
+        const s = await site({ '/poll': { body: '' } });
+        const fake = fakeChromium();
+        const r = await launch({ renderWaitMs: 10_000, executablePath: fake.executablePath });
+        const p = r.render(input(s, `<title>a</title>${POLL_FOREVER}`));
+        p.catch(() => {});
+        await until(() => paths(s).includes('/poll'));
+        await browserOf(r).close();
+        await expectRenderError(p, 'crash');
+        expect(r.crashes).toBe(1);
+
+        fake.failWith('simulated launch failure');
+        const before = fake.launches().length;
+        await Promise.all([
+            expectRenderError(r.render(input(s, '<title>x</title>')), 'crash'),
+            expectRenderError(r.render(input(s, '<title>y</title>')), 'crash'),
+        ]);
+        expect(r.crashes).toBe(2);
+        expect(fake.launches().length).toBe(before + 1);
+        await expectRenderError(r.render(input(s, '<title>z</title>')), 'crash');
+        expect(fake.launches().length).toBe(before + 1);
+    });
+
+    it('launches Chromium sandboxed unless MUMBLING_TOAD_NO_SANDBOX=1', { timeout: TIMEOUT }, async () => {
+        const fake = fakeChromium();
+        await launch({ executablePath: fake.executablePath });
+        expect(fake.launches()[0]).not.toContain('--no-sandbox');
+
+        vi.stubEnv('MUMBLING_TOAD_NO_SANDBOX', '1');
+        await launch({ executablePath: fake.executablePath });
+        expect(fake.launches()[1]).toContain('--no-sandbox');
+    });
+
+    it('names the opt-out when the sandbox cannot start', { timeout: TIMEOUT }, async () => {
+        const fake = fakeChromium();
+        fake.failWith('[FATAL:zygote_host_impl_linux.cc(128)] No usable sandbox! See https://chromium.googlesource.com/');
+        const err = await launch({ executablePath: fake.executablePath }).then(
+            () => null,
+            (e: unknown) => e as Error,
+        );
+        expect(err?.message).toBe(CHROMIUM_SANDBOX_MESSAGE);
+        expect(CHROMIUM_SANDBOX_MESSAGE).toContain('MUMBLING_TOAD_NO_SANDBOX=1');
+    });
+
+    it('closes pop-ups without letting them reach the network', { timeout: TIMEOUT }, async () => {
+        const s = await site({ '/popup': { body: '<title>popup</title>' } });
+        const r = await launch({ renderWaitMs: 500 });
+        const res = await r.render(input(s, `<title>a</title><script>window.open('/popup')</script>`));
+        expect(res.html).toContain('<title>a</title>');
+        expect(paths(s)).not.toContain('/popup');
+    });
+
+    it('keeps no cookies between renders', { timeout: TIMEOUT }, async () => {
+        const s = await site();
+        const r = await launch();
+        await r.render(input(s, `<title>a</title><script>document.cookie = 'seen=1; max-age=3600'</script>`));
+        const res = await r.render(input(s, `<title>a</title><script>document.title = 'cookies:' + document.cookie</script>`));
+        expect(res.html).toContain('<title>cookies:</title>');
+    });
+
+    it('fails a page whose script hangs after load, within the deadline', { timeout: TIMEOUT }, async () => {
+        const s = await site();
+        const r = await launch({ renderWaitMs: 200, postLoadGraceMs: 1000 });
+        const started = Date.now();
+        await expectRenderError(
+            r.render(input(s, `<title>a</title><script>addEventListener('load', () => setTimeout(() => { while (true) {} }, 0))</script>`)),
+            'page',
+        );
+        expect(Date.now() - started).toBeLessThan(200 + 1000 + 6000);
+        const ok = await r.render(input(s, '<title>after</title>'));
+        expect(ok.html).toContain('<title>after</title>');
     });
 
     it('fails a render in flight as closed when the renderer is closed', { timeout: TIMEOUT }, async () => {
