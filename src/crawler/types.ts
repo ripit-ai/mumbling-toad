@@ -264,6 +264,8 @@ export interface PageData extends AuditFields {
   screenshotPath: string | null;
   /** Written by the link analysis, never by a crawl; null until the first analysis. */
   linkScore: number | null;
+  /** Sitemaps that list the page (0: none, or no sitemap read). */
+  inSitemap: number;
 }
 
-export type NewPage = Omit<PageData, 'seq' | 'inlinksCount' | 'uniqueInlinksCount' | 'linkScore'>;
+export type NewPage = Omit<PageData, 'seq' | 'inlinksCount' | 'uniqueInlinksCount' | 'linkScore' | 'inSitemap'>;

@@ -34,7 +34,7 @@ export function makeNewPage(url: string, over: Partial<NewPage> = {}): NewPage {
 
 /** A complete PageData (as read from the store), for tests. */
 export function makePage(url: string, over: Partial<PageData> = {}): PageData {
-    return { ...makeNewPage(url), seq: 1, inlinksCount: null, uniqueInlinksCount: null, linkScore: null, ...over };
+    return { ...makeNewPage(url), seq: 1, inlinksCount: null, uniqueInlinksCount: null, linkScore: null, inSitemap: 0, ...over };
 }
 
 /** Create a session in the store and return its id. */

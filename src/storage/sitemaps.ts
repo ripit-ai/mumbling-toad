@@ -128,6 +128,23 @@ export class SitemapRepo {
         ).map((r) => r['url'] as string);
     }
 
+    /** URLs of the indexable 200 HTML pages, in crawl order (for a generated sitemap), read in seq batches. */
+    *indexableUrls(sessionId: number, batchSize = 5000): Generator<string> {
+        const stmt = this.db.prepare(
+            `SELECT p.seq, u.url FROM pages p JOIN urls u ON u.session_id = p.session_id AND u.id = p.url_id
+             WHERE p.session_id = ? AND p.seq > ? AND p.fetch_status = 'ok' AND p.is_indexable = 1
+               AND p.status_code BETWEEN 200 AND 299
+             ORDER BY p.seq LIMIT ?`,
+        );
+        let after = 0;
+        for (;;) {
+            const rows = stmt.all(sessionId, after, batchSize) as Row[];
+            for (const r of rows) yield r['url'] as string;
+            if (rows.length < batchSize) return;
+            after = rows[rows.length - 1]!['seq'] as number;
+        }
+    }
+
     /** Sitemaps recorded. */
     count(sessionId: number): number {
         return (this.db.prepare('SELECT COUNT(*) AS n FROM sitemaps WHERE session_id = ?').get(sessionId) as { n: number }).n;

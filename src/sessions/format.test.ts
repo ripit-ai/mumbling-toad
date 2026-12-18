@@ -22,6 +22,7 @@ function rec(id: number, over: Partial<SessionRecord> = {}): SessionRecord {
         pausedDurationMs: 0,
         analysisStatus: null,
         analysisCompletedAt: null,
+        sitemapsReadAt: null,
         ...over,
     };
 }

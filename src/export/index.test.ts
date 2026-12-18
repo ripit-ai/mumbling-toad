@@ -10,6 +10,8 @@ import {
   exportBaseName,
   exportBrokenLinks,
   exportImages,
+  exportSitemaps,
+  exportXmlSitemap,
   exportIssues,
   exportIssuesSummary,
   exportRedirects,
@@ -201,6 +203,45 @@ describe('reports', () => {
     const md = readFileSync(exportIssuesSummary(store, sid, 'e.com', dir), 'utf8');
     expect(md).toContain('# Issues summary: https://e.com/');
     expect(md).toContain('| 4xx client error | issue | high | 1 |');
+  });
+
+  it('writes one row per sitemap', () => {
+    store.sitemaps.upsert(sid, {
+      url: 'https://e.com/index.xml', statusCode: 200, fetchStatus: 'non-html', errorMessage: null, urlCount: 0, sizeBytes: 120,
+      isIndex: true, parentUrl: null, overLimit: false, fetchedAt: 1,
+    });
+    store.buffer.enqueue(() => store.sitemaps.upsert(sid, {
+      url: 'https://e.com/a.xml', statusCode: 404, fetchStatus: 'http-error', errorMessage: 'not found, really', urlCount: 0,
+      sizeBytes: 0, isIndex: false, parentUrl: 'https://e.com/index.xml', overLimit: true, fetchedAt: 1,
+    }));
+    expect(readFileSync(exportSitemaps(store, sid, 'e.com', dir), 'utf8').trim().split('\n')).toEqual([
+      'url,status,fetch_status,urls,size_bytes,index,parent,over_limit,error',
+      'https://e.com/index.xml,200,non-html,0,120,yes,,no,',
+      'https://e.com/a.xml,404,http-error,0,0,no,https://e.com/index.xml,yes,"not found, really"',
+    ]);
+  });
+
+  it('generates an XML sitemap of the indexable 200 HTML pages, escaped, split with an index past the limit', () => {
+    store.pages.upsert(sid, makeNewPage('https://e.com/'));
+    store.pages.upsert(sid, makeNewPage('https://e.com/a?x=1&y=<2>'));
+    store.pages.upsert(sid, makeNewPage('https://e.com/noindex', { isIndexable: false, indexabilityReasons: ['noindex'] }));
+    store.pages.upsert(sid, makeNewPage('https://e.com/gone', { statusCode: 404, fetchStatus: 'http-error', isIndexable: false }));
+    store.pages.upsert(sid, makeNewPage('https://e.com/b'));
+    const single = exportXmlSitemap(store, sid, 'https://e.com/', 'e.com', dir);
+    expect(single.endsWith('-sitemap.xml')).toBe(true);
+    const xml = readFileSync(single, 'utf8');
+    expect(xml).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
+    expect([...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1])).toEqual([
+      'https://e.com/', 'https://e.com/a?x=1&amp;y=&lt;2&gt;', 'https://e.com/b',
+    ]);
+
+    const index = exportXmlSitemap(store, sid, 'https://e.com/', 'e.com', dir, 2);
+    expect(index.endsWith('-sitemap-index.xml')).toBe(true);
+    const locs = [...readFileSync(index, 'utf8').matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1]!);
+    expect(locs).toHaveLength(2);
+    expect(locs.every((l) => /^https:\/\/e\.com\/e-com-\d{8}-\d{6}-sitemap-[12]\.xml$/.test(l))).toBe(true);
+    const part2 = readFileSync(index.replace('-sitemap-index.xml', '-sitemap-2.xml'), 'utf8');
+    expect([...part2.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1])).toEqual(['https://e.com/b']);
   });
 
   it('writes one row per image, flushing the buffer first', () => {

@@ -4,6 +4,7 @@ import type { RedirectChain } from '../analysis/redirect-chains.js';
 import { CATEGORY_LABELS, compareIssues, ISSUE_BY_ID } from '../analysis/issues/registry.js';
 import type { IssueCategory, IssueDef } from '../analysis/issues/types.js';
 import type { ImageRow } from '../storage/images.js';
+import type { SitemapRecord } from '../storage/sitemaps.js';
 import { EXPORT_BATCH_SIZE } from './csv.js';
 
 /**
@@ -48,6 +49,24 @@ export function writeImagesCsv(rows: Iterable<ImageRow>, path: string): void {
   writeCsv(rows, path, ['url', 'status', 'content_type', 'size_bytes', 'redirect_url', 'pages', 'no_alt', 'alt'], (r) => [
     r.url, r.statusCode ?? '', r.contentType, r.sizeBytes ?? '', r.redirectUrl ?? '', r.pages, r.noAlt, r.alt ?? '',
   ]);
+}
+
+/** One row per sitemap read. */
+export function writeSitemapsCsv(rows: Iterable<SitemapRecord>, path: string): void {
+  writeCsv(rows, path, ['url', 'status', 'fetch_status', 'urls', 'size_bytes', 'index', 'parent', 'over_limit', 'error'], (r) => [
+    r.url, r.statusCode ?? '', r.fetchStatus, r.urlCount, r.sizeBytes ?? '', yesNo(r.isIndex), r.parentUrl ?? '', yesNo(r.overLimit),
+    r.errorMessage ?? '',
+  ]);
+}
+
+const escapeXml = (s: string): string =>
+  s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]!);
+
+/** A sitemap protocol document: a `urlset` of page URLs, or a `sitemapindex` of sitemap URLs. */
+export function sitemapXml(kind: 'urlset' | 'sitemapindex', locs: readonly string[]): string {
+  const entry = kind === 'urlset' ? 'url' : 'sitemap';
+  const body = locs.map((l) => `  <${entry}><loc>${escapeXml(l)}</loc></${entry}>\n`).join('');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<${kind} xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}</${kind}>\n`;
 }
 
 /** Internal links to 4xx/5xx pages. */

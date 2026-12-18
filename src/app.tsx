@@ -43,6 +43,8 @@ import { normalizeUrl } from './utils.js';
 import {
   exportBrokenLinks,
   exportImages,
+  exportSitemaps,
+  exportXmlSitemap,
   exportIssues,
   exportIssuesSummary,
   exportRedirects,
@@ -536,6 +538,8 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
         choice === 'pages' ? exportResults(store, id, domain, undefined, {}).csvPath
         : choice === 'issues' ? exportIssues(store, id, domain)
         : choice === 'images' ? exportImages(store, id, domain)
+        : choice === 'sitemaps' ? exportSitemaps(store, id, domain)
+        : choice === 'xml-sitemap' ? exportXmlSitemap(store, id, store.sessions.get(id)!.startUrl, domain)
         : choice === 'broken-links' ? exportBrokenLinks(store, id, domain)
         : choice === 'redirects' ? exportRedirects(store, id, domain)
         : exportIssuesSummary(store, id, domain);
