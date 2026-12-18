@@ -18,7 +18,7 @@ const LEVEL_WIDTH = 6;
 
 const formatTimestamp = (timestamp: number): string => {
   const date = new Date(timestamp);
-  return date.toTimeString().split(" ")[0];
+  return date.toTimeString().split(" ")[0] ?? "";
 };
 
 const truncate = (value: string, maxLength: number): string => {
@@ -58,8 +58,6 @@ export const ConsolePanel: React.FC<ConsolePanelProps> = ({
   const messageWindow = messages.slice(-contentHeight);
   const headerPadding = MESSAGE_PADDING * 2;
   const headerCount = messages.length.toString();
-  const headerSpace =
-    terminalWidth - HEADER_TITLE.length - headerCount.length - headerPadding;
   const timestampWidth = 8;
   const spacing = MESSAGE_SPACING * 2;
   const contentWidth = terminalWidth - headerPadding;

@@ -3,7 +3,6 @@ import {
   APP_NAME,
   APP_VERSION,
   MIN_TERMINAL_WIDTH,
-  DEFAULT_CRAWL_OPTIONS,
   COLUMN_DEFINITIONS,
 } from "./constants.js";
 
