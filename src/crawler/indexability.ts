@@ -4,20 +4,23 @@
 
 import type { ExtractedFields } from './extractors/index.js';
 import type { FetchStatus } from './types.js';
+import { parseRobotsDirectives } from './robots-directives.js';
 
 export interface IndexabilityInput {
   fields: Pick<ExtractedFields, 'canonical' | 'metaRobots' | 'xRobotsTag'>;
   statusCode: number | null;
   fetchStatus: FetchStatus;
   finalUrl: string;
+  /** The crawl's robots.txt User-Agent token: X-Robots-Tag values prefixed with it apply. */
+  robotsToken: string;
 }
 
 export function deriveIndexability(input: IndexabilityInput): { isIndexable: boolean; reasons: string[] } {
-  const { fields, statusCode, fetchStatus, finalUrl } = input;
+  const { fields, statusCode, fetchStatus, finalUrl, robotsToken } = input;
   const reasons: string[] = [];
 
-  if (fields.metaRobots.toLowerCase().includes('noindex')) reasons.push('noindex meta tag');
-  if (fields.xRobotsTag.toLowerCase().includes('noindex')) reasons.push('X-Robots-Tag noindex');
+  if (parseRobotsDirectives(fields.metaRobots, '', robotsToken).noindex) reasons.push('noindex meta tag');
+  if (parseRobotsDirectives('', fields.xRobotsTag, robotsToken).noindex) reasons.push('X-Robots-Tag noindex');
   if (fields.canonical && normalizeUrl(fields.canonical, finalUrl) !== normalizeUrl(finalUrl)) {
     reasons.push('canonical mismatch');
   }
@@ -26,6 +29,7 @@ export function deriveIndexability(input: IndexabilityInput): { isIndexable: boo
   if (fetchStatus === 'blocked-robots') reasons.push('blocked by robots.txt');
   if (fetchStatus === 'non-html') reasons.push('non-HTML content');
   if (fetchStatus === 'network-error') reasons.push('no response');
+  if (fetchStatus === 'render-error') reasons.push('render failed');
 
   return { isIndexable: reasons.length === 0, reasons };
 }

@@ -3,12 +3,14 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { APPLICATION_ID, MIGRATIONS, openDatabase, SchemaError } from './db.js';
+import { NO_AUDIT_FIELDS } from '../crawler/types.js';
+import { Store } from './store.js';
 import { tmpDir, tmpFile } from './test-helpers.js';
 
 describe('openDatabase', () => {
-    it('creates schema at version 2 with WAL', () => {
+    it('creates schema at the current version with WAL', () => {
         const db = openDatabase(tmpFile());
-        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 2 });
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: MIGRATIONS.length });
         expect(db.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' });
         expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1 });
         const tables = db
@@ -16,14 +18,30 @@ describe('openDatabase', () => {
             .all()
             .map((r) => r['name']);
         expect(tables).toEqual(
-            expect.arrayContaining(['links', 'pages', 'queue', 'redirect_chains', 'sessions', 'urls']),
+            expect.arrayContaining(['links', 'page_issues', 'pages', 'queue', 'redirect_chains', 'sessions', 'urls']),
         );
         db.close();
     });
 
+    it('upgrades a version 3 database: old page rows read null audit fields', () => {
+        const path = tmpFile();
+        const raw = new DatabaseSync(path);
+        for (const m of MIGRATIONS.slice(0, 3)) raw.exec(m);
+        raw.exec('PRAGMA user_version = 3');
+        raw.exec(`INSERT INTO sessions (id,start_url,options_json,status,created_at,updated_at) VALUES (1,'https://e.com/','{}','finished',0,0);
+                  INSERT INTO urls VALUES (1,1,'https://e.com/');
+                  INSERT INTO pages (session_id,url_id,seq,fetch_status,title) VALUES (1,1,1,'ok','Old');`);
+        raw.close();
+        const store = Store.open(path);
+        const p = store.pages.getByUrl(1, 'https://e.com/')!;
+        expect(p.title).toBe('Old');
+        expect(p).toMatchObject({ ...NO_AUDIT_FIELDS, linkScore: null });
+        store.close();
+    });
+
     it('supports in-memory databases', () => {
         const db = openDatabase(':memory:');
-        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 2 });
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: MIGRATIONS.length });
         db.close();
     });
 
@@ -115,7 +133,7 @@ describe('openDatabase', () => {
         raw.exec('PRAGMA user_version = 1');
         raw.close();
         const db = openDatabase(p);
-        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 2 });
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: MIGRATIONS.length });
         expect(db.prepare('PRAGMA application_id').get()).toEqual({ application_id: APPLICATION_ID });
         db.close();
     });
@@ -128,7 +146,45 @@ describe('openDatabase', () => {
         expect(readFileSync(p, 'utf8')).toBe('hello'.repeat(100));
     });
 
-    it('migrates a version 1 database to version 2, backfilling queue.order_key', () => {
+    it('upgrades a version 2 database to 3, keeping rows with a null screenshot_path', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        raw.exec(MIGRATIONS[0] as string);
+        raw.exec(MIGRATIONS[1] as string);
+        raw.exec('PRAGMA user_version = 2');
+        raw.exec(`INSERT INTO sessions (id, start_url, options_json, status, created_at, updated_at)
+                  VALUES (1, 'https://a.test/', '{}', 'running', 0, 0)`);
+        raw.exec(`INSERT INTO urls (session_id, id, url) VALUES (1, 1, 'https://a.test/')`);
+        raw.exec(`INSERT INTO pages (session_id, url_id, seq, fetch_status) VALUES (1, 1, 1, 'ok')`);
+        raw.close();
+        const db = openDatabase(p);
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: MIGRATIONS.length });
+        expect(db.prepare('SELECT fetch_status, screenshot_path FROM pages').get()).toEqual({
+            fetch_status: 'ok',
+            screenshot_path: null,
+        });
+        db.close();
+    });
+
+    it('upgrades a version 4 database to 5: image tables, and existing queue rows are not resources', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        for (const m of MIGRATIONS.slice(0, 4)) raw.exec(m);
+        raw.exec('PRAGMA user_version = 4');
+        raw.exec(`INSERT INTO sessions (id, start_url, options_json, status, created_at, updated_at)
+                  VALUES (1, 'https://a.test/', '{}', 'stopped', 0, 0)`);
+        raw.exec(`INSERT INTO queue (session_id, id, unique_key, url, request_json, state, order_key)
+                  VALUES (1, 1, 'https://a.test/', 'https://a.test/', '{}', 'pending', 1)`);
+        raw.close();
+        const db = openDatabase(p);
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 5 });
+        expect(db.prepare('SELECT is_resource FROM queue').get()).toEqual({ is_resource: 0 });
+        expect(db.prepare('SELECT COUNT(*) AS n FROM images').get()).toEqual({ n: 0 });
+        expect(db.prepare('SELECT COUNT(*) AS n FROM page_images').get()).toEqual({ n: 0 });
+        db.close();
+    });
+
+    it('migrates a version 1 database (to the current version), backfilling queue.order_key', () => {
         const p = tmpFile();
         const raw = new DatabaseSync(p);
         raw.exec(MIGRATIONS[0] as string);
@@ -143,7 +199,7 @@ describe('openDatabase', () => {
         );
         raw.close();
         const db = openDatabase(p);
-        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 2 });
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: MIGRATIONS.length });
         expect(db.prepare('SELECT order_key FROM queue').get()).toEqual({ order_key: 7 });
         db.close();
     });

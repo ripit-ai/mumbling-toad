@@ -8,11 +8,17 @@ const run = (
   statusCode: number | null = 200,
   fetchStatus: FetchStatus = 'ok',
   finalUrl = 'https://example.com/this'
-) => deriveIndexability({ fields: { ...base, ...fields }, statusCode, fetchStatus, finalUrl });
+) => deriveIndexability({ fields: { ...base, ...fields }, statusCode, fetchStatus, finalUrl, robotsToken: 'MumblingToad' });
 
 describe('deriveIndexability', () => {
   it('is indexable with no reasons for a clean page', () => {
     expect(run()).toEqual({ isIndexable: true, reasons: [] });
+  });
+
+  it('is not indexable when rendering failed', () => {
+    const r = run({}, 200, 'render-error');
+    expect(r.isIndexable).toBe(false);
+    expect(r.reasons).toContain('render failed');
   });
 
   it('reports noindex + canonical mismatch in order', () => {
@@ -34,5 +40,22 @@ describe('deriveIndexability', () => {
     expect(run({}, 301, 'redirect').reasons).toEqual(['redirect']);
     expect(run({}, null, 'blocked-robots').reasons).toEqual(['blocked by robots.txt']);
     expect(run({}, 200, 'non-html').reasons).toEqual(['non-HTML content']);
+  });
+
+  it("ignores an X-Robots-Tag noindex scoped to another bot", () => {
+    expect(run({ xRobotsTag: 'googlebot: noindex, nofollow' })).toEqual({ isIndexable: true, reasons: [] });
+  });
+
+  it('honours an X-Robots-Tag noindex scoped to our token', () => {
+    expect(run({ xRobotsTag: 'mumblingtoad: noindex' }).reasons).toEqual(['X-Robots-Tag noindex']);
+    expect(run({ xRobotsTag: 'MumblingToad: NoIndex' }).reasons).toEqual(['X-Robots-Tag noindex']);
+  });
+
+  it('treats none as noindex', () => {
+    expect(run({ metaRobots: 'none' }).reasons).toEqual(['noindex meta tag']);
+  });
+
+  it('does not read noindex inside another word', () => {
+    expect(run({ metaRobots: 'noindexed' }).isIndexable).toBe(true);
   });
 });

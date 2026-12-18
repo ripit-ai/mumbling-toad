@@ -105,7 +105,7 @@ describe('CrawlEngine link graph (F4)', () => {
         expect(ext.site.requests).toHaveLength(0);
     }, 20_000);
 
-    it('still enqueues nofollow links, and only links passing the patterns', async () => {
+    it('with Respect meta robots off, enqueues nofollow links, and only links passing the patterns', async () => {
         const { byPath, sid, links, base } = await crawl(
             {
                 '/': html('<a href="/nf" rel="nofollow">nf</a><a href="/skip/me">s</a><a href="/canon-only">c</a>', '<link rel="canonical" href="/canon-only">'),
@@ -113,7 +113,7 @@ describe('CrawlEngine link graph (F4)', () => {
                 '/skip/me': html('skip'),
                 '/canon-only': html('c'),
             },
-            { exclude: ['/skip/'] },
+            { exclude: ['/skip/'], respectMetaRobots: false },
         );
         expect(byPath.get('/nf')).toMatchObject({ fetchStatus: 'ok' });
         expect(byPath.has('/skip/me')).toBe(false);

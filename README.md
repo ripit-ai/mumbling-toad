@@ -1,6 +1,6 @@
 # MumblingToad
 
-A terminal-based SEO crawler. Give it a site, and it crawls every page on that hostname, then shows status codes, titles, headings, canonicals and indexability in a live, scrollable table. When it finishes you can export the results to CSV and JSON.
+A terminal-based SEO crawler. Give it a site, and it crawls every page on that hostname, then shows status codes, titles, headings, canonicals and indexability in a live, scrollable table. It flags SEO issues by priority, and when it finishes you can export the results to CSV, JSON and Markdown.
 
 Built with [Crawlee](https://crawlee.dev) (`CheerioCrawler`) for crawling and [Ink](https://github.com/vadimdemedes/ink) for the terminal UI.
 
@@ -16,10 +16,13 @@ Built with [Crawlee](https://crawlee.dev) (`CheerioCrawler`) for crawling and [I
 - [Indexability rules](#indexability-rules)
 - [Redirects](#redirects)
 - [Links](#links)
+- [Images](#images)
 - [Analysis](#analysis)
+- [Issues](#issues)
 - [Exporting results](#exporting-results)
 - [Crawl options](#crawl-options)
 - [Crawl scope](#crawl-scope)
+- [JavaScript rendering](#javascript-rendering)
 - [How the crawler behaves](#how-the-crawler-behaves)
 - [Debug logging](#debug-logging)
 - [Development](#development)
@@ -44,7 +47,13 @@ pnpm install
 pnpm build
 ```
 
-pnpm 12 only runs dependency install scripts that are allowed in `pnpm-workspace.yaml`. Only `esbuild` is allowed; it downloads its native binary.
+To crawl sites that build their pages with JavaScript, also install Chromium (a 150–300 MB download). Nothing else needs it, and it is never installed silently:
+
+```bash
+pnpm exec playwright install chromium
+```
+
+pnpm 12 only runs dependency install scripts that are allowed in `pnpm-workspace.yaml`. Only `esbuild` is allowed; it downloads its native binary. `playwright` is pinned at 1.63.0.
 
 ## Usage
 
@@ -84,7 +93,7 @@ Every crawl is stored in a SQLite database as a session, so crawls survive a qui
 
 - **Default path**: Linux `$XDG_DATA_HOME/mumbling-toad/crawls.db` (else `~/.local/share/mumbling-toad/crawls.db`); macOS `~/Library/Application Support/mumbling-toad/crawls.db`; Windows `%LOCALAPPDATA%\mumbling-toad\crawls.db`. Use `--db <path>` to keep a project's crawls in its own file. Files that aren't this app's database (or are from a newer version) are refused and left untouched.
 - **New session**: created when a crawl starts, so cancelling the URL prompt leaves nothing behind.
-- **Resume** (`--resume <id>`, or `r` on the sessions screen) continues from the stored queue. Pages already crawled are kept and URLs that were in flight are crawled again. Before it starts you see the Options screen with only Max Pages, Concurrency Limit and Request Delay editable; the rest (scope, depth, robots.txt, User-Agent) stay as they were. A session that has reached its Max Pages opens the same step so you can raise it; if you don't, it opens read-only.
+- **Resume** (`--resume <id>`, or `r` on the sessions screen) continues from the stored queue. Pages already crawled are kept and URLs that were in flight are crawled again. Before it starts you see the Options screen with only Max Pages, Concurrency Limit and Request Delay editable; the rest (scope, depth, robots.txt, meta robots, User-Agent) stay as they were. A session that has reached its Max Pages opens the same step so you can raise it; if you don't, it opens read-only.
 - **Restart** (`--restart <id>`, or `R`) deletes the session's pages and queue and crawls it again from its start URL under the same id, with the same runtime-only Options step. Its start URL, crawl scope and other settings stay as they were: crawling a different host needs a new crawl.
 - **Open** (`--open <id>`, or `v`) browses a session without crawling. Export works as usual.
 - **Locking**: a session being crawled by another live process can't be resumed, restarted or deleted ("session N is being crawled by process P"). A `running` or `paused` session with no heartbeat for 30 seconds, or whose process is gone, is shown as `interrupted` and can be resumed.
@@ -93,6 +102,7 @@ Every crawl is stored in a SQLite database as a session, so crawls survive a qui
 ## The interface
 
 ```
+[1] Pages  [2] Issues  [3] Images                  filter: 4xx  sort: URL ↑  x clear
 ┌──────────────────────────────────────────────────────────┐┌─────────────────────┐
 │ URL                         Status  Title       Indexable ││ Crawl Statistics    │
 │ /                           200     Home        Yes       ││ Pages Crawled:  42  │
@@ -100,13 +110,17 @@ Every crawl is stored in a SQLite database as a session, so crawls survive a qui
 │ /old-page                   404     Not Found   No        ││ Errors:          0  │
 │ ...                                                       ││ ...                 │
 └──────────────────────────────────────────────────────────┘└─────────────────────┘
- ↑↓ Scroll  ←→ Cols  Tab Switch  p Pause  s Stats  c Console  o Options  e Export  q Back
+ / Search  F Filter  S Sort  1/2/3 View  p Pause  c Console  e Export  E Exports  q Back
 ```
 
+- **Tab line** (top): the current view (`1` Pages, `2` Issues, `3` Images) and, on the right, the active filters and sort. With a drill-down active it also shows the issue or image.
+
 - **Results table** (left): one row per crawled URL. Columns that don't fit are hidden; scroll sideways with ← and →. Columns, in priority order: URL, Status, Title, Indexable, Redirect To, Canonical, Time (ms), H1, Words, Meta Desc, Content Type, Depth, Inlinks. Redirect To is the target of a redirect or meta refresh row; Inlinks is the number of hyperlinks pointing at the page, filled in by the [analysis](#analysis) (empty until it has run). While you're at the bottom of the table it follows new rows as they arrive.
-- **Statistics sidebar** (right, toggle with `s`): pages crawled, pages in queue, errors, elapsed time (excluding time spent paused), pages per second, average response time, unique URLs found, indexable and non-indexable counts, and breakdowns by status code class (`2xx`, `3xx`, ...) and content type. Hiding it gives the table the full terminal width, so more columns fit.
-- **Status bar** (bottom): key hints, export confirmations, the latest error, `Analyzing: <step> (<n>/<total>) <pct>%` while the analysis runs, and a `[C: n]` badge counting console messages. When no crawl is running, `a Analyze` replaces the pause hint.
-- **Page detail**: press Enter on a row to see every field for that page, including its inlink counts and the [redirect chain](#redirects) it belongs to (a chain of more than 3 URLs shows its first and final URL). Tab switches between the Fields, Inlinks and Outlinks sections. The lists show every edge type in their Type column (hyperlink, canonical, redirect, meta-refresh), while the Inlinks field counts hyperlinks only.
+- **Statistics sidebar** (right, toggle with `s`): pages crawled, pages in queue, errors, elapsed time (excluding time spent paused; it counts every second during a crawl and, for a stopped or stored session, shows how long its last run took), pages per second, average response time, unique URLs found, indexable and non-indexable counts, and breakdowns by status code class (`2xx`, `3xx`, ...) and content type. Hiding it gives the table the full terminal width, so more columns fit.
+- **Status bar** (bottom): key hints (`s` statistics, `o` options, `←→` columns and Tab focus still work, but no longer fit in the hints), export confirmations, the latest error, `Analyzing: <step> (<n>/<total>) <pct>%` while the analysis runs, and a `[C: n]` badge counting console messages. When no crawl is running, `a Analyze` replaces the pause hint.
+- **Issues view** (press `2`): one row per issue that at least one page has, with its type, priority, category and URL count. See [Issues](#issues).
+- **Images view** (press `3`): one row per image URL, with its status, type, size and the pages that show it. See [Images](#images).
+- **Page detail**: press Enter on a row to see every field for that page, including its issues, link score, inlink counts and the [redirect chain](#redirects) it belongs to (a chain of more than 3 URLs shows its first and final URL). Tab switches between the Fields, Issues, Inlinks and Outlinks sections; the Inlinks list has a Status column with each linking page's status code. The Screenshot field shows the saved screenshot's path (or `—`), and `v` opens it in the system image viewer. The Issues section lists that page's issues with details. The lists show every edge type in their Type column (hyperlink, canonical, redirect, meta-refresh, javascript-redirect), while the Inlinks field counts hyperlinks only.
 - **Console panel**: press `c` to show crawler log messages and anything written to the console. It keeps the last 100 messages.
 
 ## Keyboard and mouse controls
@@ -140,7 +154,16 @@ Sessions in use by another process show `(in use by <pid>)` and can't be resumed
 | ↑ / ↓ | Move the selected row (or scroll the sidebar when it has focus) |
 | ← / → | Scroll table columns |
 | `g` / `G` | Jump to the first / last row (`G` also turns follow mode on) |
-| `f` | Resume following new rows |
+| `f` | Resume following new rows. Follow is turned off while the table is sorted by a column, with a "Follow is off while sorted" message; clear the sort to follow again |
+| `/` | Search URLs and titles (case-insensitive substring). Enter applies, Esc closes and clears the search |
+| `F` | Quick filter menu: All, 2xx, 3xx, 4xx, 5xx, No response, Indexable, Non-indexable, HTML, Non-HTML. One filter per kind (status, indexability, HTML) stacks with the search; All clears the quick filters |
+| `S` | Sort: each column ascending, then descending, then back to crawl order |
+| `x` | Clear the search, the quick filters and an Issues or Images drill-down (the sort stays). Esc does not clear the drill-down; it only closes the search box |
+| `1` / `2` / `3` | Pages view / [Issues view](#issues) / [Images view](#images) |
+| Enter (Issues view) | Drill down: the Pages view, showing only the pages that have the selected issue |
+| ↑ / ↓ (Issues view) | Select an issue; its description and fix show below the list |
+| Enter (Images view) | Drill down: the Pages view, showing only the pages that show the selected image |
+| ↑ / ↓, PgUp / PgDn, Home / End (Images view) | Select an image; its full URL and alt text show below the list |
 | Enter | Open page detail for the selected row |
 | Tab | Switch focus between the table and the sidebar (only while the sidebar is shown) |
 | `s` | Show or hide the statistics sidebar |
@@ -148,7 +171,8 @@ Sessions in use by another process show `(in use by <pid>)` and can't be resumed
 | `a` | Run the [analysis](#analysis) again (when paused, finished, stopped or opened read-only; ignored while crawling) |
 | `c` | Toggle the console panel |
 | `o` | Show crawl options (read-only while a session is open; changes apply to the next session) |
-| `e` | Export results to CSV and JSON |
+| `e` | Export the current view: in Pages, the rows matching the search, filters and sort as CSV and JSON; in Issues, every issue as CSV; in Images, every image as CSV |
+| `E` | Exports menu: the whole session as pages, issues, images, broken links, redirect chains or a Markdown summary (see [Exporting results](#exporting-results)) |
 | `q` | Back to the URL prompt; a running crawl is stopped and saved (resume it from the sessions screen) |
 | Ctrl+C | Quit immediately |
 
@@ -157,18 +181,20 @@ Sessions in use by another process show `(in use by <pid>)` and can't be resumed
 | Key | Action |
 | --- | --- |
 | Esc | Close page detail (Enter also closes it on the Fields section) |
-| Tab / Shift+Tab | Switch between the Fields, Inlinks and Outlinks sections |
+| Tab / Shift+Tab | Switch between the Fields, Issues, Inlinks and Outlinks sections |
 | ↑ / ↓, PgUp / PgDn | Scroll the Fields section, or move through an Inlinks or Outlinks list (as many rows per page as the terminal height allows) |
 | Enter | On an Inlinks or Outlinks row, open that page's detail (or show "Not crawled") |
-| ↑ / ↓ | Choose an option |
-| Enter | Toggle an on/off option, start editing a value, or save the edit |
-| ← / → | On User-Agent, cycle the presets; on Crawl scope, switch between Subdomain and Domain |
+| `v` | Open the page's screenshot in the system image viewer (only when it has one; shows "Opened screenshot", or a message with the path when there is no viewer) |
+| Tab / Shift+Tab | Options: switch between the Crawl, Scope, Requests and Browser sections |
+| ↑ / ↓ | Options: move between the section's fields |
+| Enter | Options: toggle an on/off option, start editing a value, or save the edit |
+| ← / → | Options: change the value. Cycles the User-Agent presets, Crawl scope, Screenshots and Window size; toggles on/off options |
 | Esc | Cancel an edit, or close the options screen (changes made so far are kept) |
 
 ### Mouse
 
 - The scroll wheel scrolls whichever panel has focus.
-- While a crawl is running, clicking a hint in the status bar (`p Pause`, `s Stats`, `c Console`, `o Options`, `e Export`, `q Back`) does the same as pressing its key.
+- While a crawl is running, clicking a hint in the status bar (`p Pause`, `c Console`, `e Export`, `E Exports`, `q Back`) does the same as pressing its key.
 
 ## What gets collected
 
@@ -187,7 +213,7 @@ For each page:
 | Content Type | `Content-Type` response header |
 | Indexable / reasons | See [Indexability rules](#indexability-rules) |
 | Depth | Link distance from the start URL (0 for the start URL; a redirect target is one deeper than the redirect) |
-| Redirect To / type | Target and type (`301`, `302`, `303`, `307`, `308`, `meta-refresh`) of a redirect row |
+| Redirect To / type | Target and type (`301`, `302`, `303`, `307`, `308`, `meta-refresh`, `javascript`) of a redirect row |
 | Outlinks | Number of hyperlinks on the page |
 | Inlinks / unique inlinks | Hyperlinks pointing at the page, and the number of distinct pages they come from (set by the [analysis](#analysis)) |
 
@@ -197,8 +223,8 @@ Only HTML (`text/html`, `application/xhtml+xml`) is parsed. Other responses are 
 
 A page is indexable unless one of these applies. Every matching reason is recorded.
 
-1. **`noindex meta tag`**: `<meta name="robots">` contains `noindex`.
-2. **`X-Robots-Tag noindex`**: the `X-Robots-Tag` response header contains `noindex` (case-insensitive).
+1. **`noindex meta tag`**: `<meta name="robots">`, or a meta tag named after the robots.txt User-Agent (e.g. `<meta name="mumblingtoad">`), says `noindex` or `none`.
+2. **`X-Robots-Tag noindex`**: the `X-Robots-Tag` response header says `noindex` or `none` (case-insensitive). A value prefixed with another crawler's name (`googlebot: noindex`) is ignored; one prefixed with the robots.txt User-Agent applies.
 3. **`canonical mismatch`**: the page has a canonical link, and it points to a different URL. Both URLs are compared after resolving the canonical against the page URL and removing fragments and trailing slashes.
 4. **`HTTP <code>`**: the status code is 400 or higher.
 5. **`redirect`**: the row is a redirect hop.
@@ -209,15 +235,25 @@ Non-HTML responses are always non-indexable (`non-HTML content`).
 
 ## Redirects
 
-Redirects are not followed silently. Each hop is its own row with its status code (`301`, `302`, `303`, `307`, `308`), fetch status `redirect` and its target in Redirect To. A `<meta http-equiv="refresh">` is recorded the same way, with type `meta-refresh`, on the page that carries it. Targets that are in [scope](#crawl-scope) and pass the include/exclude patterns are queued one level deeper than the redirect; others stay on the row only and are never requested. That includes the start URL: `http://example.com` redirecting to `https://www.example.com` is followed (the www twin is always in scope), but a redirect to `shop.example.com` is followed only in Domain scope, and a redirect to another domain never is. Include patterns never apply to the start URL or its redirect chain; exclude patterns do.
+Redirects are not followed silently. Each hop is its own row with its status code (`301`, `302`, `303`, `307`, `308`), fetch status `redirect` and its target in Redirect To. A `<meta http-equiv="refresh">` is recorded the same way, with type `meta-refresh`, on the page that carries it. With [JavaScript rendering](#javascript-rendering) on, a script that sends the browser to another URL is recorded the same way with type `javascript` (edge type `javascript-redirect`). Targets that are in [scope](#crawl-scope) and pass the include/exclude patterns are queued one level deeper than the redirect; others stay on the row only and are never requested. That includes the start URL: `http://example.com` redirecting to `https://www.example.com` is followed (the www twin is always in scope), but a redirect to `shop.example.com` is followed only in Domain scope, and a redirect to another domain never is. Include patterns never apply to the start URL or its redirect chain; exclude patterns do.
 
 An empty or malformed `Location` header gives a redirect row with no target and the error `invalid Location header`. Redirect loops end because every URL is fetched at most once.
 
-After the crawl, the [analysis](#analysis) joins the hops into **redirect chains**: from the first URL to the page the chain ends on (which may be an error page or a URL that wasn't crawled), with the number of hops, the final status code, whether any hop is temporary (`302`, `303`, `307` or meta refresh) and whether it loops. The page detail of any URL in a chain shows the whole chain. A chain is recorded for at most 100 hops; a longer one stops there, with its last recorded URL as the final URL and no final status.
+After the crawl, the [analysis](#analysis) joins the hops into **redirect chains**: from the first URL to the page the chain ends on (which may be an error page or a URL that wasn't crawled), with the number of hops, the final status code, whether any hop is temporary (`302`, `303`, `307`, meta refresh or JavaScript redirect) and whether it loops. The page detail of any URL in a chain shows the whole chain. A chain is recorded for at most 100 hops; a longer one stops there, with its last recorded URL as the final URL and no final status.
 
 ## Links
 
-Every fetched page's links are stored as a link graph: hyperlinks (with anchor text, `rel`, nofollow and whether the target is internal), the canonical link, and the redirect or meta refresh edge. The page detail's Inlinks and Outlinks sections list them a page at a time, so a page with thousands of links stays quick to open. Nofollow links are still followed. Only internal links that pass the include/exclude patterns are crawled; external hosts are never contacted.
+Every fetched page's links are stored as a link graph: hyperlinks (with anchor text, `rel`, nofollow and whether the target is internal), the canonical link, and the redirect or meta refresh edge. The page detail's Inlinks and Outlinks sections list them a page at a time, so a page with thousands of links stays quick to open. Nofollow links are still followed. Only internal links that pass the include/exclude patterns are crawled; external hosts are never contacted as pages. With [JavaScript rendering](#javascript-rendering) on, the browser's own asset requests (scripts, styles, API calls, images) may go to any host; scope governs only the pages the crawl queues and fetches.
+
+## Images
+
+Images are not pages: they never appear in the Pages view and never count against Max Pages. The crawl records every `<img src>` of each HTML page it parses: the image URL (resolved like links, `data:` URIs skipped), its alt text (telling a missing alt attribute from an empty one) and whether it has `width` and `height` attributes. At most 1,000 images are kept per page.
+
+Images on hosts inside the [crawl scope](#crawl-scope) that pass the include/exclude patterns are fetched once each, without downloading the body: the status code, content type and the size the server declares (`Content-Length`) are recorded, and redirects are followed hop by hop. They are fetched whatever the Max Depth, and robots.txt applies to them as to pages. External images are listed but never requested. A URL that answers with an `image/*` type (a link to an image, say) is recorded as an image too.
+
+Press `3` for the Images view: one row per image URL in the order found, with its status (or `Not fetched`, `Blocked`, `No response`), type, size, the number of pages that show it and how many of those uses have no alt text. The footer shows the selected image's full URL and its alt text. Press Enter to see the pages that show the image in the Pages view (the tab line shows the drill-down; `x` clears it). `e` in the Images view exports every image as CSV.
+
+Sessions crawled before this version keep their image URLs as non-HTML rows in the Pages view until they are crawled again.
 
 ## Analysis
 
@@ -228,19 +264,49 @@ Some data needs the whole crawl: after a crawl finishes on its own (not when it 
 
 The status bar shows the progress, and the table refreshes when it is done. Press `a` to run it again, for example after pausing, on a stopped session, or on a session opened read-only. A session that another process is crawling is refused with a message. Re-running replaces the earlier results.
 
+## Issues
+
+Each page is checked against a catalogue of SEO issues. Every issue has a **type** (`issue`: broken or harmful, `warning`: worth a look, `opportunity`: an improvement, `info`: neutral), a **priority** (high, medium, low), a description and advice on how to fix it. Press `2` for the Issues view, which lists the issues that some page has, ordered by priority and then type, with the number of URLs affected. Select one with ↑ / ↓ and press Enter to see only its pages in the Pages view. The tab line shows the drill-down; `x` clears it (Esc does not). `e` in the Issues view exports every issue as CSV.
+
+Page issues (a title that is too long, a missing canonical, a URL with uppercase characters) are found as each page is crawled and show up live. Issues that need the whole crawl (duplicate titles, links to broken pages, image issues, redirect chains, orphan pages) are found by the [analysis](#analysis), so they appear after a crawl finishes or after `a`. A page's own issues are listed in the Issues section of its page detail, and the CSV export has an `issues` column.
+
+| Category | Issues | Examples |
+| --- | --- | --- |
+| Response codes | 8 | 4xx, 5xx, no response, redirect chains and loops |
+| Links | 2 | internal links to broken pages or redirects |
+| Images | 6 | broken, missing or empty alt text, alt text over 100 characters, missing width/height, over 100 KB |
+| Page titles | 9 | missing, duplicate, too long or short (characters and pixels) |
+| Meta descriptions | 7 | missing, duplicate, too long or short |
+| Headings | 9 | H1 and H2 missing, duplicate, too long or multiple |
+| Canonicals | 11 | missing, canonicalised, chains, HTTP header mismatch |
+| Directives | 8 | noindex, nofollow, nosnippet, X-Robots-Tag only |
+| URLs | 9 | uppercase, underscores, parameters, spaces, too long |
+| Security | 11 | HTTP URLs, mixed content, forms on HTTP, missing security headers |
+| Architecture | 3 | crawl depth, orphan pages, single inlink |
+
+The full list, with ids, types and priorities, is in `src/analysis/issues/` (one file per category, collected in `registry.ts`). The thresholds (title and description lengths in characters and pixels, H1 and H2 length, URL length, alt text length, image size, crawl depth) are in `src/analysis/issues/thresholds.ts`. They are constants for now; per-issue overrides are not built yet.
+
+**Link score** is a 0 to 100 measure of how much internal link weight a page receives, computed by the analysis with an iterative PageRank over internal, followed hyperlinks (the top page is 100, on a log scale). It is empty until the analysis has run.
+
 ## Exporting results
 
-Press `e` (or click `e Export`) once at least one page has been crawled. Two files are written to the current working directory:
+Press `e` (or click `e Export`) once at least one page has been crawled, or `E` for the exports menu. Files are written to the current working directory, named after the target URL with the scheme removed and other non-alphanumeric characters replaced by `-`, then a UTC timestamp, then a suffix:
 
 ```
 example-com-20261215-093012.csv
 example-com-20261215-093012.json
+example-com-20261215-093012-issues.csv
+example-com-20261215-093012-images.csv
+example-com-20261215-093012-broken-links.csv
+example-com-20261215-093012-redirects.csv
+example-com-20261215-093012-issues.md
 ```
 
-The name is the target URL with the scheme removed and other non-alphanumeric characters replaced by `-`, followed by a UTC timestamp.
+- `e` exports the current view. In Pages that is the rows matching the search, quick filters, drill-down and sort, as `.csv` and `.json`; the status bar names the file and the row count. In Issues it is `-issues.csv`, in Images `-images.csv`.
+- `E` opens a menu of whole-session exports, ignoring the filters: **Full pages CSV + JSON** (`.csv`, `.json`), **All issues CSV** (`-issues.csv`), **Images CSV** (`-images.csv`, one row per image URL: `url`, `status`, `content_type`, `size_bytes`, `redirect_url`, `pages`, `no_alt`, `alt`), **Broken links CSV** (`-broken-links.csv`, internal links to 4xx/5xx pages with their source pages), **Redirect chains CSV** (`-redirects.csv`, from the last analysis) and **Issues summary (Markdown)** (`-issues.md`, counts by category).
 
-- **CSV**: one row per page with `url`, `finalUrl`, `statusCode`, `title`, `isIndexable`, `indexabilityReasons` (joined with `; `), `metaDescription`, `h1`, `wordCount`, `responseTimeMs`, `contentType`, `canonical`, `fetchStatus`, `crawlDepth`, `redirectUrl`, `redirectType`, `outlinksCount`, `inlinksCount`, `uniqueInlinksCount`. The inlink columns are empty until the [analysis](#analysis) has run. Cells that start with `=`, `+`, `-` or `@` are escaped so spreadsheets don't run them as formulas.
-- **JSON**: `{ session, stats, pages }`, where `session` is the session's `id`, `startUrl`, `options`, `startedAt` and `endedAt`, `stats` is the same data the sidebar shows, and `pages` has every collected field.
+- **CSV**: one row per page with `url`, `finalUrl`, `statusCode`, `title`, `isIndexable`, `indexabilityReasons` (joined with `; `), `metaDescription`, `h1`, `wordCount`, `responseTimeMs`, `contentType`, `canonical`, `fetchStatus`, `crawlDepth`, `redirectUrl`, `redirectType`, `outlinksCount`, `inlinksCount`, `uniqueInlinksCount`, `screenshot` (the absolute path of the page's [screenshot](#screenshots), empty when it has none), and the audit columns `h1Second`, `h2`, `titleCount`, `metaDescriptionCount`, `h1Count`, `h2Count`, `linkScore` and `issues` (the page's issue ids joined with `;`). The inlink columns and `linkScore` are empty until the [analysis](#analysis) has run. Cells that start with `=`, `+`, `-` or `@` are escaped so spreadsheets don't run them as formulas.
+- **JSON**: `{ session, stats, pages }`, where `session` is the session's `id`, `startUrl`, `options`, `startedAt` and `endedAt`, `stats` is the same data the sidebar shows, and `pages` has every collected field. Each page carries `screenshotPath` (relative to the database's folder) and `screenshot` (absolute), both null without a screenshot.
 
 You can export mid-crawl (the files contain the pages crawled so far) and from a session opened read-only with `v` or `--open`. Pages are read from the database in batches of 5,000 rows, so exporting a very large session doesn't load it all into memory.
 
@@ -248,14 +314,21 @@ You can export mid-crawl (the files contain the pages crawled so far) and from a
 
 Open with Ctrl+O (URL prompt) to set them for a new crawl. `o` on the main screen shows them read-only: closing it never touches the crawl. When resuming or restarting a stored session only Concurrency Limit, Request Delay and Max Pages can be changed.
 
+The screen has four sections in a left sidebar: **Crawl**, **Scope**, **Requests** and **Browser**. Tab and Shift+Tab switch sections, ↑/↓ move between a section's fields, Enter edits or toggles, and ←/→ change values. The Browser fields are greyed out until JavaScript rendering is on, and once a crawl starts every field is locked except Concurrency Limit, Request Delay and Max Pages, which stay editable on resume and restart.
+
 | Option | Default | Status |
 | --- | --- | --- |
 | Concurrency Limit | 5 | Applied. Maximum parallel requests. |
 | Request Delay (ms) | 200 | Applied. Wait before each request. |
-| Max Pages | 10000 | Applied. The crawl stops after this many requests. |
-| Crawl Depth | 10 | Applied. Links followed from the start URL; 0 crawls the start URL only. A redirect target counts as one level deeper. |
+| Max Pages | 10000 | Applied. The crawl stops after this many pages (image fetches don't count). |
+| Crawl Depth (0 = start only) | 10 | Applied. Links followed from the start URL; 0 crawls the start URL only. A redirect target counts as one level deeper. |
 | Respect robots.txt | on | Applied. Disallowed URLs are recorded as `blocked by robots.txt` rows without being requested. |
-| JS Rendering | off | Not available (marked "coming soon"). |
+| Respect meta robots | on | Applied. Links on a page whose robots meta tag or `X-Robots-Tag` says `nofollow` (or `none`), and links with `rel` `nofollow`, `sponsored` or `ugc`, are recorded but not crawled (see [How the crawler behaves](#how-the-crawler-behaves)). |
+| JavaScript rendering | off | Applied. Render HTML pages in headless Chromium (see [JavaScript rendering](#javascript-rendering)). |
+| Block images, media, fonts | off | Applied (Browser). Abort those requests in the browser. |
+| Wait for network idle (ms) | 5000 | Applied (Browser). 0–60000; 0 reads the page at `load`. |
+| Screenshots | Off | Applied (Browser). Off, Viewport or Full page. |
+| Window size | Medium desktop 1366×768 | Applied (Browser). ←/→ step through the presets; on Custom, Enter edits `WIDTHxHEIGHT` (200–4000 px each side). |
 | User-Agent | `MumblingToad SEO Crawler/1.0` | Applied to every request, robots.txt included. ←/→ cycles presets (MumblingToad, Googlebot Smartphone/Desktop, Bingbot, Chrome Desktop). |
 | robots.txt User-Agent | `MumblingToad` | Applied. The token matched against robots.txt groups; each preset sets its own. |
 | Include patterns (regex) | none | Applied. When any are set, only URLs matching one are crawled. |
@@ -266,7 +339,7 @@ Patterns are case-insensitive regular expressions matched against the full URL; 
 
 ## Crawl scope
 
-The crawl scope decides which hosts the crawler may send a request to. Nothing outside it is ever requested: not pages, redirect hops, meta refresh targets or robots.txt. Links and redirects to hosts outside the scope are still recorded (as external links, or as the redirect's target on its row).
+The crawl scope decides which hosts the crawler may send a request to. Nothing outside it is ever requested: not pages, redirect hops, meta refresh targets or robots.txt. With [JavaScript rendering](#javascript-rendering) on, the browser's own asset requests (scripts, styles, API calls, images) may go to any host; scope governs only the pages the crawl queues and fetches. Links and redirects to hosts outside the scope are still recorded (as external links, or as the redirect's target on its row).
 
 - **Subdomain** (default): the start URL's host and its www twin. Starting at `example.com` covers `example.com` and `www.example.com`; starting at `blog.example.com` covers `blog.example.com` and `www.blog.example.com`. Other subdomains count as external.
 - **Domain**: every host under the start URL's registered domain, found with the public suffix list. Starting at `www.example.co.uk` covers `example.co.uk`, `shop.example.co.uk` and so on, but not `other.co.uk`. Hosting platforms on the list's private section count as suffixes too, so `alice.github.io` and `bob.github.io` (or two `netlify.app` sites) are separate domains. Wildcard-DNS services that aren't on the list, such as `nip.io`, are not: Domain scope there spans every `*.nip.io` host.
@@ -275,11 +348,43 @@ A start URL on an IP address, `localhost` or a single-label intranet name has no
 
 robots.txt redirects are followed for at most 5 hops and only within the scope; a robots.txt that redirects elsewhere is treated as missing, so everything is allowed. Sessions saved before this option existed open as Subdomain, and any host they had already moved to from the start URL's redirect stays in scope.
 
+## JavaScript rendering
+
+By default the crawler reads the HTML the server sends, so a page that builds its title, headings and links with JavaScript looks empty. Turn on **JavaScript rendering** (Options, Browser section; needs `pnpm exec playwright install chromium`) to audit what a browser shows instead. If Chromium isn't installed the crawl doesn't start, the session is left stopped, and the error gives the install command.
+
+- **What is rendered**: every HTML response the crawler would parse, 4xx and 5xx pages included. Each URL is still fetched as usual first (redirects, status codes, retries, robots.txt and scope are unchanged), then opened in Chromium with the fetched document served as the page, so the server isn't hit twice for it. Title, headings, word count, directives, canonical and links come from the rendered page; the status, response time and content type on the row come from the HTTP fetch. Non-HTML responses and redirects are never rendered.
+- **Asset requests**: the browser's own requests (scripts, styles, XHR/fetch calls, images) go to any host. [Crawl scope](#crawl-scope) and the include/exclude patterns apply only to the URLs the crawl queues, and there is no private-network blocking, deliberately.
+- **Isolation**: each page is rendered in a fresh browser context, so no cookies or storage carry over between pages, service workers are blocked and pop-ups are closed. Chromium runs with its sandbox on; `MUMBLING_TOAD_NO_SANDBOX=1` turns it off for machines that can't run it (the launch error names the variable).
+- **Asset blocking**: with *Block images, media, fonts* on, those requests are aborted, which is faster and lighter. It's off by default, so everything loads.
+- **The wait**: after the page's `load` event the renderer waits until the network has been idle for 500 ms, at most *Wait for network idle* ms (default 5000). Page load is capped at 30 s. Waiting, the screenshot and reading the page share one deadline of the wait plus 30 s; past it the render fails. The screenshot must finish a little before that deadline (up to 5 s is kept for reading the page), so a slow screenshot only costs the screenshot.
+- **Window sizes**: Large desktop 1920×1080, Medium desktop 1366×768 (default), Small desktop / tablet 1024×768, Large mobile 414×896, Small mobile 360×640, or Custom. The mobile presets turn on the browser's mobile and touch mode. The User-Agent is always the crawl's User-Agent.
+
+### Screenshots
+
+With *Screenshots* set to Viewport or Full page, each rendered page gets a PNG taken after the wait. A full-page shot is clipped at 16,384 px tall. A failed screenshot doesn't fail the page; the row just has none.
+
+- Files live next to the database, in `<database name>.screenshots/<session id>/<sha1 of the URL>.png` (for the default database, `crawls.screenshots/3/<sha1>.png`). Restarting a session or deleting it deletes its folder.
+- The page detail shows the path and `v` opens the file in the system viewer (`open` on macOS, `explorer.exe` on Windows, `wslview` under WSL, otherwise `xdg-open`). The terminal never shows the image itself.
+- The CSV has a `screenshot` column and the JSON a `screenshotPath` and `screenshot` on each page (see [Exporting results](#exporting-results)).
+
+### Client-side redirects
+
+If the page's script sends the browser to another URL, the row is recorded as a redirect with type `javascript` and a `javascript-redirect` link, keeps the fields extracted from the rendered page, and the target is followed under the same scope and pattern rules as a meta refresh (the target is sanitised like any other redirect). A meta refresh in the rendered page wins over a script redirect. Reloads and `#fragment` changes aren't redirects.
+
+### Render failures
+
+A page that fails to render (an error or a timeout) is retried like a 5xx. If it keeps failing, its row gets fetch status `render-error`, counted as an error, with `errorMessage` `render failed: <reason>`, indexability reason `render failed`, and its fields and links taken from the raw HTML, so it never looks like a page that rendered empty. This applies to a 4xx/5xx HTML page too: if its render fails it is `render-error` rather than `http-error`, and its status code column still shows the real status. Restart crawls it again. If Chromium crashes, the pages it was rendering go back on the queue; it is relaunched once, and a second crash stops the crawl with the session resumable.
+
+### Memory and speed
+
+Each open browser page uses roughly 100–300 MB of memory and a render takes several times as long as an HTTP fetch. Concurrency is your Concurrency Limit and isn't reduced for you, so lower it (the default 5 is about 0.5–1.5 GB) on a small machine.
+
 ## How the crawler behaves
 
-- **Scope**: links are followed only on hosts inside the [crawl scope](#crawl-scope) (the start host and its www twin by default, or the whole registered domain) and only when they pass the include/exclude patterns. Hosts outside the scope are never contacted.
+- **Scope**: links are followed only on hosts inside the [crawl scope](#crawl-scope) (the start host and its www twin by default, or the whole registered domain) and only when they pass the include/exclude patterns. Hosts outside the scope are never contacted for pages. With [JavaScript rendering](#javascript-rendering) on, the browser's own asset requests (scripts, styles, API calls, images) may go to any host; scope governs only the pages the crawl queues and fetches.
 - **Redirects**: not followed by the HTTP client; each hop is a row (see [Redirects](#redirects)).
-- **Accepted responses**: HTML is parsed for links and SEO data. Other content types (images, PDFs, XML, ...) are recorded as non-HTML rows without downloading the body, and without counting as errors. 4xx responses are rows too; 5xx and 429 responses are retried (429 waits for `Retry-After`, up to 60 seconds) and recorded as error rows if they keep failing.
+- **Meta robots**: with **Respect meta robots** on (the default), a page whose directives say `nofollow` or `none` has none of its links crawled, and a link whose `rel` contains `nofollow`, `sponsored` or `ugc` is not crawled (a URL also linked without them still is). The directives are those of `<meta name="robots">`, a meta tag named after the robots.txt User-Agent, and the `X-Robots-Tag` header (un-prefixed values, or values prefixed with that User-Agent); with [JavaScript rendering](#javascript-rendering) on, meta tags come from the rendered page. The links are still recorded in the link graph. Redirects, meta refreshes and JavaScript redirects are followed regardless, and `noindex` never changes what is crawled (it is an [indexability](#indexability-rules) reason). A start page with `nofollow` ends the crawl after that page, with a console warning saying so. Sessions saved before this option existed resume with it on.
+- **Accepted responses**: HTML is parsed for links and SEO data. Images are recorded in the [Images view](#images), not as pages. Other content types (PDFs, XML, ...) are recorded as non-HTML rows without downloading the body, and without counting as errors. 4xx responses are rows too; 5xx and 429 responses are retried (429 waits for `Retry-After`, up to 60 seconds) and recorded as error rows if they keep failing.
 - **Errors**: requests that still fail after Crawlee's retries count as errors and appear in the status bar and console.
 - **TLS**: invalid or self-signed certificates don't stop the crawl. This keeps sites with certificate problems auditable.
 - **HTTP client**: Crawlee 4's default `impit` client, which sends browser-like TLS fingerprints and headers.
@@ -301,7 +406,7 @@ Without `--debug`, Crawlee's own logging is turned off; crawl errors and console
 
 ```bash
 pnpm dev          # Run from source with tsx (debug logging at "debug" level)
-pnpm build        # Bundle src/cli.tsx to dist/ with tsup (ESM + type declarations)
+pnpm build        # Bundle src/bin.ts to dist/cli.js with tsup (ESM + type declarations)
 pnpm start        # Run the built CLI
 pnpm test         # Run the Vitest suite once
 pnpm lint         # ESLint over .ts/.tsx files
@@ -318,25 +423,28 @@ pnpm 12 refuses packages published within its minimum release age (about a day).
 
 ```
 src/
-├── cli.tsx               Entry point: parses flags, renders <App>
+├── bin.ts                Executable: sets NODE_ENV=production before React loads, then runs cli.tsx
+├── cli.tsx               Parses flags, renders <App>
 ├── app.tsx               App state, key and mouse handling, wires the engine to the UI
 ├── analysis/             Post-crawl analyses: redirect chains, inlink counts
 ├── constants.ts          Defaults, table column definitions, minimum terminal width
 ├── crawler/
 │   ├── engine.ts         CrawlEngine: wraps CheerioCrawler, stats, pause/resume/abort
-│   ├── extractor.ts      Pulls SEO fields and indexability out of each page
+│   ├── renderer.ts       Headless Chromium rendering (JavaScript rendering mode)
+│   ├── extractors/       Pull SEO fields, directives, links and images out of each page
 │   ├── tui-logger.ts     Routes Crawlee's logs into the UI console panel
 │   └── types.ts          PageData, CrawlStats, CrawlOptions, callback types
 ├── components/           Ink components: table, sidebar, status bar, prompt,
 │                         options, page detail, console panel
-├── export/               CSV and JSON writers
+├── export/               CSV, JSON, issue, broken link, redirect and Markdown writers
 ├── sessions/             Session lifecycle (create, resume, restart), launch plan, list formatting
-├── storage/              SQLite store: schema, sessions, pages, queue, write buffer
-├── hooks/use-mouse.ts    Mouse event subscription
+├── storage/              SQLite store: schema, sessions, pages, images, queue, write buffer
+├── hooks/                Mouse events, terminal size (re-renders on resize), the UI's own clock
 ├── mouse-parser.ts       SGR mouse escape sequence parser
 ├── console-capture.ts    Captures console.* output for the console panel
 ├── debug-logger.ts       --debug log file writer
 ├── scrollbar.ts          Scrollbar geometry
+├── viewer.ts             Opens a page's screenshot in the system image viewer
 └── utils.ts              URL normalization and validation
 ```
 
@@ -344,7 +452,7 @@ src/
 
 - Options can't be changed during a crawl; set them from the URL prompt (Ctrl+O) or when resuming or restarting a session (Max Pages, Concurrency and Request Delay only).
 - Only one process can crawl a session at a time. Other sessions in the same database can be crawled concurrently.
-- No JavaScript rendering; pages that build their content client-side show only the server-rendered HTML.
+- JavaScript rendering is off by default; without it, pages that build their content client-side show only the server-rendered HTML. Raw-versus-rendered comparison isn't built.
 - `package.json` has no `bin` entry, so the app is run through `pnpm start` or `node dist/cli.js` rather than a global `mumbling-toad` command.
 - A session's database file grows with the crawl; delete finished sessions you no longer need (`d` on the sessions screen, or `--delete-session`).
 - robots.txt is fetched without ignoring TLS errors (pages are), so a host with a broken TLS certificate has no readable robots.txt and is crawled as if it allowed everything.

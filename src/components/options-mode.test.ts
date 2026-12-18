@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
 import { UA_PRESETS } from '../constants.js';
 import {
-  crawlScopeLabel, displayOptionValue, editableFields, maxPagesMessage, runtimeOverrides, toggleCrawlScope, userAgentLabel,
+  ALL_FIELDS, BROWSER_MEMORY_NOTE, OPTIONS_SECTIONS, crawlScopeLabel, displayOptionValue, editableFields, fieldLocked,
+  maxPagesMessage, nextSection, renderJsLabel, runtimeOverrides, screenshotLabel, stepScreenshots, toggleCrawlScope,
+  userAgentLabel, parseRenderWait, WAIT_ERROR,
 } from './options-mode.js';
 
 describe('editableFields', () => {
@@ -61,5 +63,81 @@ describe('crawl scope field', () => {
   it('is editable for a new crawl and locked on a stored session', () => {
     expect(editableFields('edit')).toContain('crawlScope');
     expect(editableFields('runtime-only')).not.toContain('crawlScope');
+  });
+});
+
+describe('options sections', () => {
+  it('cover every field exactly once', () => {
+    const all = OPTIONS_SECTIONS.flatMap((s) => s.fields);
+    expect(new Set(all).size).toBe(all.length);
+    expect([...all].sort()).toEqual([...ALL_FIELDS].sort());
+  });
+
+  it('lists Respect meta robots directly after Respect robots.txt in Requests', () => {
+    expect(OPTIONS_SECTIONS.find((s) => s.id === 'requests')!.fields).toEqual([
+      'userAgent', 'respectRobotsTxt', 'respectMetaRobots', 'robotsUserAgent',
+    ]);
+  });
+
+  it('defaults Respect meta robots to on, locked once a crawl starts', () => {
+    expect(DEFAULT_CRAWL_OPTIONS.respectMetaRobots).toBe(true);
+    expect(editableFields('edit')).toContain('respectMetaRobots');
+    expect(editableFields('runtime-only')).not.toContain('respectMetaRobots');
+  });
+
+  it('nextSection wraps in both directions', () => {
+    expect(nextSection('browser', 1)).toBe('crawl');
+    expect(nextSection('crawl', -1)).toBe('browser');
+    expect(nextSection('crawl', 1)).toBe('scope');
+  });
+});
+
+describe('fieldLocked', () => {
+  const off = { ...DEFAULT_CRAWL_OPTIONS, renderJs: false };
+  const on = { ...DEFAULT_CRAWL_OPTIONS, renderJs: true };
+  const browserKeys = ['renderJs', 'blockAssets', 'renderWaitMs', 'screenshots', 'viewport'] as const;
+
+  it('locks the Browser fields except renderJs while rendering is off', () => {
+    expect(fieldLocked('blockAssets', 'edit', off)).toBe(true);
+    expect(fieldLocked('blockAssets', 'edit', on)).toBe(false);
+    expect(fieldLocked('renderJs', 'edit', off)).toBe(false);
+  });
+
+  it('locks every browser field in runtime-only and read-only modes', () => {
+    for (const key of browserKeys) {
+      expect(fieldLocked(key, 'runtime-only', on)).toBe(true);
+      expect(fieldLocked(key, 'read-only', on)).toBe(true);
+    }
+  });
+});
+
+describe('browser labels', () => {
+  it('steps and labels screenshots', () => {
+    expect(stepScreenshots('full-page', 1)).toBe('off');
+    expect(stepScreenshots('off', 1)).toBe('viewport');
+    expect(stepScreenshots('off', -1)).toBe('full-page');
+    expect(screenshotLabel('off')).toBe('Off');
+    expect(screenshotLabel('viewport')).toBe('Viewport');
+    expect(screenshotLabel('full-page')).toBe('Full page');
+  });
+
+  it('labels JS rendering and the memory note', () => {
+    expect(renderJsLabel(true)).toBe('On (headless Chromium)');
+    expect(renderJsLabel(false)).toBe('Off');
+    expect(BROWSER_MEMORY_NOTE).toBe('Each browser page uses about 100–300 MB of memory.');
+  });
+});
+
+describe('parseRenderWait', () => {
+  it('accepts whole numbers from 0 to 60000, trimming spaces', () => {
+    expect(parseRenderWait('0')).toEqual({ ok: true, value: 0 });
+    expect(parseRenderWait(' 1500 ')).toEqual({ ok: true, value: 1500 });
+    expect(parseRenderWait('60000')).toEqual({ ok: true, value: 60000 });
+  });
+
+  it('rejects empty, negative, fractional, non-numeric and too-large values with the wait error', () => {
+    for (const bad of ['', '  ', '-1', '1.5', 'abc', '1e3', '60001', '99999999999']) {
+      expect(parseRenderWait(bad)).toEqual({ ok: false, error: WAIT_ERROR });
+    }
   });
 });

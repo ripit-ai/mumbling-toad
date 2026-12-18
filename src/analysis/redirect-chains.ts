@@ -13,8 +13,8 @@ const WALK_BATCH = 5000;
  * one long chain can cause (each start's walk is at most this long).
  */
 export const MAX_CHAIN_HOPS = 100;
-/** Hop types that make a chain temporary. */
-const TEMPORARY = new Set(['302', '303', '307', 'meta-refresh']);
+/** Hop types that make a chain temporary. Client-side redirects (meta refresh, JavaScript) count as temporary. */
+const TEMPORARY = new Set(['302', '303', '307', 'meta-refresh', 'javascript']);
 /** Share of the progress bar spent reading rows; the rest is walking and writing. */
 const READ_SHARE = 70;
 
@@ -29,7 +29,7 @@ export interface RedirectChain {
     /** The final page's status; null for an uncrawled final URL, a loop or a capped chain. */
     finalStatusCode: number | null;
     isLoop: boolean;
-    /** Any hop is a 302, 303, 307 or meta refresh. */
+    /** Any hop is a 302, 303, 307, meta refresh or JavaScript redirect. */
     hasTemporary: boolean;
 }
 
@@ -48,7 +48,7 @@ interface ChainIds {
 }
 
 /**
- * Builds the session's redirect chains from its redirect rows (3xx with a target, and meta refresh): one
+ * Builds the session's redirect chains from its redirect rows (3xx with a target, meta refresh and JavaScript redirects): one
  * chain per start (a redirect row no row redirects to) followed to a non-redirect page, an uncrawled URL
  * or a revisit (a loop), then one loop chain per pure cycle, starting at its lowest seq. Replaces the
  * session's `redirect_chains` rows.
@@ -163,30 +163,19 @@ export const redirectChains: Analysis = {
     },
 };
 
-/**
- * The chain `url` belongs to: the chain starting at it, else one that passes through or ends on it
- * (lowest start id first). Undefined when the URL is in no chain or analysis hasn't run.
- */
-export function getChainFor(store: Store, sessionId: number, url: string): RedirectChain | undefined {
-    const id = store.urls.idOf(sessionId, url);
-    if (id === undefined) return undefined;
-    const row = store.db
-        .prepare(
-            `SELECT start_url_id, final_url_id, hops, hop_url_ids_json, final_status_code, is_loop, has_temporary
-             FROM redirect_chains c
-             WHERE c.session_id = ?
-               AND (c.start_url_id = ? OR EXISTS (SELECT 1 FROM json_each(c.hop_url_ids_json) WHERE value = ?))
-             ORDER BY (c.start_url_id = ?) DESC, c.start_url_id
-             LIMIT 1`,
-        )
-        .get(sessionId, id, id, id) as Record<string, SQLInputValue> | undefined;
-    if (!row) return undefined;
+const CHAIN_COLUMNS = 'start_url_id, final_url_id, hops, hop_url_ids_json, final_status_code, is_loop, has_temporary';
+
+/** The URLs of the ids in a JSON array of url ids. */
+function urlsOf(store: Store, sessionId: number, idsJson: string): Map<number, string> {
+    const rows = store.db
+        .prepare('SELECT id, url FROM urls WHERE session_id = ? AND id IN (SELECT value FROM json_each(?))')
+        .all(sessionId, idsJson) as { id: number; url: string }[];
+    return new Map(rows.map((r) => [r.id, r.url]));
+}
+
+/** A `redirect_chains` row as a RedirectChain, its URLs looked up in `urls`. */
+function toChain(row: Record<string, SQLInputValue>, urls: Map<number, string>): RedirectChain {
     const ids = JSON.parse(row['hop_url_ids_json'] as string) as number[];
-    const urls = new Map(
-        (store.db
-            .prepare('SELECT id, url FROM urls WHERE session_id = ? AND id IN (SELECT value FROM json_each(?))')
-            .all(sessionId, row['hop_url_ids_json'] as string) as { id: number; url: string }[]).map((r) => [r.id, r.url]),
-    );
     const urlOf = (i: number) => urls.get(i) ?? '';
     const finalId = row['final_url_id'] as number | null;
     return {
@@ -198,4 +187,46 @@ export function getChainFor(store: Store, sessionId: number, url: string): Redir
         isLoop: row['is_loop'] === 1,
         hasTemporary: row['has_temporary'] === 1,
     };
+}
+
+/**
+ * The chain `url` belongs to: the chain starting at it, else one that passes through or ends on it
+ * (lowest start id first). Undefined when the URL is in no chain or analysis hasn't run.
+ */
+export function getChainFor(store: Store, sessionId: number, url: string): RedirectChain | undefined {
+    const id = store.urls.idOf(sessionId, url);
+    if (id === undefined) return undefined;
+    const row = store.db
+        .prepare(
+            `SELECT ${CHAIN_COLUMNS}
+             FROM redirect_chains c
+             WHERE c.session_id = ?
+               AND (c.start_url_id = ? OR EXISTS (SELECT 1 FROM json_each(c.hop_url_ids_json) WHERE value = ?))
+             ORDER BY (c.start_url_id = ?) DESC, c.start_url_id
+             LIMIT 1`,
+        )
+        .get(sessionId, id, id, id) as Record<string, SQLInputValue> | undefined;
+    if (!row) return undefined;
+    return toChain(row, urlsOf(store, sessionId, row['hop_url_ids_json'] as string));
+}
+
+/**
+ * Stream the session's redirect chains in start url id order, `batchSize` rows per read (keyset paged on
+ * the primary key). Each batch's URLs are looked up in one statement.
+ */
+export function* iterateChains(store: Store, sessionId: number, batchSize = BATCH_SIZE): Generator<RedirectChain> {
+    const stmt = store.db.prepare(
+        `SELECT ${CHAIN_COLUMNS} FROM redirect_chains WHERE session_id = ? AND start_url_id > ? ORDER BY start_url_id LIMIT ?`,
+    );
+    let after = -1;
+    for (;;) {
+        const rows = stmt.all(sessionId, after, batchSize) as Record<string, SQLInputValue>[];
+        if (rows.length === 0) return;
+        const ids = new Set<number>();
+        for (const r of rows) for (const id of JSON.parse(r['hop_url_ids_json'] as string) as number[]) ids.add(id);
+        const urls = urlsOf(store, sessionId, JSON.stringify([...ids]));
+        for (const r of rows) yield toChain(r, urls);
+        if (rows.length < batchSize) return;
+        after = rows[rows.length - 1]!['start_url_id'] as number;
+    }
 }

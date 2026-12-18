@@ -1,5 +1,6 @@
 import fs from 'fs';
 import type { CrawlOptions, CrawlStats, PageData } from '../crawler/types.js';
+import { absoluteScreenshot } from '../storage/paths.js';
 import { EXPORT_BATCH_SIZE } from './csv.js';
 
 export interface JsonSessionMeta {
@@ -12,13 +13,15 @@ export interface JsonSessionMeta {
 
 /**
  * Write `{ session, stats, pages: [...] }`, streaming the pages array: each batch of
- * EXPORT_BATCH_SIZE rows is serialized and written on its own.
+ * EXPORT_BATCH_SIZE rows is serialized and written on its own. The database path and `session.id`
+ * give each screenshot's absolute path.
  */
 export function exportToJson(
   session: JsonSessionMeta,
   stats: CrawlStats,
   pages: Iterable<PageData>,
-  outputPath: string
+  outputPath: string,
+  dbPath: string
 ): void {
   const fd = fs.openSync(outputPath, 'w');
   try {
@@ -34,7 +37,12 @@ export function exportToJson(
       batch = [];
     };
     for (const page of pages) {
-      batch.push(JSON.stringify(page));
+      batch.push(
+        JSON.stringify({
+          ...page,
+          screenshot: absoluteScreenshot(dbPath, session.id, page),
+        })
+      );
       if (batch.length >= EXPORT_BATCH_SIZE) write();
     }
     write();

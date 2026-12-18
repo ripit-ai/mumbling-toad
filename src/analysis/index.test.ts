@@ -20,20 +20,17 @@ describe('runAnalyses', () => {
         store.close();
     });
 
-    it('runs redirect chains then inlink counts', () => {
-        expect(ANALYSES.map((a) => a.id)).toEqual(['redirect-chains', 'inlink-counts']);
+    it('runs redirect chains, inlink counts, link score, then issues', () => {
+        expect(ANALYSES.map((a) => a.id)).toEqual(['redirect-chains', 'inlink-counts', 'link-score', 'issues']);
     });
 
-    it('reports progress with index 1 then 2 of 2 and marks the session done', async () => {
+    it('reports progress with indexes 1..N of N in order and marks the session done', async () => {
         const seen: AnalysisProgress[] = [];
         const before = Date.now();
         await runAnalyses(store, sid, (p) => seen.push(p));
-        expect(seen.map((p) => p.index)).toContain(1);
-        expect(seen.map((p) => p.index)).toContain(2);
-        expect(seen.every((p) => p.total === 2)).toBe(true);
-        const firstTwo = seen.findIndex((p) => p.index === 2);
-        expect(seen.slice(0, firstTwo).every((p) => p.index === 1)).toBe(true);
-        expect(seen.slice(firstTwo).every((p) => p.index === 2)).toBe(true);
+        const n = ANALYSES.length;
+        expect(seen.every((p) => p.total === n)).toBe(true);
+        expect([...new Set(seen.map((p) => p.index))]).toEqual(Array.from({ length: n }, (_, i) => i + 1));
         expect(seen[0]).toMatchObject({ index: 1, label: 'Redirect chains' });
         const session = store.sessions.get(sid)!;
         expect(session.analysisStatus).toBe('done');

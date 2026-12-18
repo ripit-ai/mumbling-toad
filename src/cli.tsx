@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 import React from 'react';
 import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
@@ -168,7 +167,8 @@ try {
 		}
 		// Refuses a session another live process is crawling; the lock goes away with the row.
 		store.sessions.acquireLock(plan.id);
-		store.deleteSession(plan.id);
+		const warning = store.deleteSession(plan.id);
+		if (warning) console.error(`Warning: ${sanitizeForTerminal(warning)}`);
 		exitWith(0, `Deleted session ${plan.id}.`);
 	} else if (plan.kind === 'open') {
 		if (!store.sessions.get(plan.id)) exitWith(1, notFound(plan.id));

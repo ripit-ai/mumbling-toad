@@ -65,7 +65,12 @@ export const DEFAULT_CRAWL_OPTIONS: CrawlOptions = {
   maxPages: 10000,
   maxDepth: 10,
   respectRobotsTxt: true,
+  respectMetaRobots: true,
   renderJs: false,
+  blockAssets: false,
+  renderWaitMs: 5000,
+  screenshots: "off",
+  viewport: { preset: "medium-desktop", width: 1366, height: 768 },
   userAgent: "MumblingToad SEO Crawler/1.0",
   robotsUserAgent: "MumblingToad",
   include: [],
@@ -85,7 +90,7 @@ export interface ColumnDefinition {
   priority: number;
 }
 
-/** Table column definitions (13 columns, ordered by priority for horizontal scrolling) */
+/** Table column definitions (14 columns, ordered by priority for horizontal scrolling) */
 export const COLUMN_DEFINITIONS: ColumnDefinition[] = [
   { key: "url", label: "URL", minWidth: 35, priority: 1 },
   { key: "statusCode", label: "Status", minWidth: 8, priority: 2 },
@@ -100,4 +105,5 @@ export const COLUMN_DEFINITIONS: ColumnDefinition[] = [
   { key: "contentType", label: "Content Type", minWidth: 14, priority: 11 },
   { key: "crawlDepth", label: "Depth", minWidth: 7, priority: 12 },
   { key: "inlinksCount", label: "Inlinks", minWidth: 9, priority: 13 },
+  { key: "linkScore", label: "Score", minWidth: 8, priority: 14 },
 ];

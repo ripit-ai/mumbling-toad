@@ -63,23 +63,24 @@ Dependencies matter more than individual scores. The link graph and an issues en
 | # | Feature | Screaming Frog equivalent | Tier | Effort | Depends on |
 | --- | --- | --- | --- | --- | --- |
 | ~~F1~~ | ~~Apply depth, robots.txt and User-Agent options~~ (done) | ~~Spider config: limits, robots.txt, user-agent~~ | 0 | S | — |
+| ~~F1a~~ | ~~Respect meta robots and nofollow links~~ (done) | ~~Spider > Crawl > Follow Internal "nofollow"; Respect Nofollow~~ | 0 | S | F1 |
 | ~~F2~~ | ~~Include/exclude URL patterns~~ (done) | ~~Configuration > Include / Exclude~~ | 0 | S | — |
 | ~~F2a~~ | ~~Crawl scope: subdomain or registered domain~~ (done) | ~~Spider > Crawl > Crawl All Subdomains~~ | 0 | S | — |
 | ~~F3~~ | ~~Record every redirect hop~~ (done) | ~~Response Codes tab, Redirect Chains report~~ | 0 | M | — |
 | ~~F4~~ | ~~Link graph (inlinks/outlinks)~~ (done) | ~~Inlinks / Outlinks lower-window tabs, All Inlinks export~~ | 0 | M | — |
 | ~~F5~~ | ~~Post-crawl analysis phase~~ (done) | ~~Crawl Analysis~~ | 0 | M | F4 |
-| F6 | Issues view with priorities | Issues tab, configurable issues (v25) | 1 | M | F5 |
-| F7 | Response code and redirect issues | Response Codes tab and filters | 1 | S | F3, F4 |
-| F8 | Broken links with source pages | Client Error (4xx) inlinks, Broken Links report | 1 | S | F4 |
-| F9 | Page title and meta description checks | Page Titles, Meta Description tabs | 1 | S | F5 |
-| F10 | Heading checks (H1, H2) | H1, H2 tabs | 1 | S | F5 |
-| F11 | Canonical checks | Canonicals tab | 1 | S | F4, F5 |
-| F12 | Full directives parsing | Directives tab | 1 | S | — |
-| F13 | Crawl depth and internal link counts | Crawl Depth, Inlinks columns, Link Score | 1 | S | F4 |
-| F14 | URL hygiene checks | URL tab | 1 | S | — |
-| F15 | Security checks | Security tab | 1 | S | — |
-| F16 | Filtering, search and views in the TUI | Tab filters, search box | 1 | M | — |
-| F17 | Better exports | Export, Bulk Export, Reports | 1 | S | F4, F6 |
+| ~~F6~~ | ~~Issues view with priorities~~ (done, except per-issue overrides → F33) | ~~Issues tab, configurable issues (v25)~~ | 1 | M | F5 |
+| ~~F7~~ | ~~Response code and redirect issues~~ (done) | ~~Response Codes tab and filters~~ | 1 | S | F3, F4 |
+| ~~F8~~ | ~~Broken links with source pages~~ (done) | ~~Client Error (4xx) inlinks, Broken Links report~~ | 1 | S | F4 |
+| ~~F9~~ | ~~Page title and meta description checks~~ (done) | ~~Page Titles, Meta Description tabs~~ | 1 | S | F5 |
+| ~~F10~~ | ~~Heading checks (H1, H2)~~ (done, except the heading outline and skipped-levels check) | ~~H1, H2 tabs~~ | 1 | S | F5 |
+| ~~F11~~ | ~~Canonical checks~~ (done) | ~~Canonicals tab~~ | 1 | S | F4, F5 |
+| ~~F12~~ | ~~Full directives parsing~~ (done) | ~~Directives tab~~ | 1 | S | — |
+| ~~F13~~ | ~~Crawl depth and internal link counts~~ (done) | ~~Crawl Depth, Inlinks columns, Link Score~~ | 1 | S | F4 |
+| ~~F14~~ | ~~URL hygiene checks~~ (done) | ~~URL tab~~ | 1 | S | — |
+| ~~F15~~ | ~~Security checks~~ (done) | ~~Security tab~~ | 1 | S | — |
+| ~~F16~~ | ~~Filtering, search and views in the TUI~~ (done, except the Links and Sitemaps views) | ~~Tab filters, search box~~ | 1 | M | — |
+| ~~F17~~ | ~~Better exports~~ (done, except filename patterns and output folder → F33) | ~~Export, Bulk Export, Reports~~ | 1 | S | F4, F6 |
 | F18 | XML sitemap audit | Sitemaps tab, Crawl Analysis | 2 | M | F5 |
 | F19 | List mode | Mode > List | 2 | S | — |
 | F20 | Headless CLI mode | Command-line interface, scheduling | 2 | M | F17 |
@@ -96,7 +97,7 @@ Dependencies matter more than individual scores. The link graph and an issues en
 | F31 | Page size and response time issues | Response Times, page size columns | 2 | S | — |
 | F32 | Pagination | Pagination tab | 2 | S | F4 |
 | F33 | JSON configuration file | JSON Config (v25) | 2 | S | — |
-| F34 | JavaScript rendering | Rendering: JavaScript, JavaScript tab | 3 | L | — |
+| ~~F34~~ | ~~JavaScript rendering~~ (done) | ~~Rendering: JavaScript, JavaScript tab~~ | 3 | L | — |
 | F35 | Google Search Console, GA4, PageSpeed | API Access | 3 | L | F25 |
 | F36 | Accessibility checks | Accessibility tab (axe) | 3 | L | F34 |
 | F37 | Authentication, custom headers, cookies | Authentication, HTTP Header config | 3 | M | — |
@@ -126,6 +127,12 @@ These aren't flashy, but most later features depend on them, and some fix things
 Use `onSkippedRequest` to record URLs skipped for robots.txt, so they can be listed as "Blocked by robots.txt" (Screaming Frog reports these as their own response category). Add user-agent presets to Options.
 
 **Effort:** S.
+
+### ~~F1a. Respect meta robots~~ (done)
+
+**Screaming Frog:** "Respect Nofollow" and "Follow Internal/External nofollow" (nofollow links aren't followed by default).
+
+**Done:** `CrawlOptions.respectMetaRobots` (default on, Options > Requests). A page whose meta robots (`robots` or our robots.txt token) or `X-Robots-Tag` (un-prefixed, or prefixed with our token) says `nofollow`/`none` queues none of its links, and `rel` `nofollow`/`sponsored`/`ugc` links aren't queued; edges are still recorded. Redirects, meta refreshes and JavaScript redirects are followed regardless. Indexability's noindex checks use the same parser, so `googlebot: noindex` no longer marks a page non-indexable for MumblingToad.
 
 ### ~~F2. Include/exclude URL patterns~~ (done)
 
@@ -190,7 +197,7 @@ External links should be recorded as edges (and optionally checked with a `HEAD`
 
 These are the checks that make up most of a standard technical SEO audit.
 
-### F6. Issues view with priorities
+### ~~F6. Issues view with priorities~~ (done, except per-issue overrides → F33)
 
 **Screaming Frog:** the Issues tab lists 300+ issues, warnings and opportunities, each with a type (issue, warning, opportunity), a priority (high, medium, low), the affected URL count, and an explanation of what it means and how to fix it. Version 25 made issues configurable: turn them off or change their type and priority per crawl.
 
@@ -206,7 +213,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 **Effort:** M.
 
-### F7. Response code and redirect issues
+### ~~F7. Response code and redirect issues~~ (done)
 
 **Screaming Frog checks:** blocked by robots.txt, blocked resources, no response (timeouts, DNS failures, connection refused), 3xx redirects (with chains and loops), 4xx client errors, 5xx server errors, internal links to redirected URLs, redirects to non-indexable pages.
 
@@ -216,7 +223,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 **Effort:** S.
 
-### F8. Broken links with source pages
+### ~~F8. Broken links with source pages~~ (done)
 
 **Screaming Frog:** select a 4xx URL, then see every page linking to it, with anchor text. The "Client Error (4xx) Inlinks" bulk export is one of the most used exports.
 
@@ -226,7 +233,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 **Effort:** S.
 
-### F9. Page title and meta description checks
+### ~~F9. Page title and meta description checks~~ (done)
 
 **Screaming Frog checks (titles):** missing, duplicate, over 60 characters, below 30 characters, over/below pixel width (Screaming Frog's guidance cites about 561–580 px max and 200 px min), same as H1, multiple title tags, title outside `<head>`.
 
@@ -243,7 +250,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 **Effort:** S.
 
-### F10. Heading checks
+### ~~F10. Heading checks~~ (done, except the heading outline and skipped-levels check)
 
 **Screaming Frog checks:** H1 missing, duplicate, over 70 characters, multiple H1s, H1 not the first heading. The same set for H2. Columns show the first two of each.
 
@@ -253,7 +260,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 **Effort:** S.
 
-### F11. Canonical checks
+### ~~F11. Canonical checks~~ (done)
 
 **Screaming Frog checks:** missing canonical, self-referencing, canonicalized (points elsewhere), canonical points to non-indexable URL (redirect, 4xx, noindex), multiple conflicting canonicals, relative canonical, canonical outside `<head>`, canonical in HTTP `Link` header, canonical chains, unlinked canonical (only reachable through the canonical).
 
@@ -263,7 +270,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 **Effort:** S.
 
-### F12. Full directives parsing
+### ~~F12. Full directives parsing~~ (done)
 
 **Screaming Frog checks:** the Directives tab covers `index`/`noindex`, `follow`/`nofollow`, `none`, `noarchive`, `nosnippet`, `max-snippet`, `max-image-preview`, `max-video-preview`, `noimageindex`, `notranslate`, `unavailable_after`, `refresh`, from both meta robots and `X-Robots-Tag`, including bot-specific variants (`<meta name="googlebot">`).
 
@@ -273,7 +280,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 **Effort:** S.
 
-### F13. Crawl depth and internal link counts
+### ~~F13. Crawl depth and internal link counts~~ (done)
 
 **Screaming Frog:** Crawl Depth column (clicks from the start URL), unique inlinks count, outlinks counts, and Link Score (an internal PageRank-like score, 0–100), computed in Crawl Analysis.
 
@@ -283,7 +290,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 **Effort:** S.
 
-### F14. URL hygiene checks
+### ~~F14. URL hygiene checks~~ (done)
 
 **Screaming Frog checks:** uppercase characters, underscores, non-ASCII characters, multiple slashes, repetitive path segments, URLs with parameters, spaces, URLs over 115 characters, internal search URLs, fragment-only links, duplicate URLs differing only by case or trailing slash.
 
@@ -293,7 +300,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 **Effort:** S.
 
-### F15. Security checks
+### ~~F15. Security checks~~ (done)
 
 **Screaming Frog checks:** HTTP URLs, mixed content (HTTPS page loading HTTP resources), form on HTTP URL, form posting to HTTP, unsafe cross-origin links (`target="_blank"` without `rel="noopener"`), protocol-relative resource links, and missing security headers: HSTS, Content-Security-Policy, X-Content-Type-Options, X-Frame-Options, Referrer-Policy.
 
@@ -303,7 +310,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 **Effort:** S.
 
-### F16. Filtering, search and views in the TUI
+### ~~F16. Filtering, search and views in the TUI~~ (done, except the Links and Sitemaps views)
 
 **Screaming Frog:** each tab has filters (for example, Page Titles > Duplicate), there's a search box over the current view, and columns can be sorted, hidden and reordered.
 
@@ -319,7 +326,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 **Effort:** M.
 
-### F17. Better exports
+### ~~F17. Better exports~~ (done, except filename patterns and output folder → F33)
 
 **Screaming Frog:** export any tab or filter as shown, bulk exports (all inlinks, all outlinks, response codes with inlinks, images missing alt text with source pages), and reports (redirect chains, canonical chains, crawl overview). Version 25 added Markdown export and custom export filename patterns.
 
@@ -508,15 +515,11 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 ## 8. Tier 3: Later, or heavier lifts
 
-### F34. JavaScript rendering
+### ~~F34. JavaScript rendering~~ (done)
 
 **Screaming Frog:** renders pages in headless Chromium, with a JavaScript tab that compares raw and rendered HTML (titles, links, canonicals changed by JavaScript) and reports JavaScript errors.
 
-**Why:** Required for single-page apps and JavaScript-heavy sites. The Options screen already has a "JS Rendering (coming soon)" placeholder.
-
-**How it fits:** Crawlee's `PlaywrightCrawler` shares most of the API with `CheerioCrawler`. Abstract the engine's crawler construction, keep the extractor working on a Cheerio object built from `page.content()`, and add raw-vs-rendered diffs as issues. Costs: a Playwright and Chromium dependency (hundreds of MB), much slower crawls, more memory.
-
-**Effort:** L.
+**Done:** fetch-then-render. The `CheerioCrawler` still fetches every URL (redirects, status codes, retries, robots.txt and scope unchanged); with *JavaScript rendering* on, each HTML response is then opened in headless Chromium through Playwright, with the fetched document served as the page so the server isn't hit twice, and the fields and links are extracted from the rendered DOM. Script and meta-refresh navigations are recorded as client-side redirects, not followed by the browser. The Options screen's Browser section sets rendering, asset blocking, the network-idle wait, window size and screenshots (viewport or full page, saved next to the database, opened from the page detail with `v`). A page that fails to render is a `render-error` row built from the raw HTML. Raw-versus-rendered comparison and JavaScript error reporting aren't built.
 
 ### F35. Google Search Console, GA4 and PageSpeed Insights
 
@@ -636,7 +639,7 @@ F19 list mode, F20 headless CLI, F18 sitemaps, F24 custom extraction, F28 social
 ~~F25 disk storage~~, F21 ~~saved crawls~~ and comparison, F26 hreflang, F27 structured data, F42 MCP server.
 
 **Phase 5: Heavy features, by demand**
-F34 JS rendering (then F36 accessibility), F35 Google integrations, F37 authentication, F38–F41, F43.
+~~F34 JS rendering~~ (then F36 accessibility), F35 Google integrations, F37 authentication, F38–F41, F43.
 
 ## 11. Architecture changes these features need
 

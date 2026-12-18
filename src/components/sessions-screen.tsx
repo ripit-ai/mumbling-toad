@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Box, Text, useInput, useStdout } from 'ink';
+import { Box, Text, useInput } from 'ink';
+import { useTerminalSize } from '../hooks/use-terminal-size.js';
 import type { Store } from '../storage/store.js';
 import { SessionLockedError, type SessionRecord } from '../storage/sessions.js';
 import { formatSessionList } from '../sessions/format.js';
@@ -29,6 +30,12 @@ function load(store: Store): { sessions: SessionRecord[]; lines: string[]; heade
   return { sessions, lines, header };
 }
 
+/**
+ * Rows the screen uses besides the session list: border 2, padding 2, title and its margin 2, column header 1,
+ * message line and its margin 2, hints box (bordered) and its margin 4.
+ */
+const SCREEN_CHROME_ROWS = 13;
+
 export const SessionsScreen: React.FC<SessionsScreenProps> = ({
   store,
   onClose,
@@ -38,7 +45,7 @@ export const SessionsScreen: React.FC<SessionsScreenProps> = ({
   initialMessage = '',
   isActive = true,
 }) => {
-  const { stdout } = useStdout();
+  const terminal = useTerminalSize();
   const [data, setData] = useState(() => load(store));
   const [selected, setSelected] = useState(0);
   const [confirm, setConfirm] = useState<Confirm>(null);
@@ -69,8 +76,8 @@ export const SessionsScreen: React.FC<SessionsScreenProps> = ({
       try {
         // Same as `--delete-session`: refuses a session another live process is crawling.
         store.sessions.acquireLock(id);
-        store.deleteSession(id);
-        setMessage(`Deleted session ${id}.`);
+        const warning = store.deleteSession(id);
+        setMessage(warning ? `Deleted session ${id}. ${warning}` : `Deleted session ${id}.`);
       } catch (err) {
         setMessage(err instanceof SessionLockedError ? err.message : `Could not delete: ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -114,7 +121,7 @@ export const SessionsScreen: React.FC<SessionsScreenProps> = ({
   }, { isActive });
 
   // Keep the selected row visible: reserve rows for the frame, title, header, message and hints.
-  const visible = Math.max(3, (stdout?.rows || 24) - 12);
+  const visible = Math.max(3, (terminal.rows || 24) - SCREEN_CHROME_ROWS);
   const start = Math.min(Math.max(0, selected - visible + 1), Math.max(0, sessions.length - visible));
   const shown = sessions.slice(start, start + visible);
 

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { screenshotFile } from '../storage/paths.js';
 import { tmpDir } from '../storage/test-helpers.js';
 import { makePage } from '../test-support/pages.js';
 import { CSV_COLUMNS, exportToCsv } from './csv.js';
@@ -29,12 +30,12 @@ function parse(csv: string): Record<string, string>[] {
 
 function exportAndRead(pages: Parameters<typeof exportToCsv>[0]): string {
   const path = join(tmpDir(), 'out.csv');
-  exportToCsv(pages, path);
+  exportToCsv(pages, path, '/d/crawls.db', 1);
   return readFileSync(path, 'utf8');
 }
 
 describe('CSV_COLUMNS', () => {
-  it("is today's 11 columns (with indexabilityReasons) plus canonical, fetchStatus, crawlDepth, redirects and link counts", () => {
+  it("is today's 11 columns (with indexabilityReasons) plus canonical, fetchStatus, crawlDepth, redirects, link counts, audit fields and issues", () => {
     expect(CSV_COLUMNS).toEqual([
       'url', 'finalUrl', 'statusCode', 'title',
       'isIndexable', 'indexabilityReasons',
@@ -42,7 +43,8 @@ describe('CSV_COLUMNS', () => {
       'responseTimeMs', 'contentType',
       'canonical', 'fetchStatus', 'crawlDepth',
       'redirectUrl', 'redirectType', 'outlinksCount',
-      'inlinksCount', 'uniqueInlinksCount',
+      'inlinksCount', 'uniqueInlinksCount', 'screenshot',
+      'h1Second', 'h2', 'titleCount', 'metaDescriptionCount', 'h1Count', 'h2Count', 'linkScore', 'issues',
     ]);
   });
 });
@@ -51,6 +53,26 @@ describe('exportToCsv', () => {
   it('writes a header equal to CSV_COLUMNS', () => {
     const csv = exportAndRead([]);
     expect(csv.trim()).toBe(CSV_COLUMNS.join(','));
+  });
+
+  it('writes the absolute screenshot path, empty when there is none', () => {
+    const path = join(tmpDir(), 'out.csv');
+    const withShot = makePage('https://example.com/a', { screenshotPath: 'crawls.screenshots/1/ab.png' });
+    exportToCsv([withShot, makePage('https://example.com/b')], path, '/d/crawls.db', 1);
+    const rows = parse(readFileSync(path, 'utf8'));
+    expect(rows[0]!['screenshot']).toBe(screenshotFile('/d/crawls.db', 1, 'https://example.com/a').absolute);
+    expect(rows[1]!['screenshot']).toBe('');
+  });
+
+  it('derives the screenshot path from the session and URL, ignoring an absolute or ".." stored path', () => {
+    const path = join(tmpDir(), 'out.csv');
+    exportToCsv([
+      makePage('https://example.com/a', { screenshotPath: '/etc/passwd' }),
+      makePage('https://example.com/b', { screenshotPath: '../../secret.png' }),
+    ], path, '/d/crawls.db', 4);
+    const rows = parse(readFileSync(path, 'utf8'));
+    expect(rows[0]!['screenshot']).toBe(screenshotFile('/d/crawls.db', 4, 'https://example.com/a').absolute);
+    expect(rows[1]!['screenshot']).toBe(screenshotFile('/d/crawls.db', 4, 'https://example.com/b').absolute);
   });
 
   it('writes one row per page', () => {
@@ -131,6 +153,33 @@ describe('exportToCsv', () => {
     const rows = parse(exportAndRead(gen())) as unknown[];
     expect(rows).toHaveLength(12_000);
     expect(yielded).toBe(12_000);
+  });
+
+  it('writes issue ids joined with ;', () => {
+    const path = join(tmpDir(), 'out.csv');
+    exportToCsv([makePage('https://example.com/a')], path, '/d/crawls.db', 1, () => ['a', 'b']);
+    const [row] = parse(readFileSync(path, 'utf8'));
+    expect(row!['issues']).toBe('a;b');
+  });
+
+  it('writes an empty issues cell without an issuesFor', () => {
+    const [row] = parse(exportAndRead([makePage('https://example.com/a')]));
+    expect(row!['issues']).toBe('');
+  });
+
+  it('writes the audit fields and link score, empty when unknown', () => {
+    const [full, empty] = parse(exportAndRead([
+      makePage('https://example.com/a', {
+        h1Second: 'Second', h2: 'Sub', titleCount: 1, metaDescriptionCount: 2, h1Count: 2, h2Count: 3, linkScore: 42,
+      }),
+      makePage('https://example.com/b'),
+    ]));
+    expect(full).toMatchObject({
+      h1Second: 'Second', h2: 'Sub', titleCount: '1', metaDescriptionCount: '2', h1Count: '2', h2Count: '3', linkScore: '42',
+    });
+    expect(empty).toMatchObject({
+      h1Second: '', h2: '', titleCount: '', metaDescriptionCount: '', h1Count: '', h2Count: '', linkScore: '',
+    });
   });
 
   it('neutralizes spreadsheet formulas in scraped values', () => {

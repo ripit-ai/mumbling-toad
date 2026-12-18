@@ -1,5 +1,6 @@
 import React from "react";
-import { Box, Text, useStdout } from "ink";
+import { Box, Text } from "ink";
+import { useTerminalSize } from "../hooks/use-terminal-size.js";
 import type { ConsoleMessage } from "../console-capture.js";
 import { sanitizeForTerminal } from "../utils.js";
 
@@ -18,7 +19,7 @@ const LEVEL_WIDTH = 6;
 
 const formatTimestamp = (timestamp: number): string => {
   const date = new Date(timestamp);
-  return date.toTimeString().split(" ")[0];
+  return date.toTimeString().split(" ")[0] ?? "";
 };
 
 const truncate = (value: string, maxLength: number): string => {
@@ -47,19 +48,17 @@ export const ConsolePanel: React.FC<ConsolePanelProps> = ({
   visible,
   maxHeight = DEFAULT_MAX_HEIGHT,
 }) => {
-  const { stdout } = useStdout();
+  const terminal = useTerminalSize();
 
   if (!visible) {
     return null;
   }
 
-  const terminalWidth = stdout?.columns || 120;
+  const terminalWidth = terminal.columns || 120;
   const contentHeight = Math.max(1, maxHeight);
   const messageWindow = messages.slice(-contentHeight);
   const headerPadding = MESSAGE_PADDING * 2;
   const headerCount = messages.length.toString();
-  const headerSpace =
-    terminalWidth - HEADER_TITLE.length - headerCount.length - headerPadding;
   const timestampWidth = 8;
   const spacing = MESSAGE_SPACING * 2;
   const contentWidth = terminalWidth - headerPadding;

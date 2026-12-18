@@ -20,6 +20,15 @@ const SKIPPED_SCHEMES = /^(?:javascript|mailto|tel|data):/i;
 
 const collapse = (s: string) => s.replace(/\s+/g, ' ').trim();
 
+/** What a page's relative URLs resolve against: its `<base href>` (resolved against the final URL), else the final URL. */
+export function documentBase($: ExtractContext['$'], finalUrl: string): string {
+  const baseHref = $('base[href]').first().attr('href');
+  const resolvedBase = baseHref !== undefined && baseHref.length <= MAX_LINK_URL_LENGTH
+    ? resolveHttpUrl(baseHref, finalUrl)
+    : null;
+  return resolvedBase && resolvedBase.length <= MAX_LINK_URL_LENGTH ? resolvedBase : finalUrl;
+}
+
 /**
  * Every `a[href]` and `link[rel~=canonical]` in document order. Hrefs resolve against `<base href>`
  * (itself resolved against the final URL), else the final URL; only http(s) URLs are kept, canonical,
@@ -27,11 +36,7 @@ const collapse = (s: string) => s.replace(/\s+/g, ' ').trim();
  * than MAX_LINK_URL_LENGTH.
  */
 export function extractLinks({ $, finalUrl }: ExtractContext): ExtractedLink[] {
-  const baseHref = $('base[href]').first().attr('href');
-  const resolvedBase = baseHref !== undefined && baseHref.length <= MAX_LINK_URL_LENGTH
-    ? resolveHttpUrl(baseHref, finalUrl)
-    : null;
-  const base = resolvedBase && resolvedBase.length <= MAX_LINK_URL_LENGTH ? resolvedBase : finalUrl;
+  const base = documentBase($, finalUrl);
   const out: ExtractedLink[] = [];
   const elements = $('a[href], link[rel~="canonical"][href]').toArray();
   for (const el of elements) {

@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { screenshotFile, screenshotsRoot } from '../storage/paths.js';
 import { SessionLockedError } from '../storage/sessions.js';
 import { Store } from '../storage/store.js';
 import { tmpFile } from '../storage/test-helpers.js';
@@ -113,6 +116,38 @@ describe('session lifecycle', () => {
         expect(queueStates(store, sid)).toEqual({ pending: 1 });
         const row = store.db.prepare('SELECT url FROM queue WHERE session_id = ?').get(sid) as { url: string };
         expect(row.url).toBe('https://e.com/');
+    });
+
+    it('prepareRestart removes the session screenshot folder only', () => {
+        const a = makeSession(store, 'https://e.com/');
+        const b = makeSession(store, 'https://e.com/');
+        for (const id of [a, b]) {
+            const f = screenshotFile(store.path, id, 'https://e.com/');
+            mkdirSync(dirname(f.absolute), { recursive: true });
+            writeFileSync(f.absolute, 'png');
+        }
+        prepareRestart(store, a);
+        expect(existsSync(dirname(screenshotFile(store.path, a, 'https://e.com/').absolute))).toBe(false);
+        expect(existsSync(screenshotFile(store.path, b, 'https://e.com/').absolute)).toBe(true);
+    });
+
+    it.skipIf(process.getuid?.() === 0)('prepareRestart succeeds with a warning when the screenshot folder cannot be removed', () => {
+        const sid = makeSession(store, 'https://e.com/');
+        seedPages(store, sid, 3);
+        const f = screenshotFile(store.path, sid, 'https://e.com/');
+        mkdirSync(dirname(f.absolute), { recursive: true });
+        writeFileSync(f.absolute, 'png');
+        chmodSync(screenshotsRoot(store.path), 0o555);
+        const warnings: string[] = [];
+        try {
+            const session = prepareRestart(store, sid, {}, (w) => warnings.push(w));
+            expect(session.status).toBe('running');
+            expect(store.pages.count(sid)).toBe(0);
+            expect(warnings).toHaveLength(1);
+            expect(warnings[0]).toMatch(new RegExp(`^Could not remove the screenshots of session ${sid}: .*EACCES`));
+        } finally {
+            chmodSync(screenshotsRoot(store.path), 0o755);
+        }
     });
 
     it('prepareRestart seeds the start URL as the start of a redirect chain and leaves the stored scope host alone', () => {

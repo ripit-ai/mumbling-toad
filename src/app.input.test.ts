@@ -1,0 +1,460 @@
+import { EventEmitter } from 'node:events';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import React from 'react';
+import { render } from 'ink';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from './app.js';
+import { Store } from './storage/store.js';
+import { tmpDir } from './storage/test-helpers.js';
+import { makeNewPage, makeSession, seedPages } from './test-support/pages.js';
+
+/** A TTY-like stdout that keeps the last frame Ink wrote. */
+class FakeStdout extends EventEmitter {
+    columns = 120;
+    rows = 30;
+    isTTY = true;
+    lastFrame = '';
+    write = (frame: string): boolean => {
+        this.lastFrame = frame;
+        return true;
+    };
+}
+
+/** A TTY-like stdin that Ink reads through `readable` events. */
+class FakeStdin extends EventEmitter {
+    isTTY = true;
+    private data: string | null = null;
+    write(data: string): void {
+        this.data = data;
+        this.emit('readable');
+        this.emit('data', data);
+    }
+    read = (): string | null => {
+        const { data } = this;
+        this.data = null;
+        return data;
+    };
+    setEncoding(): void {}
+    setRawMode(): void {}
+    resume(): void {}
+    pause(): void {}
+    ref(): void {}
+    unref(): void {}
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+describe('App text input ownership', () => {
+    let store: Store;
+    beforeEach(() => {
+        // The app writes mouse-mode escapes straight to process.stdout.
+        vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+        store = Store.open(':memory:');
+    });
+    afterEach(() => {
+        vi.restoreAllMocks();
+        store.close();
+    });
+
+    it('sends q, e and a to the search box, not to the app keys', async () => {
+        const id = makeSession(store);
+        seedPages(store, id, 3);
+        const stdout = new FakeStdout();
+        const stdin = new FakeStdin();
+        const app = render(React.createElement(App, { store, launch: { kind: 'open', id } }), {
+            stdout: stdout as unknown as NodeJS.WriteStream,
+            stdin: stdin as unknown as NodeJS.ReadStream,
+            debug: true,
+            exitOnCtrlC: false,
+            patchConsole: false,
+        });
+        try {
+            await tick();
+            expect(stdout.lastFrame).toContain('[1] Pages');
+            stdin.write('/');
+            await tick();
+            for (const ch of 'qea') {
+                stdin.write(ch);
+                await tick();
+            }
+            // Still on the table (q would have gone back to the URL prompt), with the text echoed.
+            expect(stdout.lastFrame).not.toContain('SEO Crawler Target');
+            expect(stdout.lastFrame).not.toContain('Exported to');
+            expect(stdout.lastFrame).toContain('/qea');
+            stdin.write('\r');
+            await tick();
+            expect(stdout.lastFrame).toContain('filter: "qea"');
+            expect(stdout.lastFrame).toContain('No pages');
+            // The search box is closed: app keys work again.
+            stdin.write('x');
+            await tick();
+            expect(stdout.lastFrame).not.toContain('filter:');
+            stdin.write('q');
+            await tick();
+            expect(stdout.lastFrame).toContain('SEO Crawler Target');
+        } finally {
+            app.unmount();
+        }
+    });
+
+    it('ignores app keys while the filter menu is open and applies the chosen filter', async () => {
+        const id = makeSession(store);
+        seedPages(store, id, 3);
+        const stdout = new FakeStdout();
+        const stdin = new FakeStdin();
+        const app = render(React.createElement(App, { store, launch: { kind: 'open', id } }), {
+            stdout: stdout as unknown as NodeJS.WriteStream,
+            stdin: stdin as unknown as NodeJS.ReadStream,
+            debug: true,
+            exitOnCtrlC: false,
+            patchConsole: false,
+        });
+        try {
+            await tick();
+            stdin.write('F');
+            await tick();
+            expect(stdout.lastFrame).toContain('Non-indexable');
+            stdin.write('q');
+            await tick();
+            expect(stdout.lastFrame).not.toContain('SEO Crawler Target');
+            stdin.write('\u001b[B'); // ↓ to 2xx
+            await tick();
+            stdin.write('\r');
+            await tick();
+            expect(stdout.lastFrame).toContain('filter: 2xx');
+        } finally {
+            app.unmount();
+        }
+    });
+});
+
+describe('App Issues view', () => {
+    let store: Store;
+    beforeEach(() => {
+        vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+        store = Store.open(':memory:');
+    });
+    afterEach(() => {
+        vi.restoreAllMocks();
+        store.close();
+    });
+
+    const renderApp = (id: number) => {
+        const stdout = new FakeStdout();
+        const stdin = new FakeStdin();
+        const app = render(React.createElement(App, { store, launch: { kind: 'open', id } }), {
+            stdout: stdout as unknown as NodeJS.WriteStream,
+            stdin: stdin as unknown as NodeJS.ReadStream,
+            debug: true,
+            exitOnCtrlC: false,
+            patchConsole: false,
+        });
+        const press = async (key: string) => {
+            stdin.write(key);
+            await tick();
+        };
+        return { stdout, app, press };
+    };
+
+    it('lists issues with the selected one explained, and Enter drills into the pages that have it', async () => {
+        const id = makeSession(store);
+        seedPages(store, id, 3);
+        store.pages.upsert(id, makeNewPage('https://e.com/gone', { statusCode: 404, fetchStatus: 'http-error' }));
+        const { stdout, app, press } = renderApp(id);
+        try {
+            await tick();
+            await press('2');
+            const frame = stdout.lastFrame;
+            expect(frame).toContain('4xx client error');
+            expect(frame).toContain('H1 missing');
+            expect(frame).toContain('Response codes');
+            // The first row (high priority) is selected: its description and fix are in the footer.
+            expect(frame).toContain('Fix: Restore the page');
+            await press('\u001b[B');
+            expect(stdout.lastFrame).not.toContain('Fix: Restore the page');
+            await press('\u001b[A');
+            await press('\r');
+            expect(stdout.lastFrame).toContain('filter: 4xx client error');
+            expect(stdout.lastFrame).toContain('Crawled Pages · 1 of 4 match');
+            expect(stdout.lastFrame).toContain('/gone');
+            // Page detail: Fields → Issues lists the page's issues with their detail.
+            await press('\r');
+            expect(stdout.lastFrame).toContain('Page Details');
+            await press('\t');
+            expect(stdout.lastFrame).toContain('4xx client error:');
+            expect(stdout.lastFrame).toContain('404');
+        } finally {
+            app.unmount();
+        }
+    });
+
+    it('lists images, explains the selected one, and Enter drills into the pages that show it', async () => {
+        const id = makeSession(store);
+        seedPages(store, id, 3);
+        const pageUrls = store.pages.window(id, 0, 10).map((p) => p.url);
+        const img = (url: string, alt: string | null) => ({ url, alt, hasWidth: true, hasHeight: true, position: 0 });
+        store.images.replaceForPage(id, pageUrls[0]!, [img('https://e.com/logo.png', 'Company logo'), img('https://e.com/hero.jpg', null)]);
+        store.images.replaceForPage(id, pageUrls[2]!, [img('https://e.com/logo.png', '')]);
+        store.images.upsertResource(id, {
+            url: 'https://e.com/logo.png', statusCode: 200, fetchStatus: 'non-html', errorMessage: null, contentType: 'image/png',
+            sizeBytes: 150 * 1024, responseTimeMs: 1, redirectUrl: null, crawledAt: 1,
+        });
+        const { stdout, app, press } = renderApp(id);
+        try {
+            await tick();
+            // Images never show in the Pages view.
+            expect(stdout.lastFrame).not.toContain('logo.png');
+            await press('3');
+            const frame = stdout.lastFrame;
+            expect(frame).toContain('[3] Images');
+            expect(frame).toContain('Images · 2');
+            expect(frame).toContain('150 KB');
+            expect(frame).toContain('Not fetched');
+            expect(frame).toContain('Alt: Company logo');
+            await press('\u001b[B');
+            expect(stdout.lastFrame).toContain('No alt text');
+            await press('\u001b[A');
+            await press('\r');
+            expect(stdout.lastFrame).toContain('filter: Image https://e.com/logo.png');
+            expect(stdout.lastFrame).toContain('Crawled Pages · 2 of 3 match');
+            await press('x');
+            expect(stdout.lastFrame).not.toContain('filter:');
+        } finally {
+            app.unmount();
+        }
+    });
+
+    it('says there is nothing to show when no page has an issue', async () => {
+        const id = makeSession(store);
+        const { stdout, app, press } = renderApp(id);
+        try {
+            await tick();
+            await press('2');
+            expect(stdout.lastFrame).toContain('No issues found (run a crawl, or press a to analyze)');
+        } finally {
+            app.unmount();
+        }
+    });
+});
+
+describe('App exports', () => {
+    let store: Store;
+    let dir: string;
+    let cwd: string;
+    beforeEach(() => {
+        vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+        store = Store.open(':memory:');
+        // Exports go to the working directory: a temp one, so the repo isn't littered.
+        cwd = process.cwd();
+        dir = tmpDir();
+        process.chdir(dir);
+    });
+    afterEach(() => {
+        process.chdir(cwd);
+        vi.restoreAllMocks();
+        store.close();
+    });
+
+    const renderApp = (id: number) => {
+        const stdout = new FakeStdout();
+        const stdin = new FakeStdin();
+        const app = render(React.createElement(App, { store, launch: { kind: 'open', id } }), {
+            stdout: stdout as unknown as NodeJS.WriteStream,
+            stdin: stdin as unknown as NodeJS.ReadStream,
+            debug: true,
+            exitOnCtrlC: false,
+            patchConsole: false,
+        });
+        const press = async (key: string) => {
+            stdin.write(key);
+            await tick();
+        };
+        return { stdout, app, press };
+    };
+    /** The one file in the temp cwd ending in `suffix`, as lines. */
+    const exported = (suffix: string): { name: string; lines: string[] } => {
+        const names = readdirSync(dir).filter((n) => n.endsWith(suffix));
+        expect(names).toHaveLength(1);
+        return { name: names[0]!, lines: readFileSync(join(dir, names[0]!), 'utf8').trim().split('\n') };
+    };
+    const seed = (id: number) => {
+        seedPages(store, id, 3);
+        store.pages.upsert(id, makeNewPage('https://e.com/gone', { statusCode: 404, fetchStatus: 'http-error' }));
+        store.links.replaceFrom(id, 'https://e.com/p0', [
+            { toUrl: 'https://e.com/gone', type: 'hyperlink', anchor: 'Gone', rel: '', nofollow: false, isInternal: true, position: 0 },
+        ]);
+    };
+
+    it('E → Broken links CSV writes the broken links report', async () => {
+        const id = makeSession(store);
+        seed(id);
+        const { stdout, app, press } = renderApp(id);
+        try {
+            await tick();
+            await press('E');
+            expect(stdout.lastFrame).toContain('Issues summary (Markdown)');
+            await press('\u001b[B');
+            await press('\u001b[B');
+            await press('\u001b[B'); // ↓↓↓ to Broken links CSV
+            await press('\r');
+            const { name, lines } = exported('-broken-links.csv');
+            expect(lines).toEqual(['source,target,anchor,status', 'https://e.com/p0,https://e.com/gone,Gone,404']);
+            expect(stdout.lastFrame).toContain(`Exported to ${name}`);
+            expect(stdout.lastFrame).not.toContain('Issues summary (Markdown)');
+        } finally {
+            app.unmount();
+        }
+    });
+
+    it('e in Pages with a filter exports only the filtered rows and names their count, buffered rows included', async () => {
+        const id = makeSession(store);
+        seed(id);
+        const { stdout, app, press } = renderApp(id);
+        try {
+            await tick();
+            await press('F');
+            for (let i = 0; i < 3; i++) await press('\u001b[B'); // ↓↓↓ to 4xx
+            await press('\r');
+            expect(stdout.lastFrame).toContain('filter: 4xx');
+            await press('e');
+            const first = exported('.csv');
+            expect(first.lines).toHaveLength(2);
+            expect(first.lines[1]).toContain('https://e.com/gone');
+            expect(stdout.lastFrame).toContain(`Exported 1 row to ${first.name}`);
+
+            // A crawl's pending write: the flash counts what the file holds.
+            store.buffer.enqueue(() => {
+                store.pages.upsert(id, makeNewPage('https://e.com/gone2', { statusCode: 410, fetchStatus: 'http-error' }));
+            });
+            await new Promise((resolve) => setTimeout(resolve, 1100)); // a new file name (one-second resolution)
+            await press('e');
+            const names = readdirSync(dir).filter((n) => n.endsWith('.csv') && n !== first.name);
+            expect(names).toHaveLength(1);
+            expect(readFileSync(join(dir, names[0]!), 'utf8').trim().split('\n')).toHaveLength(3);
+            expect(stdout.lastFrame).toContain(`Exported 2 rows to ${names[0]}`);
+        } finally {
+            app.unmount();
+        }
+    });
+
+    it('e in the Issues view writes the issues CSV', async () => {
+        const id = makeSession(store);
+        seed(id);
+        const { stdout, app, press } = renderApp(id);
+        try {
+            await tick();
+            await press('2');
+            await press('e');
+            const { name, lines } = exported('-issues.csv');
+            expect(lines[0]).toBe('issue_id,type,priority,category,issue,url,detail');
+            expect(lines).toContain('response-4xx,issue,high,response,4xx client error,https://e.com/gone,404');
+            expect(stdout.lastFrame).toContain(`Exported to ${name}`);
+            expect(readdirSync(dir).filter((n) => n.endsWith('.json'))).toEqual([]);
+        } finally {
+            app.unmount();
+        }
+    });
+});
+
+describe('App terminal resize', () => {
+    let store: Store;
+    beforeEach(() => {
+        vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+        store = Store.open(':memory:');
+    });
+    afterEach(() => {
+        vi.restoreAllMocks();
+        store.close();
+    });
+
+    // eslint-disable-next-line no-control-regex -- strips ANSI escapes to measure a line's visible width
+    const visibleWidth = (line: string) => line.replace(/\u001b\[[0-9;?]*[a-zA-Z]/g, '').length;
+
+    /**
+     * Every view, reached without a crawl running (so nothing else re-renders the app): how to get there,
+     * whether it fills the terminal's height, and whether it shows the too-narrow notice below 100 columns.
+     */
+    const VIEWS: { name: string; kind: 'open' | 'resume'; keys: string[]; fills: boolean; narrowNotice: boolean }[] = [
+        { name: 'Pages', kind: 'open', keys: [], fills: true, narrowNotice: true },
+        { name: 'Issues', kind: 'open', keys: ['2'], fills: true, narrowNotice: true },
+        { name: 'Images', kind: 'open', keys: ['3'], fills: true, narrowNotice: true },
+        { name: 'page detail', kind: 'open', keys: ['\r'], fills: true, narrowNotice: true },
+        { name: 'console', kind: 'open', keys: ['c'], fills: true, narrowNotice: true },
+        { name: 'filter menu', kind: 'open', keys: ['F'], fills: true, narrowNotice: true },
+        { name: 'export menu', kind: 'open', keys: ['E'], fills: true, narrowNotice: true },
+        { name: 'search box', kind: 'open', keys: ['/'], fills: true, narrowNotice: true },
+        { name: 'read-only Options', kind: 'open', keys: ['o'], fills: false, narrowNotice: true },
+        { name: 'URL prompt', kind: 'open', keys: ['q'], fills: false, narrowNotice: false },
+        { name: 'sessions screen', kind: 'open', keys: ['q', '\u0013'], fills: false, narrowNotice: false },
+        { name: 'prompt Options', kind: 'open', keys: ['q', '\u000f'], fills: false, narrowNotice: false },
+        { name: 'runtime-only Options (resume)', kind: 'resume', keys: [], fills: false, narrowNotice: false },
+    ];
+
+    it.each(VIEWS)('re-renders the $name view for the new size when no crawl is running', async (view) => {
+        const id = makeSession(store);
+        seedPages(store, id, 40);
+        // More sessions than fit, so the sessions screen's list depends on the height.
+        for (let i = 0; i < 30; i++) makeSession(store);
+        const stdout = new FakeStdout();
+        const stdin = new FakeStdin();
+        const app = render(React.createElement(App, { store, launch: { kind: view.kind, id } }), {
+            stdout: stdout as unknown as NodeJS.WriteStream,
+            stdin: stdin as unknown as NodeJS.ReadStream,
+            debug: true,
+            exitOnCtrlC: false,
+            patchConsole: false,
+        });
+        const lines = () => stdout.lastFrame.split('\n');
+        // Ink redraws the old tree at the new size first; the app's own re-render follows. Wait for it rather
+        // than for a fixed time, which a loaded machine can outlast.
+        const resize = (columns: number, rows: number) => {
+            stdout.columns = columns;
+            stdout.rows = rows;
+            stdout.emit('resize');
+        };
+        const settle = (check: () => void) => vi.waitFor(check, { timeout: 2000, interval: 20 });
+        /** Wait until no frame has been written for a few polls (a view may take a second render, e.g. the table's scroll). */
+        const stable = async () => {
+            let last = stdout.lastFrame;
+            for (let same = 0, polls = 0; same < 3 && polls < 100; polls++) {
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                if (stdout.lastFrame === last) same++;
+                else [last, same] = [stdout.lastFrame, 0];
+            }
+        };
+        const expectFits = (columns: number, rows: number) => {
+            expect(lines().length).toBeLessThanOrEqual(rows);
+            if (view.fills) expect(lines()).toHaveLength(rows);
+            expect(Math.max(...lines().map(visibleWidth))).toBeLessThanOrEqual(columns);
+        };
+        try {
+            await tick();
+            for (const key of view.keys) {
+                stdin.write(key);
+                await tick();
+            }
+            const before = stdout.lastFrame;
+            resize(160, 50);
+            await settle(() => {
+                expect(stdout.lastFrame).not.toBe(before);
+                expectFits(160, 50);
+            });
+            resize(120, 20);
+            await settle(() => expectFits(120, 20));
+            if (view.narrowNotice) {
+                // Pages/Second is measured against the clock, so it moves between any two frames.
+                const frame = () => stdout.lastFrame.replace(/Pages\/Second:\s+[\d.]+/, 'Pages/Second: #');
+                await stable();
+                const shown = frame();
+                resize(80, 20);
+                await settle(() => expect(stdout.lastFrame).toContain('Terminal too narrow (80 columns)'));
+                // Widening again comes back to the same view, its state kept.
+                resize(120, 20);
+                await settle(() => expect(frame()).toBe(shown));
+            }
+        } finally {
+            app.unmount();
+        }
+    });
+});

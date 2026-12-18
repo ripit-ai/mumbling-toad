@@ -110,10 +110,10 @@ describe('crawled strings are sanitized before they reach the terminal', () => {
 
     it('sidebar content type labels', () => {
         const rows = buildStatRows({
-            pagesCrawled: 1, pagesInQueue: 0, errors: 0, blockedByRobots: 0, startTime: 0, uniqueUrlsFound: 1,
+            pagesCrawled: 1, pagesInQueue: 0, errors: 0, blockedByRobots: 0, startTime: 0, endTime: 0, uniqueUrlsFound: 1,
             indexableCount: 1, nonIndexableCount: 0, statusCodes: {}, contentTypes: { [EVIL]: 1 },
             totalResponseTimeMs: 0, pausedDurationMs: 0,
-        });
+        }, 0);
         for (const row of rows) {
             expect(row.label ?? '').not.toMatch(ESC_OR_BEL);
             expect(row.value ?? '').not.toMatch(ESC_OR_BEL);

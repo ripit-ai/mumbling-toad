@@ -4,7 +4,7 @@ import { Store } from '../storage/store.js';
 import { tmpFile } from '../storage/test-helpers.js';
 import { makeNewPage, makeSession } from '../test-support/pages.js';
 import type { AnalysisContext } from './index.js';
-import { getChainFor, MAX_CHAIN_HOPS, redirectChains } from './redirect-chains.js';
+import { getChainFor, iterateChains, MAX_CHAIN_HOPS, redirectChains } from './redirect-chains.js';
 
 const E = 'https://e.com';
 const u = (p: string) => `${E}/${p}`;
@@ -24,9 +24,10 @@ describe('redirect chains analysis', () => {
 
     /** A redirect row `from` → `to` (rows are given seqs in call order). */
     const hop = (from: string, to: string, type: RedirectType = '301') => {
-        const status = type === 'meta-refresh' ? 200 : Number(type);
+        const clientSide = type === 'meta-refresh' || type === 'javascript';
+        const status = clientSide ? 200 : Number(type);
         store.pages.upsert(sid, makeNewPage(u(from), {
-            statusCode: status, fetchStatus: type === 'meta-refresh' ? 'ok' : 'redirect',
+            statusCode: status, fetchStatus: clientSide ? 'ok' : 'redirect',
             redirectUrl: u(to), redirectType: type,
         }));
     };
@@ -65,6 +66,13 @@ describe('redirect chains analysis', () => {
 
     it('a meta refresh hop counts as temporary', async () => {
         hop('a', 'b', 'meta-refresh');
+        final('b');
+        await run();
+        expect(getChainFor(store, sid, u('a'))).toMatchObject({ hops: 1, hasTemporary: true, finalUrl: u('b') });
+    });
+
+    it('a JavaScript redirect hop counts as temporary', async () => {
+        hop('a', 'b', 'javascript');
         final('b');
         await run();
         expect(getChainFor(store, sid, u('a'))).toMatchObject({ hops: 1, hasTemporary: true, finalUrl: u('b') });
@@ -176,5 +184,17 @@ describe('redirect chains analysis', () => {
         expect(rowCount()).toBe(6000);
         expect(pct.at(-1)).toBe(100);
         expect(pct.length).toBeGreaterThan(1);
+    });
+
+    it('iterateChains yields every chain by start id, as getChainFor reads it, across batches', async () => {
+        hop('a', 'b');
+        hop('b', 'c');
+        final('c');
+        hop('p', 'q');
+        hop('q', 'p');
+        await run();
+        const chains = [...iterateChains(store, sid, 1)];
+        expect(chains).toEqual([getChainFor(store, sid, u('a')), getChainFor(store, sid, u('p'))]);
+        expect([...iterateChains(store, sid)]).toEqual(chains);
     });
 });

@@ -1,4 +1,4 @@
-import type { CrawlOptions, CrawlScope } from '../crawler/types.js';
+import type { CrawlOptions, CrawlScope, ScreenshotMode } from '../crawler/types.js';
 import type { RuntimeOverrides } from '../sessions/lifecycle.js';
 import { presetFor } from '../crawler/user-agents.js';
 import { sanitizeForTerminal } from '../utils.js';
@@ -12,13 +12,18 @@ import { sanitizeForTerminal } from '../utils.js';
 export type OptionsMode = 'edit' | 'runtime-only' | 'read-only';
 
 const RUNTIME_FIELDS: (keyof CrawlOptions)[] = ['maxPages', 'maxConcurrency', 'requestDelayMs'];
-const ALL_FIELDS: (keyof CrawlOptions)[] = [
+export const ALL_FIELDS: (keyof CrawlOptions)[] = [
   'maxConcurrency',
   'requestDelayMs',
   'maxPages',
   'maxDepth',
   'respectRobotsTxt',
+  'respectMetaRobots',
   'renderJs',
+  'blockAssets',
+  'renderWaitMs',
+  'screenshots',
+  'viewport',
   'userAgent',
   'robotsUserAgent',
   'crawlScope',
@@ -64,4 +69,56 @@ export function userAgentLabel(options: Pick<CrawlOptions, 'userAgent'>): string
 /** Note shown when a resumed session has already fetched as many pages as its max allows. */
 export function maxPagesMessage(id: number, maxPages: number): string {
   return `Session ${id} has reached its max pages (${displayOptionValue(maxPages)}). Raise Max Pages to continue, or leave it to open read-only.`;
+}
+
+export type OptionsSection = 'crawl' | 'scope' | 'requests' | 'browser';
+
+export const OPTIONS_SECTIONS: readonly { id: OptionsSection; label: string; fields: (keyof CrawlOptions)[] }[] = [
+  { id: 'crawl', label: 'Crawl', fields: ['maxConcurrency', 'requestDelayMs', 'maxPages', 'maxDepth'] },
+  { id: 'scope', label: 'Scope', fields: ['crawlScope', 'include', 'exclude'] },
+  { id: 'requests', label: 'Requests', fields: ['userAgent', 'respectRobotsTxt', 'respectMetaRobots', 'robotsUserAgent'] },
+  { id: 'browser', label: 'Browser', fields: ['renderJs', 'blockAssets', 'renderWaitMs', 'screenshots', 'viewport'] },
+];
+
+/** The section after (1) or before (-1) the current one, wrapping around. */
+export function nextSection(current: OptionsSection, dir: 1 | -1): OptionsSection {
+  const i = OPTIONS_SECTIONS.findIndex((s) => s.id === current);
+  return OPTIONS_SECTIONS[(i + dir + OPTIONS_SECTIONS.length) % OPTIONS_SECTIONS.length]!.id;
+}
+
+/** True when a field can't be changed: not editable in this mode, or a Browser field while rendering is off. */
+export function fieldLocked(key: keyof CrawlOptions, mode: OptionsMode, options: CrawlOptions): boolean {
+  if (!editableFields(mode).includes(key)) return true;
+  const browser = OPTIONS_SECTIONS.find((s) => s.id === 'browser')!.fields;
+  return key !== 'renderJs' && browser.includes(key) && !options.renderJs;
+}
+
+const SCREENSHOT_MODES: ScreenshotMode[] = ['off', 'viewport', 'full-page'];
+
+export function screenshotLabel(m: ScreenshotMode): string {
+  return m === 'off' ? 'Off' : m === 'viewport' ? 'Viewport' : 'Full page';
+}
+
+/** The next (1) or previous (-1) screenshot mode, cycling off, viewport, full-page. */
+export function stepScreenshots(m: ScreenshotMode, dir: 1 | -1): ScreenshotMode {
+  const i = SCREENSHOT_MODES.indexOf(m);
+  return SCREENSHOT_MODES[(i + dir + SCREENSHOT_MODES.length) % SCREENSHOT_MODES.length]!;
+}
+
+export function renderJsLabel(on: boolean): string {
+  return on ? 'On (headless Chromium)' : 'Off';
+}
+
+export const BROWSER_MEMORY_NOTE = 'Each browser page uses about 100–300 MB of memory.';
+
+/** Longest "Wait for network idle" value, in milliseconds. */
+export const MAX_RENDER_WAIT_MS = 60000;
+export const WAIT_ERROR = 'Wait must be a whole number, 0–60000';
+
+/** Parses the "Wait for network idle (ms)" field: a whole number from 0 to 60000. */
+export function parseRenderWait(text: string): { ok: true; value: number } | { ok: false; error: string } {
+  const trimmed = text.trim();
+  if (!/^\d+$/.test(trimmed)) return { ok: false, error: WAIT_ERROR };
+  const value = Number(trimmed);
+  return value > MAX_RENDER_WAIT_MS ? { ok: false, error: WAIT_ERROR } : { ok: true, value };
 }

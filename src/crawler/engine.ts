@@ -5,25 +5,47 @@
  * write buffer, and the crawl frontier lives in the session's `queue` table (SqliteRequestManager).
  */
 
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import {
   CheerioCrawler, Configuration, RequestThrottledError, SessionPool, log, type CheerioCrawlingContext,
 } from 'crawlee';
+// The slim build, as crawlee's own parser uses: htmlparser2 only, none of the full build's fetch/encoding deps.
+import { load as loadHtml } from 'cheerio/slim';
 import { createTuiLogger, debugLevelToCrawlee } from './tui-logger.js';
-import type {
-  OnStatsUpdate, OnCrawlComplete, OnCrawlError, CrawlOptions, CrawlStats, NewPage, RedirectType,
+import {
+  NO_AUDIT_FIELDS,
+  type OnStatsUpdate, type OnCrawlComplete, type OnCrawlError, type CrawlOptions, type CrawlStats, type NewPage,
+  type RedirectType,
 } from './types.js';
 import { runExtractors } from './extractors/index.js';
 import { extractLinks } from './extractors/links.js';
+import { extractImages } from './extractors/images.js';
 import { deriveIndexability } from './indexability.js';
+import { parseDirectives, parseRobotsDirectives } from './robots-directives.js';
 import { SqliteRequestManager } from './request-manager.js';
 import { createScope, isInternal, passesPatterns, redirectFollow, type Scope } from './scope.js';
-import { ManualRedirectHttpClient, originalContentType, type IHttpClient } from './http-client.js';
+import {
+  ManualRedirectHttpClient, ORIGINAL_CONTENT_TYPE_HEADER, originalContentType, type IHttpClient,
+} from './http-client.js';
+import {
+  CONTEXT_CLOSE_TIMEOUT_MS,
+  DEFAULT_NAVIGATION_TIMEOUT_MS,
+  DEFAULT_POST_LOAD_GRACE_MS,
+  RenderError,
+  Renderer,
+  type RenderResult,
+  type RendererLike,
+  type RendererOptions,
+} from './renderer.js';
 import { decideResponse, MAX_RETRY_AFTER_MS } from './handle-response.js';
-import { canonicalizeUrl, normalizeUrl } from '../utils.js';
+import { canonicalizeUrl, normalizeUrl, resolveHttpUrl } from '../utils.js';
 import { HEARTBEAT_INTERVAL_MS } from '../storage/sessions.js';
 import { rebuildStats } from '../storage/stats.js';
+import { screenshotFile } from '../storage/paths.js';
 import type { Store } from '../storage/store.js';
 import type { LinkInput } from '../storage/links.js';
+import type { ImageInput, ImageResource } from '../storage/images.js';
 import type { DebugLevel } from '../debug-logger.js';
 import { runAnalyses, type AnalysisProgress } from '../analysis/index.js';
 
@@ -49,9 +71,13 @@ export interface EngineTuning {
   heartbeatIntervalMs?: number;
   /** Test seam: the client ManualRedirectHttpClient wraps. Default impit. */
   innerHttpClient?: IHttpClient;
+  /** Test seam: launches the renderer when `renderJs` is on. Default `Renderer.launch`. */
+  rendererFactory?: (opts: RendererOptions) => Promise<RendererLike>;
 }
 
 const STATS_UI_INTERVAL_MS = 500;
+/** Link `rel` values that ask crawlers not to follow the link (sponsored and ugc are nofollow hints). */
+const NOFOLLOW_REL = /(?:^|\s)(?:nofollow|sponsored|ugc)(?:\s|$)/i;
 const STATS_PERSIST_INTERVAL_MS = 5_000;
 /** Retries after the first attempt for 5xx, 429 and network errors. */
 const MAX_REQUEST_RETRIES = 2;
@@ -60,8 +86,13 @@ const IGNORED_HTTP_ERROR_STATUS_CODES = [429, ...Array.from({ length: 100 }, (_,
 const REDIRECT_TYPES = new Set(['301', '302', '303', '307', '308']);
 /** Session options that keep the crawl's one session (and its cookies) for the whole run. */
 const KEEP_SESSION = { maxErrorScore: Infinity, maxUsageCount: Infinity, maxAgeSecs: 10 * 365 * 24 * 3600 };
+/** Extra handler time for a render, plus the wait: the renderer's page load, post-load grace and context close. */
+const RENDER_BUDGET_SECS = (DEFAULT_NAVIGATION_TIMEOUT_MS + DEFAULT_POST_LOAD_GRACE_MS + CONTEXT_CLOSE_TIMEOUT_MS) / 1000;
+const CRASHED_TWICE_MESSAGE = 'Chromium crashed twice; the crawl was stopped';
 
 type Context = CheerioCrawlingContext;
+/** What became of a page's render: its result, or why the raw HTML is recorded instead. */
+type RenderOutcome = { result: RenderResult } | { failure: string };
 /** The row fields every handler path shares. */
 type RowBase = Pick<NewPage, 'url' | 'finalUrl' | 'statusCode' | 'errorMessage' | 'responseTimeMs' | 'crawlDepth' |
   'redirectUrl' | 'redirectType' | 'outlinksCount' | 'crawledAt' | 'contentType'>;
@@ -73,6 +104,7 @@ function emptyStats(): CrawlStats {
     errors: 0,
     blockedByRobots: 0,
     startTime: 0,
+    endTime: 0,
     uniqueUrlsFound: 0,
     indexableCount: 0,
     nonIndexableCount: 0,
@@ -81,6 +113,16 @@ function emptyStats(): CrawlStats {
     totalResponseTimeMs: 0,
     pausedDurationMs: 0,
   };
+}
+
+/** True for a request queued for an <img> (see queueImages), or the redirect target of one. */
+function isImageRequest(request: { userData?: Record<string, unknown> }): boolean {
+  return request.userData?.['image'] === true;
+}
+
+/** True for an `image/*` content type, ignoring case and parameters. */
+export function isImageType(contentType: string): boolean {
+  return contentType.split(';')[0]!.trim().toLowerCase().startsWith('image/');
 }
 
 export class CrawlEngine {
@@ -108,6 +150,14 @@ export class CrawlEngine {
   private readonly startUrl: string;
   /** Aborted by pause/stop: cuts short a Retry-After wait in the request handler. */
   private waitAbort = new AbortController();
+  /** Headless Chromium for this run, when `renderJs` is on. */
+  private renderer: RendererLike | null = null;
+  /** The renderer's one close (stop, abort, finish and a second crash may all ask for it). */
+  private rendererClosed: Promise<void> | null = null;
+  /** Renders in flight, settled once each has been classified (and, when stopping, its request put back). */
+  private readonly renders = new Set<Promise<unknown>>();
+  /** The teardown in progress, so a later stop() waits for it rather than returning early. */
+  private ending: Promise<void> | null = null;
   /** Hosts and include/exclude patterns for this run; a start URL redirect adds its target host here. */
   readonly scope: Scope;
 
@@ -149,8 +199,13 @@ export class CrawlEngine {
     this.cancelWaits();
     this.safeFlush();
     this.store.sessions.update(this.sessionId, { status: 'paused' });
+    // The queue's hold is what stops dispatching. crawlee's own pause() is a no-op (a logged warning) until
+    // its run is dispatching, which with rendering on is only after Chromium has launched; a pause it
+    // dropped would leave the crawl running while marked paused, and Retry-After waits (cut short while
+    // paused) would refetch a 429 in a tight loop.
+    this.requestManager?.hold(true);
     // Resolves once in-flight requests settle; run() stays pending until resume().
-    void this.crawler?.pause().catch(() => {});
+    if (this.crawler?.running) void this.crawler.pause().catch(() => {});
   }
 
   resume(): void {
@@ -161,7 +216,8 @@ export class CrawlEngine {
       this.pausedAt = 0;
     }
     if (this.isRunning) this.store.sessions.update(this.sessionId, { status: 'running' });
-    this.crawler?.resume();
+    this.requestManager?.hold(false);
+    if (this.crawler?.running) this.crawler.resume();
   }
 
   togglePause(): void {
@@ -190,6 +246,8 @@ export class CrawlEngine {
       throw err;
     }
 
+    if (this.options.renderJs && !(await this.launchRenderer())) return;
+
     try {
       await this.crawler!.run();
     } catch (err) {
@@ -204,6 +262,40 @@ export class CrawlEngine {
     await this.stop();
   }
 
+  /**
+   * Launch the renderer. A launch failure (Chromium missing, no sandbox) is reported and leaves the session
+   * `stopped` and unlocked, with the crawler never run. False when the crawl must not run.
+   */
+  private async launchRenderer(): Promise<boolean> {
+    const factory = this.tuning.rendererFactory ?? ((opts: RendererOptions) => Renderer.launch(opts));
+    const { userAgent, viewport, blockAssets, renderWaitMs, screenshots } = this.options;
+    let renderer: RendererLike;
+    try {
+      renderer = await factory({ userAgent, viewport, blockAssets, renderWaitMs, screenshots });
+    } catch (err) {
+      const error = err instanceof Error ? err : new Error(String(err));
+      if (!this.isRunning) return false;
+      this.callbacks.onLogMessage?.('ERROR', error.message);
+      this.callbacks.onCrawlError(new Error(error.message));
+      await this.end('stopped');
+      return false;
+    }
+    this.renderer = renderer;
+    if (!this.isRunning) {
+      // Stopped or aborted while Chromium was starting.
+      await this.closeRenderer();
+      return false;
+    }
+    return true;
+  }
+
+  /** Close the renderer once; later calls share the first close. */
+  private closeRenderer(): Promise<void> {
+    if (!this.renderer) return Promise.resolve();
+    this.rendererClosed ??= this.renderer.close().catch((err) => this.logError('Failed to close the browser', err));
+    return this.rendererClosed;
+  }
+
   /** Everything before `crawler.run()`: queue, stats, session row, buffer listeners, crawler, timers. */
   private async setUp(mode: 'new' | 'resume'): Promise<void> {
     const { store, sessionId } = this;
@@ -212,6 +304,7 @@ export class CrawlEngine {
       maxFetches: Math.max(0, this.options.maxPages - alreadyFetched),
     });
     this.requestManager = rm;
+    if (this._isPaused) rm.hold(true);
 
     if (mode === 'resume') {
       rm.resetInProgress();
@@ -222,8 +315,9 @@ export class CrawlEngine {
       this.stats = emptyStats();
     }
     this.stats.startTime = Date.now();
+    this.stats.endTime = 0;
 
-    store.sessions.update(sessionId, { status: 'running', endedAt: null });
+    store.sessions.update(sessionId, { status: this._isPaused ? 'paused' : 'running', endedAt: null });
 
     this.committedPages = store.pages.count(sessionId);
     this.uncommittedPages = 0;
@@ -258,13 +352,17 @@ export class CrawlEngine {
     }
 
     const timeoutSecs = this.tuning.requestHandlerTimeoutSecs ?? 30;
+    const renderSecs = this.options.renderJs
+      ? RENDER_BUDGET_SECS + this.options.renderWaitMs / 1000
+      : 0;
     this.crawler = new CheerioCrawler({
       requestManager: rm,
       maxConcurrency: this.options.maxConcurrency,
       // Max pages is enforced by the request manager's fetch budget, not maxRequestsPerCrawl: crawlee
       // would drop over-budget links before they reach the queue, losing the frontier for a resume.
       // The handler may sleep out a 429's Retry-After (up to 60 s) before its own work.
-      requestHandlerTimeoutSecs: timeoutSecs + MAX_RETRY_AFTER_MS / 1000,
+      // With rendering, the page's render (load, wait, screenshot) also runs inside the handler.
+      requestHandlerTimeoutSecs: timeoutSecs + MAX_RETRY_AFTER_MS / 1000 + renderSecs,
       navigationTimeoutSecs: timeoutSecs,
       maxRequestRetries: this.maxRetries,
       // Redirects are not followed: every hop becomes a row. Non-HTML and error bodies are not downloaded.
@@ -293,6 +391,10 @@ export class CrawlEngine {
         if (!isInternal(request.url, this.scope)) return;
         // A queued request skipped before its fetch (the start URL) gives its fetch-budget slot back.
         if (request.id) this.requestManager?.releaseFetch(request.id);
+        if (isImageRequest(request)) {
+          this.recordImage({ ...this.imageBase(request.url), fetchStatus: 'blocked-robots' });
+          return;
+        }
         this.recordPage(this.blockedByRobotsPage(request.url));
       },
 
@@ -310,6 +412,11 @@ export class CrawlEngine {
 
       failedRequestHandler: async ({ request }, error) => {
         const errorMessage = error.message;
+        if (isImageRequest(request)) {
+          this.recordImage({ ...this.imageBase(request.url), fetchStatus: 'network-error', errorMessage });
+          if (this.isRunning) this.callbacks.onCrawlError(error, request.url);
+          return;
+        }
         const url = canonicalizeUrl(request.url);
         const finalUrl = canonicalizeUrl(request.loadedUrl || request.url);
         const base = {
@@ -325,6 +432,7 @@ export class CrawlEngine {
 
         const { reasons } = deriveIndexability({
           fields: { canonical: '', metaRobots: '', xRobotsTag: '' },
+      robotsToken: this.options.robotsUserAgent,
           statusCode: null,
           fetchStatus: 'network-error',
           finalUrl,
@@ -344,6 +452,8 @@ export class CrawlEngine {
           xRobotsTag: '',
           isIndexable: false,
           indexabilityReasons: reasons,
+          screenshotPath: null,
+          ...NO_AUDIT_FIELDS,
         });
         if (this.isRunning) this.callbacks.onCrawlError(error, request.url);
       },
@@ -380,6 +490,7 @@ export class CrawlEngine {
       this.stats.pausedDurationMs += Date.now() - this.pausedAt;
       this.pausedAt = 0;
     }
+    this.stats.endTime = Date.now();
 
     const { store, sessionId } = this;
     this.safeFlush();
@@ -402,6 +513,7 @@ export class CrawlEngine {
       this.crawler.teardown().catch(() => {});
       this.crawler = null;
     }
+    void this.closeRenderer();
   }
 
   /**
@@ -422,7 +534,10 @@ export class CrawlEngine {
       this.crawler.teardown().catch(() => {});
       this.crawler = null;
     }
+    void this.closeRenderer();
     const err = new Error('lost session lock: another process took this session over');
+    // currentStats() adds a pause in progress to pausedDurationMs, so the clock stops where it stood.
+    this.stats.endTime = Date.now();
     this.callbacks.onLogMessage?.('ERROR', err.message);
     this.callbacks.onCrawlError(err);
     this.callbacks.onCrawlComplete(this.currentStats());
@@ -441,16 +556,20 @@ export class CrawlEngine {
    * in-progress queue rows back to pending so the session can be resumed. Both release the lock and
    * call onCrawlComplete so the UI leaves the crawling state.
    */
-  private async end(outcome: 'finished' | 'stopped'): Promise<void> {
-    if (!this.isRunning) {
-      return;
-    }
+  private end(outcome: 'finished' | 'stopped'): Promise<void> {
+    if (!this.isRunning) return this.ending ?? Promise.resolve();
+    this.ending = this.teardown(outcome);
+    return this.ending;
+  }
 
+  private async teardown(outcome: 'finished' | 'stopped'): Promise<void> {
     this.isRunning = false;
 
     if (this._isPaused) {
       this.resume();
     }
+    // The run's clock stops here, before the post-crawl analyses.
+    this.stats.endTime = Date.now();
 
     this.clearTimers();
     this.cancelWaits();
@@ -463,6 +582,13 @@ export class CrawlEngine {
         this.logError('Error during crawler teardown', error);
       }
       this.crawler = null;
+    }
+
+    if (this.renderer) {
+      // After the crawler stops dispatching: renders cut short by the close put their requests back
+      // before the queue is detached.
+      await this.closeRenderer();
+      await Promise.allSettled([...this.renders]);
     }
 
     const { store, sessionId } = this;
@@ -543,6 +669,13 @@ export class CrawlEngine {
       throw new Error(`retry ${response.status}`);
     }
 
+    // An image (asked for by an <img>, or answered with an image type) is recorded as an image whatever the
+    // response, and never parsed: images are not pages.
+    if (isImageRequest(request) || isImageType(originalContentType(response))) {
+      await this.handleImageResponse(context, decision);
+      return;
+    }
+
     const url = canonicalizeUrl(request.url);
     const base: RowBase = {
       url,
@@ -578,31 +711,78 @@ export class CrawlEngine {
         this.recordPage(this.fieldlessPage(base, 'http-error'));
         return;
       case 'non-html':
-        this.recordPage(this.fieldlessPage(base, 'non-html'));
+        // Only a 2xx non-HTML row records its X-Robots-Tag and directives.
+        this.recordPage(this.fieldlessPage(base, 'non-html', decision.status >= 200 && decision.status < 300 ? response.headers : undefined));
         return;
       case 'html': {
-        const ctx = { $, response, url: request.url, finalUrl: url };
+        let rendered: RenderResult | null = null;
+        let renderFailure: string | null = null;
+        if (this.renderer) {
+          const outcome = await this.renderPage(context);
+          if ('result' in outcome) rendered = outcome.result;
+          else renderFailure = outcome.failure;
+        }
+        const page$ = rendered ? loadHtml(rendered.html) : $;
+        const ctx = { $: page$, response, url: request.url, finalUrl: url, robotsToken: this.options.robotsUserAgent };
         const { metaRefreshUrl, ...fields } = runExtractors(ctx);
         const extracted = extractLinks(ctx);
-        const fetchStatus = decision.status >= 400 ? 'http-error' : 'ok';
-        const { isIndexable, reasons } = deriveIndexability({ fields, statusCode: decision.status, fetchStatus, finalUrl: url });
-        const follow = metaRefreshUrl ? this.admitRedirect(context, metaRefreshUrl) : false;
+        const images = extractImages(ctx);
+        // As every other redirect target: http(s) only, credentials dropped (null when unusable).
+        const scriptRedirect = rendered?.clientRedirect ? resolveHttpUrl(rendered.clientRedirect, url) : null;
+        // A meta refresh in the DOM wins over a navigation the page's script attempted.
+        const redirect: { url: string; type: 'meta-refresh' | 'javascript' } | null = metaRefreshUrl
+          ? { url: metaRefreshUrl, type: 'meta-refresh' }
+          : scriptRedirect
+            ? { url: scriptRedirect, type: 'javascript' }
+            : null;
+        // A failed render is 'render-error' whatever the status: a 4xx/5xx page whose render failed keeps its
+        // real statusCode but is counted as a render error, not an HTTP error (spec: Failures).
+        const fetchStatus = renderFailure !== null ? 'render-error' : decision.status >= 400 ? 'http-error' : 'ok';
+        const { isIndexable, reasons } = deriveIndexability({
+          fields, statusCode: decision.status, fetchStatus, finalUrl: url, robotsToken: this.options.robotsUserAgent,
+        });
+        const follow = redirect ? this.admitRedirect(context, redirect.url) : false;
         const edges: LinkInput[] = extracted.map(({ url: toUrl, ...l }) => ({ ...l, toUrl, isInternal: isInternal(toUrl, this.scope) }));
-        if (metaRefreshUrl) edges.push(this.redirectEdge(metaRefreshUrl, 'meta-refresh', edges.length));
+        const { canonicalHeader } = fields;
+        if (canonicalHeader && !edges.some((e) => e.type === 'canonical' && e.toUrl === canonicalHeader)) {
+          edges.push({
+            toUrl: canonicalHeader, type: 'canonical', anchor: '', rel: 'canonical', nofollow: false,
+            isInternal: isInternal(canonicalHeader, this.scope), position: edges.length,
+          });
+        }
+        if (redirect) {
+          edges.push(this.redirectEdge(redirect.url, redirect.type === 'javascript' ? 'javascript-redirect' : 'meta-refresh', edges.length));
+        }
         const hyperlinks = extracted.filter((l) => l.type === 'hyperlink');
+        if (renderFailure !== null) {
+          this.callbacks.onLogMessage?.('WARNING', `render failed for ${request.url}: ${renderFailure}`);
+        }
+        const screenshotPath = rendered ? await this.saveScreenshot(url, rendered) : null;
+        // Stopped while the screenshot was written: record nothing (see renderPage).
+        if (!this.isRunning) await this.putBackStopped(request, 'stopped while saving the screenshot');
         this.recordPage({
           ...base,
+          ...NO_AUDIT_FIELDS,
           ...fields,
-          ...(metaRefreshUrl ? { redirectUrl: metaRefreshUrl, redirectType: 'meta-refresh' as const } : {}),
+          ...(redirect ? { redirectUrl: redirect.url, redirectType: redirect.type } : {}),
+          ...(renderFailure !== null ? { errorMessage: `render failed: ${renderFailure}` } : {}),
           outlinksCount: hyperlinks.length,
           fetchStatus,
           isIndexable,
           indexabilityReasons: reasons,
-        }, edges);
-        if (follow) await this.queueRedirect(context, metaRefreshUrl!);
+          screenshotPath,
+        }, edges, images);
+        if (follow) await this.queueRedirect(context, redirect!.url);
+        await this.queueImages(request, images);
         // Only internal, pattern-passing URLs reach crawlee, which checks robots.txt before the transform:
-        // an external host is never contacted, not even for its robots.txt. Nofollow links are followed.
-        const urls = [...new Set(hyperlinks.map((l) => l.url).filter((u) => this.inScope(u)))];
+        // an external host is never contacted, not even for its robots.txt. With Respect meta robots on, a
+        // nofollow page queues none of its links and a nofollow/sponsored/ugc link is not queued (both are
+        // still recorded as edges above); redirects, meta refreshes and script redirects are followed anyway.
+        // Canonical targets (HTML and Link header) are queued whatever Respect meta robots says.
+        const canonicalTargets = edges.filter((e) => e.type === 'canonical' && e.toUrl !== url).map((e) => e.toUrl);
+        const urls = [...new Set(
+          [...this.followableLinks(hyperlinks, fields, request).map((l) => l.url), ...canonicalTargets].filter((u) => this.inScope(u)),
+        )];
         if (urls.length > 0) {
           await context.addRequests(urls, {
             transformRequestFunction: (r) => ({ ...r, uniqueKey: canonicalizeUrl(r.url) }),
@@ -610,6 +790,79 @@ export class CrawlEngine {
         }
         return;
       }
+    }
+  }
+
+  /**
+   * Render the fetched page. A page error is retried (thrown) until the last attempt, whose raw HTML is then
+   * recorded as a render error. A crash or our own close puts the request back without using a retry;
+   * a second crash stops the crawl. A render that completes after the engine stopped (e.g. as stop()
+   * closes the browser) is treated like one cut short by the close: nothing is recorded after teardown,
+   * and the request is crawled again on resume.
+   */
+  private async renderPage(context: Context): Promise<RenderOutcome> {
+    const { request, response } = context;
+    const headers: Record<string, string> = {};
+    response.headers.forEach((value, name) => {
+      if (name !== ORIGINAL_CONTENT_TYPE_HEADER) headers[name] = value;
+    });
+    const attempt = this.renderer!.render({ url: request.url, status: response.status, headers, body: String(context.body) })
+      .then(
+        (result): RenderOutcome | Promise<RenderOutcome> =>
+          this.isRunning ? { result } : this.renderFailed(context, new RenderError('closed', 'renderer closed')),
+        (err: unknown) => this.renderFailed(context, err),
+      );
+    this.renders.add(attempt);
+    try {
+      return await attempt;
+    } finally {
+      this.renders.delete(attempt);
+    }
+  }
+
+  /** Classify a failed render: the outcome to record, or the error to throw (see renderPage). */
+  private async renderFailed(context: Context, err: unknown): Promise<RenderOutcome> {
+    const { request } = context;
+    const message = err instanceof Error ? err.message : String(err);
+    if (err instanceof RenderError && err.kind !== 'page') {
+      if (!this.isRunning) await this.putBackStopped(request, `render cut short (${err.kind}): ${message}`);
+      if (this.renderer && this.renderer.crashes >= 2) {
+        this.callbacks.onLogMessage?.('ERROR', CRASHED_TWICE_MESSAGE);
+        this.callbacks.onCrawlError(new Error(CRASHED_TWICE_MESSAGE));
+        void this.end('stopped');
+      }
+      throw new RequestThrottledError(`render cut short (${err.kind}): ${message}`);
+    }
+    if (request.retryCount < this.maxRetries) throw err;
+    return { failure: message };
+  }
+
+  /**
+   * The engine stopped while this request was in flight: put it back (before the queue is detached, if it
+   * still is attached) and throw, so nothing is recorded and crawlee doesn't mark it handled. A request
+   * the detached queue no longer takes stays `in-progress` and is reset to pending on resume.
+   */
+  private async putBackStopped(request: Context['request'], reason: string): Promise<never> {
+    await this.requestManager?.reclaimRequest(request);
+    throw new RequestThrottledError(reason);
+  }
+
+  /** Write a render's screenshot next to the database; its db-relative path, or null (with a warning). */
+  private async saveScreenshot(url: string, rendered: RenderResult): Promise<string | null> {
+    if (rendered.screenshotError !== null) {
+      this.callbacks.onLogMessage?.('WARNING', `screenshot failed for ${url}: ${rendered.screenshotError}`);
+      return null;
+    }
+    if (!rendered.screenshot) return null;
+    const file = screenshotFile(this.store.path, this.sessionId, url);
+    try {
+      await mkdir(dirname(file.absolute), { recursive: true });
+      await writeFile(file.absolute, rendered.screenshot);
+      return file.relative;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.callbacks.onLogMessage?.('WARNING', `could not save the screenshot of ${url}: ${message}`);
+      return null;
     }
   }
 
@@ -627,19 +880,87 @@ export class CrawlEngine {
   }
 
   /** The one edge of a redirect or meta refresh row, to its target. */
-  private redirectEdge(target: string, type: 'redirect' | 'meta-refresh', position: number): LinkInput {
+  private redirectEdge(target: string, type: 'redirect' | 'meta-refresh' | 'javascript-redirect', position: number): LinkInput {
     return { toUrl: target, type, anchor: '', rel: '', nofollow: false, isInternal: isInternal(target, this.scope), position };
   }
 
-  /** Queue an admitted redirect target, one level deeper (crawlee applies depth and robots.txt). */
-  private async queueRedirect(context: Context, target: string): Promise<void> {
+  /**
+   * Queue an admitted redirect target, one level deeper (crawlee applies depth and robots.txt). An image's
+   * redirect target is asked for as an image too.
+   */
+  private async queueRedirect(context: Context, target: string, image = false): Promise<void> {
     const { request } = context;
     const startChain = request.userData.startChain === true;
     await context.addRequests([{
       url: target,
       uniqueKey: target,
-      userData: { redirectedFrom: request.url, ...(startChain ? { startChain: true } : {}) },
+      userData: { redirectedFrom: request.url, ...(startChain ? { startChain: true } : {}), ...(image ? { image: true } : {}) },
     }]);
+  }
+
+  /**
+   * Queue a page's in-scope images, to be fetched as images (status, type and size; never parsed). Added to
+   * the queue directly, at the page's own depth, so Max Depth never strands a page's images; crawlee still
+   * checks robots.txt before each fetch. The request manager serves them outside the Max Pages budget.
+   * Images are not links, so the nofollow rules don't apply. External images are never requested.
+   */
+  private async queueImages(request: Context['request'], images: readonly ImageInput[]): Promise<void> {
+    const urls = [...new Set(images.map((i) => i.url))].filter((u) => this.inScope(u));
+    if (urls.length === 0 || !this.requestManager || !this.isRunning) return;
+    await this.requestManager.addRequestsBatched(urls.map((url) => ({
+      url,
+      uniqueKey: canonicalizeUrl(url),
+      crawlDepth: request.crawlDepth ?? 0,
+      userData: { image: true },
+    })));
+  }
+
+  /** Record the response to an image request (or an image-typed response): redirect target followed, nothing parsed. */
+  private async handleImageResponse(context: Context, decision: ReturnType<typeof decideResponse>): Promise<void> {
+    const { request, response } = context;
+    const base = this.imageBase(request.url);
+    const declared = Number.parseInt(response.headers.get('content-length') ?? '', 10);
+    const fetched: ImageResource = {
+      ...base,
+      statusCode: response.status,
+      contentType: originalContentType(response),
+      sizeBytes: Number.isFinite(declared) && declared >= 0 ? declared : null,
+      responseTimeMs: Date.now() - (request.userData.startTime as number),
+      fetchStatus: response.status >= 400 ? 'http-error' : 'non-html',
+    };
+    if (decision.kind === 'redirect') {
+      const target = decision.target;
+      const follow = target ? this.admitRedirect(context, target) : false;
+      this.recordImage({ ...fetched, fetchStatus: 'redirect', redirectUrl: target, errorMessage: decision.error ?? null });
+      if (follow) await this.queueRedirect(context, target!, true);
+      return;
+    }
+    this.recordImage(fetched);
+  }
+
+  /** An image row's fields before its response is known. */
+  private imageBase(rawUrl: string): ImageResource {
+    return {
+      url: canonicalizeUrl(rawUrl),
+      statusCode: null,
+      fetchStatus: 'network-error',
+      errorMessage: null,
+      contentType: '',
+      sizeBytes: null,
+      responseTimeMs: 0,
+      redirectUrl: null,
+      crawledAt: Date.now(),
+    };
+  }
+
+  /** Buffer an image row. Images are not pages: no page row, no page stats; the views still refresh. */
+  private recordImage(image: ImageResource): void {
+    if (this.lockLost) return;
+    const { store, sessionId } = this;
+    this.pagesDirty = true;
+    store.buffer.enqueue(() => {
+      store.images.upsertResource(sessionId, image);
+    });
   }
 
   /** Sleep `ms`; false when pause/stop cut it short. */
@@ -666,10 +987,36 @@ export class CrawlEngine {
     this.waitAbort = new AbortController();
   }
 
-  /** A row with no extracted fields: redirects, error responses not parsed, non-HTML. */
-  private fieldlessPage(base: RowBase, fetchStatus: 'redirect' | 'http-error' | 'non-html'): NewPage {
+  /** The hyperlinks to queue: all of them, unless Respect meta robots rules some or all out. */
+  private followableLinks<L extends { rel: string }>(
+    hyperlinks: L[],
+    fields: { metaRobots: string; xRobotsTag: string },
+    request: Context['request'],
+  ): L[] {
+    if (!this.options.respectMetaRobots) return hyperlinks;
+    if (parseRobotsDirectives(fields.metaRobots, fields.xRobotsTag, this.options.robotsUserAgent).nofollow) {
+      if (request.userData.startChain === true) {
+        this.callbacks.onLogMessage?.(
+          'WARNING',
+          `The start page ${request.url} has a nofollow robots directive, so its links are not followed ` +
+            '(turn off Respect meta robots in Options to crawl them).',
+        );
+      }
+      return [];
+    }
+    return hyperlinks.filter((l) => !NOFOLLOW_REL.test(l.rel));
+  }
+
+  /**
+   * A row with no extracted fields: redirects, error responses not parsed, non-HTML. `headers`, given for
+   * 2xx non-HTML rows only, supplies the X-Robots-Tag and its directives; other rows get none.
+   */
+  private fieldlessPage(base: RowBase, fetchStatus: 'redirect' | 'http-error' | 'non-html', headers?: Headers): NewPage {
+    const token = this.options.robotsUserAgent;
+    const xRobotsTag = headers ? (headers.get('x-robots-tag') || '').toLowerCase() : '';
     const { reasons } = deriveIndexability({
-      fields: { canonical: '', metaRobots: '', xRobotsTag: '' },
+      fields: { canonical: '', metaRobots: '', xRobotsTag },
+      robotsToken: token,
       statusCode: base.statusCode,
       fetchStatus,
       finalUrl: base.finalUrl,
@@ -683,9 +1030,12 @@ export class CrawlEngine {
       wordCount: 0,
       canonical: '',
       metaRobots: '',
-      xRobotsTag: '',
+      xRobotsTag,
       isIndexable: reasons.length === 0,
       indexabilityReasons: reasons,
+      screenshotPath: null,
+      ...NO_AUDIT_FIELDS,
+      ...(headers ? { directives: parseDirectives({ metaRobots: '', xRobotsTag, token }) } : {}),
     };
   }
 
@@ -710,10 +1060,12 @@ export class CrawlEngine {
       xRobotsTag: '',
       isIndexable: false,
       indexabilityReasons: ['blocked by robots.txt'],
+      screenshotPath: null,
       redirectUrl: null,
       redirectType: null,
       outlinksCount: null,
       crawledAt: Date.now(),
+      ...NO_AUDIT_FIELDS,
     };
   }
 
@@ -721,7 +1073,7 @@ export class CrawlEngine {
    * Buffer the page row (one op) and update the live counters. A fetched row's outgoing edges are
    * replaced in the same op (none given = none kept), so row and edges commit or roll back together.
    */
-  private recordPage(page: NewPage, links: readonly LinkInput[] = []): void {
+  private recordPage(page: NewPage, links: readonly LinkInput[] = [], images: readonly ImageInput[] = []): void {
     if (this.lockLost) return;
     const { store, sessionId } = this;
     if (page.fetchStatus === 'blocked-robots') {
@@ -742,12 +1094,13 @@ export class CrawlEngine {
     store.buffer.enqueue(() => {
       const { inserted } = store.pages.upsertPage(sessionId, page);
       store.links.replaceFrom(sessionId, page.url, links);
+      store.images.replaceForPage(sessionId, page.url, images);
       if (inserted) this.uncommittedPages++;
     });
 
     const s = this.stats;
     s.pagesCrawled++;
-    if (page.fetchStatus === 'http-error' || page.fetchStatus === 'network-error') s.errors++;
+    if (page.fetchStatus === 'http-error' || page.fetchStatus === 'network-error' || page.fetchStatus === 'render-error') s.errors++;
     if (page.isIndexable) s.indexableCount++;
     else s.nonIndexableCount++;
     if (page.fetchStatus !== 'network-error') s.totalResponseTimeMs += page.responseTimeMs;
@@ -761,9 +1114,19 @@ export class CrawlEngine {
     }
   }
 
+  /**
+   * The stats as of now. A pause in progress counts as paused time, and while paused the clock is shown
+   * stopped at this snapshot: with the pause counted up to the same moment, the elapsed time it gives is
+   * the one the pause began at, so the UI's own clock cannot run on between snapshots.
+   */
   private currentStats(): CrawlStats {
-    const activePausedMs = this.pausedAt > 0 ? Date.now() - this.pausedAt : 0;
-    return { ...this.stats, pausedDurationMs: this.stats.pausedDurationMs + activePausedMs };
+    const now = Date.now();
+    const activePausedMs = this.pausedAt > 0 ? now - this.pausedAt : 0;
+    return {
+      ...this.stats,
+      pausedDurationMs: this.stats.pausedDurationMs + activePausedMs,
+      ...(this.pausedAt > 0 && !this.stats.endTime ? { endTime: now } : {}),
+    };
   }
 
   private emitStats(): void {
@@ -779,7 +1142,10 @@ export class CrawlEngine {
   private persistStats(): void {
     if (!this.isRunning) return;
     try {
-      const stats = this.currentStats();
+      // Saved with the clock stopped at this save: if the process dies, the stored session's elapsed time
+      // ends here rather than running on.
+      const current = this.currentStats();
+      const stats = { ...current, endTime: current.endTime || Date.now() };
       this.store.sessions.update(this.sessionId, { stats, pausedDurationMs: stats.pausedDurationMs });
     } catch (err) {
       this.logError('Failed to save crawl stats', err);

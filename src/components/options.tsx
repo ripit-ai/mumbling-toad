@@ -1,9 +1,13 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { CrawlOptions } from '../crawler/types.js';
 import { cyclePreset } from '../crawler/user-agents.js';
+import { parseViewportSize, stepViewport, viewportLabel } from '../crawler/viewports.js';
 import { PatternListEditor } from './pattern-list-editor.js';
-import { crawlScopeLabel, displayOptionValue, editableFields, toggleCrawlScope, userAgentLabel, type OptionsMode } from './options-mode.js';
+import {
+  BROWSER_MEMORY_NOTE, OPTIONS_SECTIONS, crawlScopeLabel, displayOptionValue, fieldLocked, nextSection, parseRenderWait,
+  renderJsLabel, screenshotLabel, stepScreenshots, toggleCrawlScope, userAgentLabel, type OptionsMode, type OptionsSection,
+} from './options-mode.js';
 
 interface OptionsProps {
   options: CrawlOptions;
@@ -15,61 +19,112 @@ interface OptionsProps {
   note?: string;
 }
 
-type FieldType = 'number' | 'boolean' | 'text' | 'list' | 'scope' | 'disabled';
+type FieldType = 'number' | 'boolean' | 'text' | 'list' | 'scope' | 'screenshots' | 'viewport';
 
 interface FieldConfig {
-  key: keyof CrawlOptions;
   label: string;
   type: FieldType;
-  suffix?: string;
 }
 
-const FIELDS: FieldConfig[] = [
-  { key: 'maxConcurrency', label: 'Concurrency Limit', type: 'number' },
-  { key: 'requestDelayMs', label: 'Request Delay (ms)', type: 'number' },
-  { key: 'maxPages', label: 'Max Pages', type: 'number' },
-  { key: 'maxDepth', label: 'Crawl Depth (0 = start page only)', type: 'number' },
-  { key: 'respectRobotsTxt', label: 'Respect robots.txt', type: 'boolean' },
-  { key: 'renderJs', label: 'JS Rendering', type: 'disabled', suffix: ' (coming soon)' },
-  { key: 'userAgent', label: 'User-Agent', type: 'text' },
-  { key: 'robotsUserAgent', label: 'robots.txt User-Agent', type: 'text' },
-  { key: 'crawlScope', label: 'Crawl scope', type: 'scope' },
-  { key: 'include', label: 'Include patterns (regex)', type: 'list' },
-  { key: 'exclude', label: 'Exclude patterns (regex)', type: 'list' },
-];
+const FIELDS: Record<keyof CrawlOptions, FieldConfig> = {
+  maxConcurrency: { label: 'Concurrency Limit', type: 'number' },
+  requestDelayMs: { label: 'Request Delay (ms)', type: 'number' },
+  maxPages: { label: 'Max Pages', type: 'number' },
+  maxDepth: { label: 'Crawl Depth (0 = start only)', type: 'number' },
+  crawlScope: { label: 'Crawl scope', type: 'scope' },
+  include: { label: 'Include patterns (regex)', type: 'list' },
+  exclude: { label: 'Exclude patterns (regex)', type: 'list' },
+  userAgent: { label: 'User-Agent', type: 'text' },
+  respectRobotsTxt: { label: 'Respect robots.txt', type: 'boolean' },
+  respectMetaRobots: { label: 'Respect meta robots', type: 'boolean' },
+  robotsUserAgent: { label: 'robots.txt User-Agent', type: 'text' },
+  renderJs: { label: 'JavaScript rendering', type: 'boolean' },
+  blockAssets: { label: 'Block images, media, fonts', type: 'boolean' },
+  renderWaitMs: { label: 'Wait for network idle (ms)', type: 'number' },
+  screenshots: { label: 'Screenshots', type: 'screenshots' },
+  viewport: { label: 'Window size', type: 'viewport' },
+};
 
-const LABEL_WIDTH = 36;
+const LABEL_WIDTH = 30;
+const SIDEBAR_WIDTH = 16;
+const SIZE_ERROR = 'Size must be WIDTHxHEIGHT, 200–4000 px each';
 
 export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mode = 'edit', note }) => {
-  const editable = editableFields(mode);
   const [currentOptions, setCurrentOptions] = useState<CrawlOptions>({ ...options });
+  const [section, setSection] = useState<OptionsSection>('crawl');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [isEditing, setIsEditing] = useState(false);
   const [editBuffer, setEditBuffer] = useState('');
   const [listField, setListField] = useState<'include' | 'exclude' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const sectionKeys = OPTIONS_SECTIONS.find((s) => s.id === section)!.fields;
+  const locked = (key: keyof CrawlOptions) => fieldLocked(key, mode, currentOptions);
+
+  // An error message clears itself after 3 seconds.
+  useEffect(() => {
+    if (!error) return;
+    const timer = setTimeout(() => setError(null), 3000);
+    return () => clearTimeout(timer);
+  }, [error]);
+
+  /** Applies the edit buffer to a field. Returns false (and shows an error) when the value is invalid. */
+  const commitEdit = (key: keyof CrawlOptions): boolean => {
+    const type = FIELDS[key].type;
+    if (type === 'viewport') {
+      const size = parseViewportSize(editBuffer);
+      if (!size) {
+        setError(SIZE_ERROR);
+        return false;
+      }
+      setCurrentOptions((prev) => ({ ...prev, viewport: { preset: 'custom', ...size } }));
+    } else if (key === 'renderWaitMs') {
+      const parsed = parseRenderWait(editBuffer);
+      if (!parsed.ok) {
+        setError(parsed.error);
+        return false;
+      }
+      setCurrentOptions((prev) => ({ ...prev, renderWaitMs: parsed.value }));
+    } else if (type === 'number') {
+      const num = parseInt(editBuffer, 10);
+      setCurrentOptions((prev) => ({ ...prev, [key]: isNaN(num) ? 0 : num }));
+    } else {
+      setCurrentOptions((prev) => ({ ...prev, [key]: editBuffer }));
+    }
+    setError(null);
+    return true;
+  };
+
+  /** ←/→ on a multi-value field. */
+  const stepField = (key: keyof CrawlOptions, dir: 1 | -1) => {
+    switch (FIELDS[key].type) {
+      case 'scope':
+        setCurrentOptions((prev) => ({ ...prev, crawlScope: toggleCrawlScope(prev.crawlScope) }));
+        break;
+      case 'boolean':
+        setCurrentOptions((prev) => ({ ...prev, [key]: !prev[key] }));
+        break;
+      case 'screenshots':
+        setCurrentOptions((prev) => ({ ...prev, screenshots: stepScreenshots(prev.screenshots, dir) }));
+        break;
+      case 'viewport':
+        setCurrentOptions((prev) => ({ ...prev, viewport: stepViewport(prev.viewport, dir) }));
+        break;
+      default:
+        // ←/→ on the User-Agent field cycles the presets (UA string and robots.txt token together).
+        if (key === 'userAgent') setCurrentOptions((prev) => ({ ...prev, ...cyclePreset(prev, dir) }));
+    }
+  };
 
   useInput((input, key) => {
     if (!isActive || listField) return;
+    const fieldKey = sectionKeys[selectedIndex];
 
     if (isEditing) {
       if (key.escape || key.return) {
-        if (key.return) {
-          const field = FIELDS[selectedIndex];
-          if (field) {
-            let newValue: any = editBuffer;
-
-            if (field.type === 'number') {
-              const num = parseInt(editBuffer, 10);
-              newValue = isNaN(num) ? 0 : num;
-            }
-            
-            setCurrentOptions(prev => ({
-              ...prev,
-              [field.key]: newValue
-            }));
-          }
-        }
-        
+        // An invalid value keeps the field open with what was typed, so it can be corrected.
+        if (key.return && fieldKey && !commitEdit(fieldKey)) return;
+        if (key.escape) setError(null);
         setIsEditing(false);
         setEditBuffer('');
         return;
@@ -88,48 +143,38 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
 
     if (key.escape) {
       onClose(currentOptions);
+    } else if (key.tab) {
+      setSection((prev) => nextSection(prev, key.shift ? -1 : 1));
+      setSelectedIndex(0);
+      setError(null);
     } else if (key.upArrow) {
-      setSelectedIndex(prev => (prev > 0 ? prev - 1 : FIELDS.length - 1));
+      setSelectedIndex(prev => (prev > 0 ? prev - 1 : sectionKeys.length - 1));
     } else if (key.downArrow) {
-      setSelectedIndex(prev => (prev < FIELDS.length - 1 ? prev + 1 : 0));
+      setSelectedIndex(prev => (prev < sectionKeys.length - 1 ? prev + 1 : 0));
     } else if (key.leftArrow || key.rightArrow) {
-      const field = FIELDS[selectedIndex];
-      if (field?.type === 'scope') {
-        if (editable.includes('crawlScope')) setCurrentOptions(prev => ({ ...prev, crawlScope: toggleCrawlScope(prev.crawlScope) }));
-        return;
-      }
-      // ←/→ on the User-Agent field cycles the presets (UA string and robots.txt token together).
-      if (field?.key !== 'userAgent' || !editable.includes('userAgent')) return;
-      const dir = key.rightArrow ? 1 : -1;
-      setCurrentOptions(prev => ({ ...prev, ...cyclePreset(prev, dir) }));
+      if (fieldKey && !locked(fieldKey)) stepField(fieldKey, key.rightArrow ? 1 : -1);
     } else if (key.return) {
-      const field = FIELDS[selectedIndex];
-      
-      if (field) {
-        if (field.type === 'disabled' || !editable.includes(field.key)) return;
-
-        if (field.type === 'list') {
-          setListField(field.key as 'include' | 'exclude');
-        } else if (field.type === 'scope') {
-          setCurrentOptions(prev => ({ ...prev, crawlScope: toggleCrawlScope(prev.crawlScope) }));
-        } else if (field.type === 'boolean') {
-          setCurrentOptions(prev => ({
-            ...prev,
-            [field.key]: !prev[field.key]
-          }));
-        } else {
-          setIsEditing(true);
-          setEditBuffer(String(currentOptions[field.key]));
-        }
+      if (!fieldKey || locked(fieldKey)) return;
+      const type = FIELDS[fieldKey].type;
+      if (type === 'list') {
+        setListField(fieldKey as 'include' | 'exclude');
+      } else if (type === 'scope' || type === 'boolean') {
+        stepField(fieldKey, 1);
+      } else if (type === 'viewport') {
+        if (currentOptions.viewport.preset !== 'custom') return;
+        setIsEditing(true);
+        setEditBuffer(`${currentOptions.viewport.width}x${currentOptions.viewport.height}`);
+      } else if (type === 'number' || type === 'text') {
+        setIsEditing(true);
+        setEditBuffer(String(currentOptions[fieldKey]));
       }
     }
   }, { isActive: isActive && !listField });
 
   if (listField) {
-    const field = FIELDS.find((f) => f.key === listField)!;
     return (
       <PatternListEditor
-        title={field.label}
+        title={FIELDS[listField].label}
         patterns={currentOptions[listField]}
         isActive={isActive}
         onClose={(patterns) => {
@@ -139,6 +184,23 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
       />
     );
   }
+
+  const rawValueText = (key: keyof CrawlOptions): string => {
+    const o = currentOptions;
+    switch (key) {
+      case 'renderJs': return renderJsLabel(o.renderJs);
+      case 'screenshots': return screenshotLabel(o.screenshots);
+      case 'viewport': return viewportLabel(o.viewport);
+      case 'crawlScope': return crawlScopeLabel(o.crawlScope);
+      case 'include':
+      case 'exclude': return `${o[key].length} pattern${o[key].length === 1 ? '' : 's'}`;
+      default:
+        return FIELDS[key].type === 'boolean' ? (o[key] ? 'Yes' : 'No') : displayOptionValue(o[key]);
+    }
+  };
+
+  // Every shown value is made terminal-safe: stored options may come from someone else's database.
+  const valueText = (key: keyof CrawlOptions): string => displayOptionValue(rawValueText(key));
 
   return (
     <Box 
@@ -169,59 +231,66 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
         </Box>
       )}
 
-      <Box flexDirection="column" gap={1}>
-        {FIELDS.map((field, index) => {
-          const isSelected = index === selectedIndex;
-          const isFieldEditing = isSelected && isEditing;
-          const value = currentOptions[field.key];
-          const locked = field.type === 'disabled' || !editable.includes(field.key);
-          
-          let displayValue = displayOptionValue(value);
-          if (field.type === 'boolean') {
-            displayValue = value ? 'Yes' : 'No';
-          }
-          if (field.type === 'list') {
-            const n = (value as string[]).length;
-            displayValue = `${n} pattern${n === 1 ? '' : 's'}`;
-          }
-          if (field.type === 'disabled') {
-              displayValue = 'No' + (field.suffix || '');
-          }
-          if (field.type === 'scope') {
-            displayValue = crawlScopeLabel(currentOptions.crawlScope);
-          }
+      <Box flexDirection="row">
+        <Box
+          width={SIDEBAR_WIDTH}
+          flexShrink={0}
+          flexDirection="column"
+          borderStyle="single"
+          borderColor="gray"
+          borderTop={false}
+          borderBottom={false}
+          borderLeft={false}
+        >
+          {OPTIONS_SECTIONS.map((s) => (
+            <Text key={s.id} color={s.id === section ? 'cyan' : undefined} bold={s.id === section}>
+              {s.id === section ? '▸ ' : '  '}{s.label}
+            </Text>
+          ))}
+        </Box>
 
-          return (
-            <Box key={field.key} flexDirection="row">
-              <Box width={2} justifyContent="flex-end" marginRight={1}>
-                {isSelected && <Text color="cyan">{'>'}</Text>}
-              </Box>
-              
-              <Box width={LABEL_WIDTH}>
-                <Text color={isSelected ? 'cyan' : undefined} bold={isSelected}>
-                  {field.key === 'userAgent' ? userAgentLabel(currentOptions) : field.label}:
-                </Text>
-              </Box>
+        <Box flexDirection="column" gap={1} marginLeft={1}>
+          {sectionKeys.map((key, index) => {
+            const isSelected = index === selectedIndex;
+            const isFieldEditing = isSelected && isEditing;
+            const isLocked = locked(key);
 
-              <Box>
-                {isFieldEditing ? (
-                  <Text backgroundColor="blue" color="white">
-                    {displayOptionValue(editBuffer)}_
+            return (
+              <Box key={key} flexDirection="row">
+                <Box width={2} justifyContent="flex-end" marginRight={1}>
+                  {isSelected && <Text color="cyan">{'>'}</Text>}
+                </Box>
+
+                <Box width={LABEL_WIDTH}>
+                  <Text color={isLocked ? 'gray' : isSelected ? 'cyan' : undefined} bold={isSelected} wrap="truncate-end">
+                    {key === 'userAgent' ? userAgentLabel(currentOptions) : FIELDS[key].label}:
                   </Text>
-                ) : (
-                  <Text color={locked ? 'gray' : 'white'}>
-                    {displayValue}
-                  </Text>
-                )}
+                </Box>
+
+                <Box flexShrink={1}>
+                  {isFieldEditing ? (
+                    <Text backgroundColor="blue" color="white">
+                      {displayOptionValue(editBuffer)}_
+                    </Text>
+                  ) : (
+                    <Text color={isLocked ? 'gray' : 'white'} wrap="truncate-end">
+                      {valueText(key)}
+                    </Text>
+                  )}
+                </Box>
               </Box>
-            </Box>
-          );
-        })}
+            );
+          })}
+          {section === 'browser' && currentOptions.renderJs && (
+            <Text color="gray">{BROWSER_MEMORY_NOTE}</Text>
+          )}
+          {error && <Text color="red">{error}</Text>}
+        </Box>
       </Box>
 
       <Box marginTop={2} borderStyle="single" borderColor="gray" paddingX={1}>
         <Text color="gray">
-          Up/Down: Navigate • Enter: Edit/Toggle • Left/Right: UA preset / scope • Escape: {mode === 'read-only' ? 'Close' : 'Close & Save'}
+          Tab/Shift+Tab: section • ↑↓: field • Enter: edit/toggle • ←/→: change value • Esc: {mode === 'read-only' ? 'Close' : 'Close & Save'}
         </Text>
       </Box>
     </Box>

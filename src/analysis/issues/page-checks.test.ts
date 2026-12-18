@@ -1,0 +1,205 @@
+import { describe, expect, it } from 'vitest';
+import { emptyDirectiveSet } from '../../crawler/robots-directives.js';
+import { NO_AUDIT_FIELDS } from '../../crawler/types.js';
+import { makeNewPage } from '../../test-support/pages.js';
+import { canonicalTarget } from './canonicals.js';
+import { ISSUE_BY_ID, runPageChecks } from './registry.js';
+import type { CheckPage } from './types.js';
+
+const p = (o: Partial<CheckPage> = {}): CheckPage => ({ ...makeNewPage('https://e.com/a'), ...o });
+const hit = (id: string, page: CheckPage): string | null | false => {
+    const h = runPageChecks(page).find((x) => x.issueId === id);
+    return h ? h.detail : false;
+};
+
+type Row = [string, Partial<CheckPage>, string | null | false];
+
+const SECURE_HEADERS = { hsts: true, csp: true, xContentTypeOptions: true, xFrameOptions: true, referrerPolicy: true };
+
+describe('response checks', () => {
+    it.each<Row>([
+        ['response-blocked-robots', { fetchStatus: 'blocked-robots', statusCode: null }, null],
+        ['response-blocked-robots', {}, false],
+        ['response-no-response', { fetchStatus: 'network-error', statusCode: null, errorMessage: 'ECONNRESET' }, 'ECONNRESET'],
+        ['response-no-response', { fetchStatus: 'render-error', statusCode: null, errorMessage: null }, null],
+        ['response-no-response', { fetchStatus: 'network-error', statusCode: null, errorMessage: 'x'.repeat(200) }, 'x'.repeat(120)],
+        ['response-no-response', {}, false],
+        ['response-3xx', { statusCode: 301, fetchStatus: 'redirect', redirectUrl: 'https://e.com/b' }, '301 → https://e.com/b'],
+        ['response-3xx', { statusCode: 304, fetchStatus: 'redirect', redirectUrl: null }, '304 → (no target)'],
+        ['response-3xx', { statusCode: 200 }, false],
+        ['response-4xx', { statusCode: 404, fetchStatus: 'http-error' }, '404'],
+        ['response-4xx', { statusCode: 500, fetchStatus: 'http-error' }, false],
+        ['response-5xx', { statusCode: 503, fetchStatus: 'http-error' }, '503'],
+        ['response-5xx', { statusCode: 404, fetchStatus: 'http-error' }, false],
+        ['response-5xx', { statusCode: null, fetchStatus: 'network-error' }, false],
+    ])('%s %j → %j', (id, o, expected) => {
+        expect(hit(id, p(o))).toBe(expected);
+    });
+});
+
+describe('canonical checks', () => {
+    it.each<Row>([
+        ['canonical-missing', { canonicals: [], canonicalHeader: null }, null],
+        ['canonical-missing', { canonicals: null }, false],
+        ['canonical-missing', { canonicals: [], canonicalHeader: 'https://e.com/a' }, false],
+        ['canonical-missing', { canonicals: [], fetchStatus: 'redirect', statusCode: 301 }, false],
+        ['canonical-self', { canonicals: ['/a'] }, null],
+        ['canonical-self', { canonicals: ['/b'] }, false],
+        ['canonical-canonicalised', { canonicals: ['/b'] }, 'https://e.com/b'],
+        ['canonical-canonicalised', { canonicals: ['/a'] }, false],
+        ['canonical-canonicalised', { canonicals: [], canonicalHeader: 'https://e.com/h' }, 'https://e.com/h'],
+        ['canonical-multiple-conflicting', { canonicals: ['/a', '/b'] }, '2 canonicals'],
+        ['canonical-multiple-conflicting', { canonicals: ['/a', 'https://e.com/a'] }, false],
+        ['canonical-multiple-conflicting', { canonicals: ['/a'], canonicalHeader: 'https://e.com/z' }, '2 canonicals'],
+        ['canonical-relative', { canonicals: ['/a'] }, '/a'],
+        ['canonical-relative', { canonicals: ['HTTPS://e.com/a'] }, false],
+        ['canonical-outside-head', { canonicalOutsideHead: true }, null],
+        ['canonical-outside-head', { canonicalOutsideHead: false }, false],
+        ['canonical-header', { canonicalHeader: 'https://e.com/a' }, 'https://e.com/a'],
+        ['canonical-header', { canonicalHeader: null }, false],
+        ['canonical-header-mismatch', { canonicals: ['/a'], canonicalHeader: 'https://e.com/z' }, 'https://e.com/z'],
+        ['canonical-header-mismatch', { canonicals: ['/a'], canonicalHeader: 'https://e.com/a' }, false],
+        ['canonical-header-mismatch', { canonicals: [], canonicalHeader: 'https://e.com/z' }, false],
+    ])('%s %j → %j', (id, o, expected) => {
+        expect(hit(id, p(o))).toBe(expected);
+    });
+
+    it('resolves the canonical target from the first HTML canonical, then the header, then the stored canonical', () => {
+        expect(canonicalTarget(p({ canonicals: ['/b', '/c'], canonicalHeader: 'https://e.com/h' }))).toBe('https://e.com/b');
+        expect(canonicalTarget(p({ canonicals: [], canonicalHeader: 'https://e.com/h' }))).toBe('https://e.com/h');
+        expect(canonicalTarget(p({ canonicals: null, canonical: '/old' }))).toBe('https://e.com/old');
+        expect(canonicalTarget(p({ canonicals: null, canonical: '' }))).toBeNull();
+        expect(canonicalTarget(p({ canonicals: ['mailto:x@e.com'] }))).toBeNull();
+    });
+});
+
+describe('directive checks', () => {
+    const all = (o: Partial<ReturnType<typeof emptyDirectiveSet>>) => ({ directives: { all: { ...emptyDirectiveSet(), ...o } } });
+    it.each<Row>([
+        ['directive-noindex', { directives: { all: { ...emptyDirectiveSet(), noindex: true } } }, null],
+        ['directive-noindex', { directives: { all: emptyDirectiveSet(), googlebot: { ...emptyDirectiveSet(), noindex: true } } }, false],
+        ['directive-noindex', { directives: null }, false],
+        ['directive-nofollow', all({ nofollow: true }), null],
+        ['directive-none', all({ none: true }), null],
+        ['directive-nosnippet', all({ nosnippet: true }), null],
+        ['directive-noarchive', all({ noarchive: true }), null],
+        ['directive-noimageindex', all({ noimageindex: true }), null],
+        ['directive-unavailable-after', all({ unavailableAfter: '2027-01-01' }), '2027-01-01'],
+        ['directive-unavailable-after', all({}), false],
+        ['directive-noindex-header-only', { indexabilityReasons: ['X-Robots-Tag noindex'] }, null],
+        ['directive-noindex-header-only', { indexabilityReasons: ['noindex meta tag', 'X-Robots-Tag noindex'] }, false],
+        ['directive-noindex-header-only', { indexabilityReasons: [] }, false],
+    ])('%s %j → %j', (id, o, expected) => {
+        expect(hit(id, p(o))).toBe(expected);
+    });
+});
+
+describe('URL checks', () => {
+    it.each<Row>([
+        ['url-uppercase', { url: 'https://e.com/Page' }, null],
+        ['url-uppercase', { url: 'https://E.COM/page' }, false],
+        ['url-uppercase', { url: 'https://e.com/About' }, null],
+        ['url-uppercase', { url: 'https://e.com/caf%C3%A9' }, false],
+        ['url-uppercase', { url: 'https://e.com/café' }, false],
+        ['url-uppercase', { url: 'https://e.com/a%2Fb' }, false],
+        ['url-uppercase', { url: 'https://e.com/a%2FB' }, null],
+        ['url-underscores', { url: 'https://e.com/a_b' }, null],
+        ['url-underscores', { url: 'https://e.com/a?x_y=1' }, false],
+        ['url-non-ascii', { url: 'https://e.com/caf%C3%A9' }, null],
+        ['url-non-ascii', { url: 'https://xn--caf-dma.com/' }, null],
+        ['url-non-ascii', { url: 'https://e.com/a%20b' }, false],
+        ['url-multiple-slashes', { url: 'https://e.com/a//b' }, null],
+        ['url-multiple-slashes', { url: 'https://e.com/a/b' }, false],
+        ['url-repetitive-path', { url: 'https://e.com/blog/x/Blog/' }, 'blog'],
+        ['url-repetitive-path', { url: 'https://e.com/a//b/' }, false],
+        ['url-parameters', { url: 'https://e.com/a?x=1' }, null],
+        ['url-parameters', { url: 'https://e.com/a' }, false],
+        ['url-spaces', { url: 'https://e.com/a%20b' }, null],
+        ['url-spaces', { url: 'https://e.com/a+b' }, null],
+        ['url-spaces', { url: 'https://e.com/a b' }, null],
+        ['url-spaces', { url: 'https://e.com/a?q=a%20b' }, false],
+        ['url-spaces', { url: 'https://e.com/a?q=a+b' }, false],
+        ['url-spaces', { url: 'https://e.com/a' }, false],
+        ['url-too-long', { url: 'https://e.com/' + 'a'.repeat(110) }, '124 chars'],
+        ['url-too-long', { url: 'https://e.com/' + 'a'.repeat(101) }, false],
+        ['url-internal-search', { url: 'https://e.com/?s=shoes' }, null],
+        ['url-internal-search', { url: 'https://e.com/Search/shoes' }, null],
+        ['url-internal-search', { url: 'https://e.com/searching' }, false],
+        ['url-uppercase', { url: 'not a url' }, false],
+        ['url-uppercase', { url: 'https://e.com/Page', fetchStatus: 'network-error', statusCode: null }, null],
+    ])('%s %j → %j', (id, o, expected) => {
+        expect(hit(id, p(o))).toBe(expected);
+    });
+});
+
+describe('security checks', () => {
+    it.each<Row>([
+        ['security-http-url', { url: 'http://e.com/' }, null],
+        ['security-http-url', { url: 'https://e.com/' }, false],
+        ['security-http-url', { url: 'http://e.com/', fetchStatus: 'redirect', statusCode: 301 }, false],
+        ['security-mixed-content', { mixedContent: { count: 3, urls: [] } }, '3 resources'],
+        ['security-mixed-content', { url: 'http://e.com/', mixedContent: { count: 3, urls: [] } }, false],
+        ['security-mixed-content', { mixedContent: { count: 0, urls: [] } }, false],
+        ['security-mixed-content', { mixedContent: { count: 1, urls: [] } }, '1 resource'],
+        ['security-form-on-http', { url: 'http://e.com/', insecureFormCount: 2 }, '2 forms'],
+        ['security-form-to-http', { url: 'http://e.com/', insecureFormCount: 2 }, false],
+        ['security-form-to-http', { insecureFormCount: 1 }, '1 form'],
+        ['security-unsafe-blank', { unsafeBlankCount: 4 }, '4 links'],
+        ['security-unsafe-blank', { unsafeBlankCount: 0 }, false],
+        ['security-unsafe-blank', { unsafeBlankCount: 1 }, '1 link'],
+        ['security-protocol-relative', { protocolRelativeCount: 5 }, '5 URLs'],
+        ['security-protocol-relative', { protocolRelativeCount: 1 }, '1 URL'],
+        ['security-missing-hsts', { security: { ...SECURE_HEADERS, hsts: false } }, null],
+        [
+            'security-missing-hsts',
+            { url: 'http://e.com/', security: { hsts: false, csp: true, xContentTypeOptions: true, xFrameOptions: true, referrerPolicy: true } },
+            false,
+        ],
+        ['security-missing-csp', { security: { ...SECURE_HEADERS, csp: false } }, null],
+        ['security-missing-csp', { security: SECURE_HEADERS }, false],
+        ['security-missing-x-content-type-options', { security: { ...SECURE_HEADERS, xContentTypeOptions: false } }, null],
+        ['security-missing-x-frame-options', { security: { ...SECURE_HEADERS, xFrameOptions: false } }, null],
+        ['security-missing-referrer-policy', { security: { ...SECURE_HEADERS, referrerPolicy: false } }, null],
+    ])('%s %j → %j', (id, o, expected) => {
+        expect(hit(id, p(o))).toBe(expected);
+    });
+});
+
+describe('depth check', () => {
+    it.each<Row>([
+        ['arch-depth', { crawlDepth: 6 }, 'depth 6'],
+        ['arch-depth', { crawlDepth: 5 }, false],
+        ['arch-depth', { crawlDepth: 6, fetchStatus: 'http-error', statusCode: 404 }, false],
+    ])('%s %j → %j', (id, o, expected) => {
+        expect(hit(id, p(o))).toBe(expected);
+    });
+});
+
+describe('old rows and analysis-scope definitions', () => {
+    it('raises no canonical, security or directive issue when the audit fields were not measured', () => {
+        const ids = runPageChecks(p({ ...NO_AUDIT_FIELDS, url: 'https://e.com/a' })).map((h) => h.issueId);
+        expect(ids.filter((id) => /^(canonical|security|directive)-/.test(id))).toEqual([]);
+    });
+
+    it('raises canonical-self from the legacy canonical column on old rows, and nothing that needs the new columns', () => {
+        const ids = runPageChecks(p({ ...NO_AUDIT_FIELDS, url: 'https://e.com/a', canonical: '/a' })).map((h) => h.issueId);
+        expect(ids.filter((id) => id.startsWith('canonical-'))).toEqual(['canonical-self']);
+    });
+
+    it.each([
+        ['response-redirect-chain', 'response', 'warning', 'medium'],
+        ['response-redirect-loop', 'response', 'issue', 'high'],
+        ['response-redirect-non-indexable', 'response', 'warning', 'medium'],
+        ['links-to-broken', 'links', 'issue', 'high'],
+        ['links-to-redirect', 'links', 'warning', 'low'],
+        ['canonical-target-non-indexable', 'canonicals', 'issue', 'high'],
+        ['canonical-chain', 'canonicals', 'warning', 'medium'],
+        ['canonical-unlinked', 'canonicals', 'warning', 'low'],
+        ['arch-single-inlink', 'architecture', 'opportunity', 'low'],
+        ['arch-orphan', 'architecture', 'warning', 'medium'],
+    ])('declares %s as an analysis-scope %s %s/%s', (id, category, type, priority) => {
+        const def = ISSUE_BY_ID.get(id);
+        expect(def).toMatchObject({ id, category, type, priority, scope: 'analysis' });
+        expect(def?.check).toBeUndefined();
+    });
+});

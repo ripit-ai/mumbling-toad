@@ -1,5 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase } from './db.js';
+import { removeSessionScreenshots } from './paths.js';
+import { ImageRepo } from './images.js';
+import { IssueRepo } from './issues.js';
 import { LinkRepo } from './links.js';
 import { PageRepo } from './pages.js';
 import { SessionRepo } from './sessions.js';
@@ -15,22 +18,30 @@ export class Store {
         readonly pages: PageRepo,
         readonly buffer: WriteBuffer,
         readonly links: LinkRepo,
+        readonly issues: IssueRepo,
+        readonly images: ImageRepo,
     ) {}
 
     static open(path: string): Store {
         const db = openDatabase(path);
         const urls = new UrlRepo(db);
         const buffer = new WriteBuffer(db, { onRollback: () => urls.clearCache() });
-        return new Store(path, db, new SessionRepo(db), urls, new PageRepo(db, urls), buffer, new LinkRepo(db, urls));
+        const issues = new IssueRepo(db, urls);
+        return new Store(
+            path, db, new SessionRepo(db), urls, new PageRepo(db, urls, issues), buffer, new LinkRepo(db, urls), issues,
+            new ImageRepo(db, urls),
+        );
     }
 
     /**
      * Delete a session and its data. Later code must delete sessions through this method (not
      * `sessions.delete` directly) so the url-id cache never holds ids of removed rows.
+     * Returns a warning to show when the rows were deleted but the screenshot folder couldn't be removed.
      */
-    deleteSession(id: number): void {
+    deleteSession(id: number): string | null {
         this.sessions.delete(id);
         this.urls.clearCache();
+        return removeSessionScreenshots(this.path, id);
     }
 
     /** Flushes and stops the buffer, then closes the database. */

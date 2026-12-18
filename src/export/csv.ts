@@ -1,6 +1,7 @@
 import { stringify } from 'csv-stringify/sync';
 import fs from 'fs';
 import type { PageData } from '../crawler/types.js';
+import { absoluteScreenshot } from '../storage/paths.js';
 
 /** Rows per write when streaming an export. */
 export const EXPORT_BATCH_SIZE = 5000;
@@ -12,15 +13,31 @@ export const CSV_COLUMNS: readonly string[] = [
   'responseTimeMs', 'contentType',
   'canonical', 'fetchStatus', 'crawlDepth',
   'redirectUrl', 'redirectType', 'outlinksCount',
-  'inlinksCount', 'uniqueInlinksCount',
+  'inlinksCount', 'uniqueInlinksCount', 'screenshot',
+  'h1Second', 'h2', 'titleCount', 'metaDescriptionCount', 'h1Count', 'h2Count', 'linkScore', 'issues',
 ];
 
-function toRecord(page: PageData): Record<string, unknown> {
-  return { ...page, indexabilityReasons: page.indexabilityReasons.join('; ') };
+function toRecord(page: PageData, dbPath: string, sessionId: number, issues: string[]): Record<string, unknown> {
+  return {
+    ...page,
+    indexabilityReasons: page.indexabilityReasons.join('; '),
+    screenshot: absoluteScreenshot(dbPath, sessionId, page) ?? '',
+    issues: issues.join(';'),
+  };
 }
 
-/** Write pages as CSV, consuming the iterable in batches of EXPORT_BATCH_SIZE rows. */
-export function exportToCsv(pages: Iterable<PageData>, outputPath: string): void {
+/**
+ * Write pages as CSV, consuming the iterable in batches of EXPORT_BATCH_SIZE rows. The database path
+ * and session id give each screenshot's absolute path; `issuesFor` gives each page's issue ids, written
+ * joined with `;`.
+ */
+export function exportToCsv(
+  pages: Iterable<PageData>,
+  outputPath: string,
+  dbPath: string,
+  sessionId: number,
+  issuesFor: (url: string) => string[] = () => [],
+): void {
   const columns = [...CSV_COLUMNS];
   const fd = fs.openSync(outputPath, 'w');
   try {
@@ -33,7 +50,7 @@ export function exportToCsv(pages: Iterable<PageData>, outputPath: string): void
       batch = [];
     };
     for (const page of pages) {
-      batch.push(toRecord(page));
+      batch.push(toRecord(page, dbPath, sessionId, issuesFor(page.url)));
       if (batch.length >= EXPORT_BATCH_SIZE) write();
     }
     write();
