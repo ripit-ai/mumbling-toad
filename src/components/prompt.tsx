@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Box, Text, useInput, useStdout } from 'ink';
+import { Box, Text, useInput } from 'ink';
+import { useTerminalSize } from '../hooks/use-terminal-size.js';
 import { validateUrl, normalizeUrl } from '../utils.js';
 import { gradientColor, splashLines, WORDMARK } from './splash.js';
 
@@ -55,10 +56,10 @@ interface PromptProps {
 export const Prompt: React.FC<PromptProps> = ({ onSubmit, onOpenOptions, onOpenSessions, onQuit, initialValue = '', isActive = true, onValueChange }) => {
   const [value, setValue] = useState(initialValue);
   const [error, setError] = useState<string | null>(null);
-  const { stdout } = useStdout();
+  const terminal = useTerminalSize();
   
-  const termHeight = stdout?.rows || 24;
-  const termWidth = stdout?.columns || 80;
+  const termHeight = terminal.rows || 24;
+  const termWidth = terminal.columns || 80;
   // The splash needs about 15 rows above the prompt box and 56 columns.
   const showSplash = termHeight >= 28 && termWidth >= 60;
 

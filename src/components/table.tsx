@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useImperativeHandle, useRef, forwardRef } from 'react';
-import { Box, Text, useInput, useStdout } from 'ink';
+import { Box, Text, useInput } from 'ink';
+import { useTerminalSize } from '../hooks/use-terminal-size.js';
 import type { PageData } from '../crawler/types.js';
 import { COLUMN_DEFINITIONS } from '../constants.js';
 import { computeScrollbar } from '../scrollbar.js';
@@ -40,14 +41,14 @@ export interface TableHandle {
 }
 
 export const Table = forwardRef<TableHandle, TableProps>(({ total, getRows, dataVersion, isFocused, width, availableHeight, onSelect, header, followAllowed = true }, ref) => {
-  const { stdout } = useStdout();
+  const terminal = useTerminalSize();
   const [selectedRowIndex, setSelectedRowIndex] = useState(0);
   const [columnOffset, setColumnOffset] = useState(0);
   const [scrollOffset, setScrollOffset] = useState(0);
   const [followWanted, setFollowWanted] = useState(true);
   const autoFollow = followWanted && followAllowed;
 
-  const TABLE_HEIGHT = availableHeight !== undefined ? availableHeight : (stdout ? stdout.rows - 6 : 20);
+  const TABLE_HEIGHT = availableHeight !== undefined ? availableHeight : (terminal.rows !== undefined ? terminal.rows - 6 : 20);
   const VISIBLE_ROWS = Math.max(1, TABLE_HEIGHT - 5);
   const TABLE_WIDTH = width;
   const SCROLLBAR_WIDTH = 1;

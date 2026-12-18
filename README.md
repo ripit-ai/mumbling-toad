@@ -423,7 +423,7 @@ src/
 ├── export/               CSV, JSON, issue, broken link, redirect and Markdown writers
 ├── sessions/             Session lifecycle (create, resume, restart), launch plan, list formatting
 ├── storage/              SQLite store: schema, sessions, pages, queue, write buffer
-├── hooks/use-mouse.ts    Mouse event subscription
+├── hooks/                Mouse events, terminal size (re-renders on resize)
 ├── mouse-parser.ts       SGR mouse escape sequence parser
 ├── console-capture.ts    Captures console.* output for the console panel
 ├── debug-logger.ts       --debug log file writer

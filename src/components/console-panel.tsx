@@ -1,5 +1,6 @@
 import React from "react";
-import { Box, Text, useStdout } from "ink";
+import { Box, Text } from "ink";
+import { useTerminalSize } from "../hooks/use-terminal-size.js";
 import type { ConsoleMessage } from "../console-capture.js";
 import { sanitizeForTerminal } from "../utils.js";
 
@@ -47,13 +48,13 @@ export const ConsolePanel: React.FC<ConsolePanelProps> = ({
   visible,
   maxHeight = DEFAULT_MAX_HEIGHT,
 }) => {
-  const { stdout } = useStdout();
+  const terminal = useTerminalSize();
 
   if (!visible) {
     return null;
   }
 
-  const terminalWidth = stdout?.columns || 120;
+  const terminalWidth = terminal.columns || 120;
   const contentHeight = Math.max(1, maxHeight);
   const messageWindow = messages.slice(-contentHeight);
   const headerPadding = MESSAGE_PADDING * 2;

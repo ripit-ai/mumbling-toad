@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Box, useApp, useInput, useStdout, Text as InkText } from 'ink';
+import { Box, useApp, useInput, Text as InkText } from 'ink';
+import { useTerminalSize } from './hooks/use-terminal-size.js';
 import { Prompt } from './components/prompt.js';
 import { Sidebar, type SidebarHandle } from './components/sidebar.js';
 import { StatusBar, getHintsText, pauseToggleRefusal } from './components/status-bar.js';
@@ -140,7 +141,7 @@ function initialFromLaunch(store: Store, launch: LaunchPlan) {
 
 export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
   const { exit } = useApp();
-  const { stdout } = useStdout();
+  const terminal = useTerminalSize();
   const [initial] = useState(() => initialFromLaunch(store, launch));
   // Sessions created in the app are crawled from their start URL; launched sessions continue.
   const [startMode, setStartMode] = useState<'new' | 'resume'>(launch.kind === 'new' ? 'new' : 'resume');
@@ -184,7 +185,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
    const tableRef = useRef<TableHandle | null>(null);
    const sidebarRef = useRef<SidebarHandle | null>(null);
 
-  const termWidth = stdout?.columns || 120;
+  const termWidth = terminal.columns || 120;
   const MIN_WIDTH = 100;
 
   const CONSOLE_PANEL_HEIGHT = 11;
@@ -192,17 +193,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
   const TAB_LINE_HEIGHT = 1;
   const SEARCH_BOX_HEIGHT = 1;
   const tableAvailableHeight =
-    (stdout?.rows || 24) - STATUS_BAR_HEIGHT - TAB_LINE_HEIGHT - (searchOpen ? SEARCH_BOX_HEIGHT : 0);
-
-  if (termWidth < MIN_WIDTH && state !== 'prompting' && state !== 'preparing') {
-    return (
-      <Box padding={2}>
-        <InkText color="yellow">
-          Terminal too narrow ({termWidth} columns). Please resize to at least {MIN_WIDTH} columns.
-        </InkText>
-      </Box>
-    );
-  }
+    (terminal.rows || 24) - STATUS_BAR_HEIGHT - TAB_LINE_HEIGHT - (searchOpen ? SEARCH_BOX_HEIGHT : 0);
 
   // Engine callbacks
   const onPagesWritten = (total: number) => {
@@ -629,7 +620,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     if (state !== 'crawling' || textInputOpen) return;
 
     if (event.type === 'press') {
-      const statusBarY = (stdout?.rows || 24) - 2;
+      const statusBarY = (terminal.rows || 24) - 2;
       if (event.y >= statusBarY) {
         const hintsText = getHintsText(isPaused);
 
@@ -753,6 +744,17 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     setState('crawling');
   };
 
+  // After every hook: an early return above one would change the hook count when the width crosses MIN_WIDTH.
+  if (termWidth < MIN_WIDTH && state !== 'prompting' && state !== 'preparing') {
+    return (
+      <Box padding={2}>
+        <InkText color="yellow">
+          Terminal too narrow ({termWidth} columns). Please resize to at least {MIN_WIDTH} columns.
+        </InkText>
+      </Box>
+    );
+  }
+
   if (state === 'preparing' && pending) {
     const session = store.sessions.get(pending.id);
     return (
@@ -829,12 +831,12 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
         store={store}
         sessionId={sessionId}
         onOpen={setDetailPage}
-        height={stdout?.rows || 24}
+        height={terminal.rows || 24}
       />
     );
   }
 
-  const termHeight = stdout?.rows || 24;
+  const termHeight = terminal.rows || 24;
   const tableWidth = statsVisible ? Math.floor(termWidth * 0.7) : termWidth;
 
   return (
@@ -919,7 +921,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
       )}
 
        {consoleOpen && (
-         <Box position="absolute" marginTop={(stdout?.rows || 24) - CONSOLE_PANEL_HEIGHT - STATUS_BAR_HEIGHT} width="100%">
+         <Box position="absolute" marginTop={(terminal.rows || 24) - CONSOLE_PANEL_HEIGHT - STATUS_BAR_HEIGHT} width="100%">
            <ConsolePanel messages={consoleMessages} visible={true} />
          </Box>
        )}

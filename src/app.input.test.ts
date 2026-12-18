@@ -319,3 +319,104 @@ describe('App exports', () => {
         }
     });
 });
+
+describe('App terminal resize', () => {
+    let store: Store;
+    beforeEach(() => {
+        vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+        store = Store.open(':memory:');
+    });
+    afterEach(() => {
+        vi.restoreAllMocks();
+        store.close();
+    });
+
+    // eslint-disable-next-line no-control-regex -- strips ANSI escapes to measure a line's visible width
+    const visibleWidth = (line: string) => line.replace(/\u001b\[[0-9;?]*[a-zA-Z]/g, '').length;
+
+    /**
+     * Every view, reached without a crawl running (so nothing else re-renders the app): how to get there,
+     * whether it fills the terminal's height, and whether it shows the too-narrow notice below 100 columns.
+     */
+    const VIEWS: { name: string; kind: 'open' | 'resume'; keys: string[]; fills: boolean; narrowNotice: boolean }[] = [
+        { name: 'Pages', kind: 'open', keys: [], fills: true, narrowNotice: true },
+        { name: 'Issues', kind: 'open', keys: ['2'], fills: true, narrowNotice: true },
+        { name: 'page detail', kind: 'open', keys: ['\r'], fills: true, narrowNotice: true },
+        { name: 'console', kind: 'open', keys: ['c'], fills: true, narrowNotice: true },
+        { name: 'filter menu', kind: 'open', keys: ['F'], fills: true, narrowNotice: true },
+        { name: 'export menu', kind: 'open', keys: ['E'], fills: true, narrowNotice: true },
+        { name: 'search box', kind: 'open', keys: ['/'], fills: true, narrowNotice: true },
+        { name: 'read-only Options', kind: 'open', keys: ['o'], fills: false, narrowNotice: true },
+        { name: 'URL prompt', kind: 'open', keys: ['q'], fills: false, narrowNotice: false },
+        { name: 'sessions screen', kind: 'open', keys: ['q', '\u0013'], fills: false, narrowNotice: false },
+        { name: 'prompt Options', kind: 'open', keys: ['q', '\u000f'], fills: false, narrowNotice: false },
+        { name: 'runtime-only Options (resume)', kind: 'resume', keys: [], fills: false, narrowNotice: false },
+    ];
+
+    it.each(VIEWS)('re-renders the $name view for the new size when no crawl is running', async (view) => {
+        const id = makeSession(store);
+        seedPages(store, id, 40);
+        // More sessions than fit, so the sessions screen's list depends on the height.
+        for (let i = 0; i < 30; i++) makeSession(store);
+        const stdout = new FakeStdout();
+        const stdin = new FakeStdin();
+        const app = render(React.createElement(App, { store, launch: { kind: view.kind, id } }), {
+            stdout: stdout as unknown as NodeJS.WriteStream,
+            stdin: stdin as unknown as NodeJS.ReadStream,
+            debug: true,
+            exitOnCtrlC: false,
+            patchConsole: false,
+        });
+        const lines = () => stdout.lastFrame.split('\n');
+        // Ink redraws the old tree at the new size first; the app's own re-render follows. Wait for it rather
+        // than for a fixed time, which a loaded machine can outlast.
+        const resize = (columns: number, rows: number) => {
+            stdout.columns = columns;
+            stdout.rows = rows;
+            stdout.emit('resize');
+        };
+        const settle = (check: () => void) => vi.waitFor(check, { timeout: 2000, interval: 20 });
+        /** Wait until no frame has been written for a few polls (a view may take a second render, e.g. the table's scroll). */
+        const stable = async () => {
+            let last = stdout.lastFrame;
+            for (let same = 0, polls = 0; same < 3 && polls < 100; polls++) {
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                if (stdout.lastFrame === last) same++;
+                else [last, same] = [stdout.lastFrame, 0];
+            }
+        };
+        const expectFits = (columns: number, rows: number) => {
+            expect(lines().length).toBeLessThanOrEqual(rows);
+            if (view.fills) expect(lines()).toHaveLength(rows);
+            expect(Math.max(...lines().map(visibleWidth))).toBeLessThanOrEqual(columns);
+        };
+        try {
+            await tick();
+            for (const key of view.keys) {
+                stdin.write(key);
+                await tick();
+            }
+            const before = stdout.lastFrame;
+            resize(160, 50);
+            await settle(() => {
+                expect(stdout.lastFrame).not.toBe(before);
+                expectFits(160, 50);
+            });
+            resize(120, 20);
+            await settle(() => expectFits(120, 20));
+            if (view.narrowNotice) {
+                // Pages/Second is measured against the clock, so it moves between any two frames.
+                const frame = () => stdout.lastFrame.replace(/Pages\/Second:\s+[\d.]+/, 'Pages/Second: #');
+                await stable();
+                const shown = frame();
+                resize(80, 20);
+                await settle(() => expect(stdout.lastFrame).toContain('Terminal too narrow (80 columns)'));
+                // Widening again comes back to the same view, its state kept.
+                resize(120, 20);
+                await settle(() => expect(frame()).toBe(shown));
+            }
+        } finally {
+            app.unmount();
+        }
+    });
+});
