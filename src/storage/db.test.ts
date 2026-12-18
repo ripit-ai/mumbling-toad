@@ -8,9 +8,9 @@ import { Store } from './store.js';
 import { tmpDir, tmpFile } from './test-helpers.js';
 
 describe('openDatabase', () => {
-    it('creates schema at version 4 with WAL', () => {
+    it('creates schema at the current version with WAL', () => {
         const db = openDatabase(tmpFile());
-        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: MIGRATIONS.length });
         expect(db.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' });
         expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1 });
         const tables = db
@@ -41,7 +41,7 @@ describe('openDatabase', () => {
 
     it('supports in-memory databases', () => {
         const db = openDatabase(':memory:');
-        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: MIGRATIONS.length });
         db.close();
     });
 
@@ -133,7 +133,7 @@ describe('openDatabase', () => {
         raw.exec('PRAGMA user_version = 1');
         raw.close();
         const db = openDatabase(p);
-        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: MIGRATIONS.length });
         expect(db.prepare('PRAGMA application_id').get()).toEqual({ application_id: APPLICATION_ID });
         db.close();
     });
@@ -158,11 +158,29 @@ describe('openDatabase', () => {
         raw.exec(`INSERT INTO pages (session_id, url_id, seq, fetch_status) VALUES (1, 1, 1, 'ok')`);
         raw.close();
         const db = openDatabase(p);
-        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: MIGRATIONS.length });
         expect(db.prepare('SELECT fetch_status, screenshot_path FROM pages').get()).toEqual({
             fetch_status: 'ok',
             screenshot_path: null,
         });
+        db.close();
+    });
+
+    it('upgrades a version 4 database to 5: image tables, and existing queue rows are not resources', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        for (const m of MIGRATIONS.slice(0, 4)) raw.exec(m);
+        raw.exec('PRAGMA user_version = 4');
+        raw.exec(`INSERT INTO sessions (id, start_url, options_json, status, created_at, updated_at)
+                  VALUES (1, 'https://a.test/', '{}', 'stopped', 0, 0)`);
+        raw.exec(`INSERT INTO queue (session_id, id, unique_key, url, request_json, state, order_key)
+                  VALUES (1, 1, 'https://a.test/', 'https://a.test/', '{}', 'pending', 1)`);
+        raw.close();
+        const db = openDatabase(p);
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 5 });
+        expect(db.prepare('SELECT is_resource FROM queue').get()).toEqual({ is_resource: 0 });
+        expect(db.prepare('SELECT COUNT(*) AS n FROM images').get()).toEqual({ n: 0 });
+        expect(db.prepare('SELECT COUNT(*) AS n FROM page_images').get()).toEqual({ n: 0 });
         db.close();
     });
 
@@ -181,7 +199,7 @@ describe('openDatabase', () => {
         );
         raw.close();
         const db = openDatabase(p);
-        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 4 });
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: MIGRATIONS.length });
         expect(db.prepare('SELECT order_key FROM queue').get()).toEqual({ order_key: 7 });
         db.close();
     });

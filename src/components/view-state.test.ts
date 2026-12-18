@@ -40,12 +40,13 @@ describe('view state', () => {
         expect(canFollow({ sort: 'seq', dir: 'desc' })).toBe(false);
     });
     it('clears search, quick filters and issue but keeps the sort', () => {
-        expect(clearFilters({ search: 'a', statusClass: '5xx', indexable: true, html: false, issueId: 'x', sort: 'title', dir: 'desc' }))
+        expect(clearFilters({ search: 'a', statusClass: '5xx', indexable: true, html: false, issueId: 'x', imageUrl: 'u', sort: 'title', dir: 'desc' }))
             .toEqual({ sort: 'title', dir: 'desc' });
     });
     it('describes the filter chain and sort', () => {
         expect(filterChain({ statusClass: '4xx', indexable: true, search: 'blog', issueId: 'response-4xx' }, () => '4xx client error'))
             .toEqual(['4xx', 'Indexable', '"blog"', '4xx client error']);
+        expect(filterChain({ imageUrl: 'https://e.com/a.png' }, (id) => id)).toEqual(['Image https://e.com/a.png']);
         expect(sortLabel({ sort: 'title', dir: 'desc' })).toBe('Title ↓');
         expect(sortLabel({})).toBeNull();
     });
@@ -54,7 +55,8 @@ describe('view state', () => {
         expect(editLine('ab', '', { backspace: true })).toBe('a');
         expect(editLine('ab', '\u001b[A', {})).toBe('ab'); // control input ignored
         expect(viewForKey('2')).toBe('issues');
-        expect(viewForKey('3')).toBeNull();
+        expect(viewForKey('3')).toBe('images');
+        expect(viewForKey('4')).toBeNull();
     });
     it('lists the quick filters in spec order and sorts over every column, linkScore included', () => {
         expect(QUICK_FILTERS.map((f) => f.label)).toEqual(
@@ -69,6 +71,7 @@ describe('view state', () => {
         expect(EXPORT_CHOICES.map((c) => c.label)).toEqual([
             'Full pages CSV + JSON',
             'All issues CSV',
+            'Images CSV',
             'Broken links CSV',
             'Redirect chains CSV',
             'Issues summary (Markdown)',

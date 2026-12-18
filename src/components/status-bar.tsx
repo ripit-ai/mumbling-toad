@@ -55,7 +55,7 @@ export function getHintsText(isPaused: boolean, crawling = true): string {
   const pauseHint = !crawling ? 'a Analyze' : isPaused ? 'p Resume' : 'p Pause';
   // Keep this short: with the console badge it must fit in a 100-column terminal.
   // `s`, `o`, `←→` and Tab still work (see the README); they gave way to the view keys.
-  return `/ Search  F Filter  S Sort  1/2 View  ${pauseHint}  c Console  e Export  E Exports  q Back`;
+  return `/ Search  F Filter  S Sort  1/2/3 View  ${pauseHint}  c Console  e Export  E Exports  q Back`;
 }
 
 /**

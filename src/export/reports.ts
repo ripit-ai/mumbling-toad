@@ -3,6 +3,7 @@ import fs from 'fs';
 import type { RedirectChain } from '../analysis/redirect-chains.js';
 import { CATEGORY_LABELS, compareIssues, ISSUE_BY_ID } from '../analysis/issues/registry.js';
 import type { IssueCategory, IssueDef } from '../analysis/issues/types.js';
+import type { ImageRow } from '../storage/images.js';
 import { EXPORT_BATCH_SIZE } from './csv.js';
 
 /**
@@ -40,6 +41,13 @@ export function writeIssuesCsv(
     const def = ISSUE_BY_ID.get(r.issueId);
     return [r.issueId, def?.type ?? '', def?.priority ?? '', def?.category ?? '', def?.title ?? '', r.url, r.detail ?? ''];
   });
+}
+
+/** One row per image URL: its fetched response (blank when never fetched) and how pages use it. */
+export function writeImagesCsv(rows: Iterable<ImageRow>, path: string): void {
+  writeCsv(rows, path, ['url', 'status', 'content_type', 'size_bytes', 'redirect_url', 'pages', 'no_alt', 'alt'], (r) => [
+    r.url, r.statusCode ?? '', r.contentType, r.sizeBytes ?? '', r.redirectUrl ?? '', r.pages, r.noAlt, r.alt ?? '',
+  ]);
 }
 
 /** Internal links to 4xx/5xx pages. */

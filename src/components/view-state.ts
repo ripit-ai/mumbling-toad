@@ -1,8 +1,8 @@
 import { COLUMN_DEFINITIONS } from '../constants.js';
 import { isDefaultQuery, type PageQuery, type SortKey, type StatusClass } from '../storage/page-query.js';
 
-/** The app's top-level views: `1` Pages, `2` Issues. */
-export type View = 'pages' | 'issues';
+/** The app's top-level views: `1` Pages, `2` Issues, `3` Images. */
+export type View = 'pages' | 'issues' | 'images';
 
 export type QuickFilter =
     | 'all' | '2xx' | '3xx' | '4xx' | '5xx' | 'no-response' | 'indexable' | 'non-indexable' | 'html' | 'non-html';
@@ -21,12 +21,13 @@ export const QUICK_FILTERS: readonly { id: QuickFilter; label: string }[] = [
     { id: 'non-html', label: 'Non-HTML' },
 ];
 
-export type ExportChoice = 'pages' | 'issues' | 'broken-links' | 'redirects' | 'issues-summary';
+export type ExportChoice = 'pages' | 'issues' | 'images' | 'broken-links' | 'redirects' | 'issues-summary';
 
 /** The `E` menu. */
 export const EXPORT_CHOICES: readonly { id: ExportChoice; label: string }[] = [
     { id: 'pages', label: 'Full pages CSV + JSON' },
     { id: 'issues', label: 'All issues CSV' },
+    { id: 'images', label: 'Images CSV' },
     { id: 'broken-links', label: 'Broken links CSV' },
     { id: 'redirects', label: 'Redirect chains CSV' },
     { id: 'issues-summary', label: 'Issues summary (Markdown)' },
@@ -77,9 +78,9 @@ export function nextSort(q: PageQuery, keys: readonly SortKey[] = SORT_KEYS): Pa
     return i + 1 < keys.length ? { ...base, sort: keys[i + 1], dir: 'asc' } : base;
 }
 
-/** `x`: clears the search, the quick filters and the issue filter; keeps the sort. */
+/** `x`: clears the search, the quick filters, and the issue and image filters; keeps the sort. */
 export function clearFilters(q: PageQuery): PageQuery {
-    return omit(q, 'search', 'statusClass', 'indexable', 'html', 'issueId');
+    return omit(q, 'search', 'statusClass', 'indexable', 'html', 'issueId', 'imageUrl');
 }
 
 /** Follow only makes sense when new rows land at the end: ascending crawl order (filters are fine). */
@@ -87,7 +88,7 @@ export function canFollow(q: PageQuery): boolean {
     return (q.sort === undefined || q.sort === 'seq') && q.dir !== 'desc';
 }
 
-/** The active filters, for the tab line: status, indexability, HTML, search, issue. Not sanitized. */
+/** The active filters, for the tab line: status, indexability, HTML, search, issue, image. Not sanitized. */
 export function filterChain(q: PageQuery, issueTitle: (id: string) => string): string[] {
     const chain: string[] = [];
     if (q.statusClass !== undefined) chain.push(STATUS_LABELS[q.statusClass]);
@@ -95,6 +96,7 @@ export function filterChain(q: PageQuery, issueTitle: (id: string) => string): s
     if (q.html !== undefined) chain.push(q.html ? 'HTML' : 'Non-HTML');
     if (q.search !== undefined && q.search.trim() !== '') chain.push(`"${q.search}"`);
     if (q.issueId !== undefined) chain.push(issueTitle(q.issueId));
+    if (q.imageUrl !== undefined) chain.push(`Image ${q.imageUrl}`);
     return chain;
 }
 
@@ -106,9 +108,9 @@ export function sortLabel(q: PageQuery): string | null {
     return `${label} ${arrow}`;
 }
 
-/** `1` → Pages, `2` → Issues. */
+/** `1` → Pages, `2` → Issues, `3` → Images. */
 export function viewForKey(input: string): View | null {
-    return input === '1' ? 'pages' : input === '2' ? 'issues' : null;
+    return input === '1' ? 'pages' : input === '2' ? 'issues' : input === '3' ? 'images' : null;
 }
 
 /** One keystroke in a one-line text input: backspace/delete drop the last character; control input is ignored. */

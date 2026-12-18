@@ -1,5 +1,5 @@
 import type { Analysis } from './index.js';
-import { architectureHits, canonicalHits, duplicateHits, linkHits, redirectHits } from './issues/cross-page.js';
+import { architectureHits, canonicalHits, duplicateHits, imageHits, linkHits, redirectHits } from './issues/cross-page.js';
 import { ISSUE_BY_ID, runPageChecks } from './issues/registry.js';
 import type { AnalysisHit } from './issues/types.js';
 import type { Store } from '../storage/store.js';
@@ -14,7 +14,7 @@ const PAGES_DONE = 50;
 const PRODUCERS_DONE = 90;
 
 /** The cross-page producers, in the order they run. */
-const PRODUCERS = [duplicateHits, linkHits, redirectHits, canonicalHits, architectureHits];
+const PRODUCERS = [duplicateHits, linkHits, imageHits, redirectHits, canonicalHits, architectureHits];
 
 /**
  * Throw if a hit is not of an analysis-scope issue: `replaceAnalysis` inserts with OR REPLACE, so a

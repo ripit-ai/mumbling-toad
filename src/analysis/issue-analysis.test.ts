@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NO_AUDIT_FIELDS, type NewPage } from '../crawler/types.js';
+import { NO_AUDIT_FIELDS, type FetchStatus, type NewPage } from '../crawler/types.js';
+import type { ImageInput } from '../storage/images.js';
 import type { LinkInput } from '../storage/links.js';
 import { Store } from '../storage/store.js';
 import { tmpFile } from '../storage/test-helpers.js';
@@ -93,6 +94,49 @@ describe('issues analysis', () => {
         expect(issuesOf('/a')).toMatchObject({ 'description-duplicate': '3 pages', 'h1-duplicate': '2 pages', 'h2-duplicate': '2 pages' });
         expect(issuesOf('/c')).toMatchObject({ 'description-duplicate': '3 pages' });
         expect(issuesOf('/c')).not.toHaveProperty('h2-duplicate');
+    });
+
+    it('flags pages by the images they show: alt text, dimensions, broken and heavy images', async () => {
+        page('/');
+        page('/clean');
+        page('/none');
+        const img = (url: string, over: Partial<ImageInput> = {}): ImageInput => ({
+            url: u(url), alt: 'A picture', hasWidth: true, hasHeight: true, position: 0, ...over,
+        });
+        const fetched = (url: string, statusCode: number | null, sizeBytes: number | null, fetchStatus: FetchStatus = 'non-html') =>
+            store.images.upsertResource(sid, {
+                url: u(url), statusCode, fetchStatus, errorMessage: null, contentType: 'image/png', sizeBytes,
+                responseTimeMs: 1, redirectUrl: null, crawledAt: 1,
+            });
+        store.images.replaceForPage(sid, u('/'), [
+            img('/no-alt.png', { alt: null }),
+            img('/no-alt2.png', { alt: null }),
+            img('/empty.png', { alt: '' }),
+            img('/long.png', { alt: 'x'.repeat(101) }),
+            img('/nodims.png', { hasHeight: false }),
+            img('/404.png'),
+            img('/gone.png'),
+            img('/heavy.png'),
+            img('/redirect.png'),
+        ]);
+        store.images.replaceForPage(sid, u('/clean'), [img('/ok.png'), img('/limit.png', { alt: 'x'.repeat(100) })]);
+        fetched('/404.png', 404, 10, 'http-error');
+        fetched('/gone.png', null, null, 'network-error');
+        fetched('/heavy.png', 200, 100 * 1024 + 1);
+        fetched('/ok.png', 200, 100 * 1024);
+        fetched('/redirect.png', 301, null, 'redirect');
+        await run();
+        expect(issuesOf('/')).toMatchObject({
+            'images-missing-alt': '2 images',
+            'images-empty-alt': '1 image',
+            'images-long-alt': '1 image',
+            'images-missing-size-attributes': '1 image',
+            'images-broken': '2 images',
+            'images-over-100kb': '1 image',
+        });
+        for (const path of ['/clean', '/none']) {
+            expect(Object.keys(issuesOf(path)).filter((id) => id.startsWith('images-'))).toEqual([]);
+        }
     });
 
     it('flags source pages linking to broken and redirecting URLs', async () => {

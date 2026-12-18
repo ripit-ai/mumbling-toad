@@ -2,7 +2,7 @@ import fs from 'fs';
 import { iterateChains } from '../analysis/redirect-chains.js';
 import { exportToCsv, CSV_COLUMNS, EXPORT_BATCH_SIZE } from './csv.js';
 import { exportToJson } from './json.js';
-import { renderIssuesMarkdown, writeBrokenLinksCsv, writeIssuesCsv, writeRedirectsCsv } from './reports.js';
+import { renderIssuesMarkdown, writeBrokenLinksCsv, writeImagesCsv, writeIssuesCsv, writeRedirectsCsv } from './reports.js';
 import { rebuildStats } from '../storage/stats.js';
 import type { PageQuery } from '../storage/page-query.js';
 import type { Store } from '../storage/store.js';
@@ -88,6 +88,14 @@ export function exportIssues(store: Store, sessionId: number, domain: string, ou
   flushedSession(store, sessionId);
   const path = `${outDir}/${exportBaseName(domain)}-issues.csv`;
   writeIssuesCsv(store.issues.iterateAll(sessionId, EXPORT_BATCH_SIZE), path);
+  return path;
+}
+
+/** Every image URL of the session, to `<base>-images.csv`. */
+export function exportImages(store: Store, sessionId: number, domain: string, outDir: string = process.cwd()): string {
+  flushedSession(store, sessionId);
+  const path = `${outDir}/${exportBaseName(domain)}-images.csv`;
+  writeImagesCsv(store.images.iterate(sessionId, EXPORT_BATCH_SIZE), path);
   return path;
 }
 

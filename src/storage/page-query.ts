@@ -13,6 +13,8 @@ export interface PageQuery {
     indexable?: boolean;
     html?: boolean;
     issueId?: string;
+    /** Only pages that show this image (an <img> of it). */
+    imageUrl?: string;
     sort?: SortKey;
     dir?: 'asc' | 'desc';
 }
@@ -67,7 +69,8 @@ export function hasFilters(q: PageQuery): boolean {
         q.statusClass !== undefined ||
         q.indexable !== undefined ||
         q.html !== undefined ||
-        q.issueId !== undefined
+        q.issueId !== undefined ||
+        q.imageUrl !== undefined
     );
 }
 
@@ -107,6 +110,13 @@ export function buildWhere(sessionId: number, q: PageQuery): { sql: string; para
             'p.url_id IN (SELECT url_id FROM page_issues INDEXED BY page_issues_session_issue WHERE session_id = ? AND issue_id = ?)',
         );
         params.push(sessionId, q.issueId);
+    }
+    if (q.imageUrl !== undefined) {
+        parts.push(
+            `p.url_id IN (SELECT page_url_id FROM page_images INDEXED BY page_images_session_image
+                          WHERE session_id = ? AND image_url_id = (SELECT id FROM urls WHERE session_id = ? AND url = ?))`,
+        );
+        params.push(sessionId, sessionId, q.imageUrl);
     }
     return { sql: parts.join(' AND '), params };
 }

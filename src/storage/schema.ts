@@ -158,6 +158,39 @@ CREATE TABLE page_issues (
 );
 CREATE INDEX page_issues_session_issue ON page_issues (session_id, issue_id);
 `,
+    // Version 5: images. `page_images` holds each <img> of a fetched page (alt NULL: no alt attribute);
+    // `images` holds fetched image responses, which are not pages. Queue rows for resources (images) are
+    // served after the page budget is spent, through the partial index.
+    `
+CREATE TABLE images (
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    url_id INTEGER NOT NULL,
+    status_code INTEGER,
+    fetch_status TEXT NOT NULL,
+    error_message TEXT,
+    content_type TEXT,
+    size_bytes INTEGER,
+    response_time_ms INTEGER,
+    redirect_url_id INTEGER,
+    crawled_at INTEGER,
+    PRIMARY KEY (session_id, url_id)
+);
+
+CREATE TABLE page_images (
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    page_url_id INTEGER NOT NULL,
+    image_url_id INTEGER NOT NULL,
+    alt TEXT,
+    has_width INTEGER NOT NULL,
+    has_height INTEGER NOT NULL,
+    position INTEGER NOT NULL
+);
+CREATE INDEX page_images_session_page ON page_images (session_id, page_url_id);
+CREATE INDEX page_images_session_image ON page_images (session_id, image_url_id, page_url_id);
+
+ALTER TABLE queue ADD COLUMN is_resource INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX queue_session_resource ON queue (session_id, state, order_key, id) WHERE is_resource = 1;
+`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

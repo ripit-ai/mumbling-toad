@@ -3,6 +3,7 @@ import type { AuditFields, NewPage } from '../../crawler/types.js';
 export type IssueCategory =
     | 'response'
     | 'links'
+    | 'images'
     | 'titles'
     | 'descriptions'
     | 'headings'

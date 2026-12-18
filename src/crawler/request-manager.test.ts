@@ -325,6 +325,48 @@ describe('SqliteRequestManager', () => {
             expect(await rm.fetchNextRequest()).toBeNull();
         });
 
+        it('serves image requests (resources) without counting them, before and after the budget is spent', async () => {
+            setup({ maxFetches: 1 });
+            await rm.addRequestsBatched([
+                `${BASE}/1`,
+                { url: `${BASE}/a.png`, userData: { image: true } },
+                `${BASE}/2`,
+                { url: `${BASE}/b.png`, userData: { image: true } },
+            ]);
+            const served: string[] = [];
+            for (let r = await rm.fetchNextRequest(); r; r = await rm.fetchNextRequest()) {
+                served.push(r.url);
+                await rm.markRequestAsHandled(r);
+            }
+            // /2 is over the page budget; both images are served all the same.
+            expect(served).toEqual([`${BASE}/1`, `${BASE}/a.png`, `${BASE}/b.png`]);
+            expect(await rm.checkReadiness()).toEqual({ status: 'finished' });
+        });
+
+        it('reports ready while only resources remain past the budget, and re-serves an expired resource', async () => {
+            setup({ maxFetches: 1, lockSecs: 0 });
+            await rm.addRequestsBatched([`${BASE}/1`, `${BASE}/2`]);
+            await rm.markRequestAsHandled((await rm.fetchNextRequest())!);
+            expect(await rm.checkReadiness()).toEqual({ status: 'finished' });
+            await rm.addRequest({ url: `${BASE}/a.png`, userData: { image: true } });
+            expect((await rm.checkReadiness()).status).toBe('ready');
+            const first = (await rm.fetchNextRequest())!;
+            expect(first.url).toBe(`${BASE}/a.png`);
+            // Its lock (0 s) has expired without a handled mark: served again, as any request would be.
+            await new Promise((r) => setTimeout(r, 5));
+            expect((await rm.fetchNextRequest())?.url).toBe(`${BASE}/a.png`);
+        });
+
+        it('marks only requests with userData.image as resources in the queue', async () => {
+            setup();
+            await rm.addRequestsBatched([`${BASE}/1`, { url: `${BASE}/a.png`, userData: { image: true } }]);
+            const rows = store.db.prepare('SELECT url, is_resource FROM queue WHERE session_id = ? ORDER BY id').all(sid);
+            expect(rows).toEqual([
+                { url: `${BASE}/1`, is_resource: 0 },
+                { url: `${BASE}/a.png`, is_resource: 1 },
+            ]);
+        });
+
         it('a budget of 0 serves nothing', async () => {
             setup({ maxFetches: 0 });
             await rm.addRequest({ url: `${BASE}/1` });

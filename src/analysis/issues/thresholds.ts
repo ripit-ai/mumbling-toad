@@ -12,6 +12,8 @@ export const THRESHOLDS = {
     h1MaxChars: 70,
     h2MaxChars: 70,
     urlMaxChars: 115,
+    imageAltMaxChars: 100,
+    imageMaxBytes: 100 * 1024,
     maxCrawlDepth: 5,
     linkScoreDamping: 0.85,
     linkScoreIterations: 20,

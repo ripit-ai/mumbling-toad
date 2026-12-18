@@ -14,6 +14,7 @@ import { ConsolePanel } from './components/console-panel.js';
 import { TabLine } from './components/tab-line.js';
 import { SearchBox } from './components/search-box.js';
 import { ChoiceMenu } from './components/choice-menu.js';
+import { ImagesView } from './components/images-view.js';
 import { IssuesView } from './components/issues-view.js';
 import { issueRows } from './components/issues-view-model.js';
 import {
@@ -41,6 +42,7 @@ import { countPending, createSession, prepareResume, prepareRestart, recoverFail
 import { normalizeUrl } from './utils.js';
 import {
   exportBrokenLinks,
+  exportImages,
   exportIssues,
   exportIssuesSummary,
   exportRedirects,
@@ -178,9 +180,10 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
    const [searchOpen, setSearchOpen] = useState(false);
    const [menu, setMenu] = useState<'filter' | 'export' | null>(null);
    const textInputOpen = searchOpen || menu !== null;
-   // During a crawl, a filtered or sorted query and the Issues counts cost tens of milliseconds a read at
-   // 100k pages: they re-read after writes at most once a second. The default view follows every flush.
-   const refreshVersion = useRefreshVersion(dataVersion, state === 'crawling' && (!isDefaultQuery(query) || view === 'issues'));
+   // During a crawl, a filtered or sorted query, the Issues counts and the Images list cost tens of
+   // milliseconds a read at 100k pages: they re-read after writes at most once a second. The default view
+   // follows every flush.
+   const refreshVersion = useRefreshVersion(dataVersion, state === 'crawling' && (!isDefaultQuery(query) || view !== 'pages'));
   
    const engineRef = useRef<CrawlEngine | null>(null);
    const tableRef = useRef<TableHandle | null>(null);
@@ -509,13 +512,14 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
   };
 
   /**
-   * `e`: in Pages, the current query's rows as CSV and JSON; in Issues, every issue row as CSV. The Pages
+   * `e`: in Pages, the current query's rows as CSV and JSON; in Issues (Images), every issue (image) row as CSV. The Pages
    * count is the query's `total` re-read after flushing the write buffer (as the export does), so during a
    * live crawl it matches the rows in the file rather than the last render.
    */
   const runExport = () => {
     exportWith((id, domain) => {
       if (view === 'issues') return { path: exportIssues(store, id, domain), message: (name) => `Exported to ${name}` };
+      if (view === 'images') return { path: exportImages(store, id, domain), message: (name) => `Exported to ${name}` };
       store.buffer.flush();
       const rows = isDefaultQuery(query) ? total : store.pages.count(id, query);
       return {
@@ -531,6 +535,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
       const path =
         choice === 'pages' ? exportResults(store, id, domain, undefined, {}).csvPath
         : choice === 'issues' ? exportIssues(store, id, domain)
+        : choice === 'images' ? exportImages(store, id, domain)
         : choice === 'broken-links' ? exportBrokenLinks(store, id, domain)
         : choice === 'redirects' ? exportRedirects(store, id, domain)
         : exportIssuesSummary(store, id, domain);
@@ -586,6 +591,22 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     () => (view === 'issues' && sessionId !== undefined ? issueRows(store.issues.counts(sessionId)) : []),
     [store, sessionId, refreshVersion, view],
   );
+
+  // The Images view: its row count, re-read like the Issues counts, and its window reader.
+  const imageTotal = useMemo(
+    () => (view === 'images' && sessionId !== undefined ? store.images.count(sessionId) : 0),
+    [store, sessionId, refreshVersion, view],
+  );
+  const getImageRows = useCallback(
+    (offset: number, limit: number) => (sessionId === undefined ? [] : store.images.window(sessionId, offset, limit)),
+    [store, sessionId],
+  );
+
+  /** Enter on an image: the Pages view, showing only the pages that use it (other filters cleared, sort kept). */
+  const drillIntoImage = (imageUrl: string) => {
+    setQuery(q => ({ ...clearFilters(q), imageUrl }));
+    setView('pages');
+  };
 
   /** Enter on an issue: the Pages view, showing only the pages that have it (other filters cleared, sort kept). */
   const drillIntoIssue = (issueId: string) => {
@@ -888,6 +909,17 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
             width={tableWidth}
             height={tableAvailableHeight}
             onDrill={drillIntoIssue}
+          />
+        )}
+        {view === 'images' && (
+          <ImagesView
+            total={imageTotal}
+            getRows={getImageRows}
+            dataVersion={refreshVersion}
+            isFocused={!optionsOpen && !textInputOpen && focusedPanel === 'table'}
+            width={tableWidth}
+            height={tableAvailableHeight}
+            onDrill={drillIntoImage}
           />
         )}
         {statsVisible && (

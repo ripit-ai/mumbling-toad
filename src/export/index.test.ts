@@ -9,6 +9,7 @@ import {
   CSV_COLUMNS,
   exportBaseName,
   exportBrokenLinks,
+  exportImages,
   exportIssues,
   exportIssuesSummary,
   exportRedirects,
@@ -162,8 +163,9 @@ describe('reports', () => {
       exportBrokenLinks(store, sid, 'e.com', dir),
       exportRedirects(store, sid, 'e.com', dir),
       exportIssuesSummary(store, sid, 'e.com', dir),
+      exportImages(store, sid, 'e.com', dir),
     ];
-    const suffixes = ['-issues.csv', '-broken-links.csv', '-redirects.csv', '-issues.md'];
+    const suffixes = ['-issues.csv', '-broken-links.csv', '-redirects.csv', '-issues.md', '-images.csv'];
     paths.forEach((p, i) => {
       expect(p.startsWith(`${dir}/e-com-20261216-`)).toBe(true);
       expect(p.endsWith(suffixes[i]!)).toBe(true);
@@ -199,5 +201,19 @@ describe('reports', () => {
     const md = readFileSync(exportIssuesSummary(store, sid, 'e.com', dir), 'utf8');
     expect(md).toContain('# Issues summary: https://e.com/');
     expect(md).toContain('| 4xx client error | issue | high | 1 |');
+  });
+
+  it('writes one row per image, flushing the buffer first', () => {
+    const img = (url: string, alt: string | null) => ({ url, alt, hasWidth: true, hasHeight: false, position: 0 });
+    store.images.replaceForPage(sid, 'https://e.com/', [img('https://e.com/a.png', 'A, "quoted"'), img('https://cdn.test/b.png', null)]);
+    store.buffer.enqueue(() => store.images.upsertResource(sid, {
+      url: 'https://e.com/a.png', statusCode: 200, fetchStatus: 'non-html', errorMessage: null, contentType: 'image/png',
+      sizeBytes: 2048, responseTimeMs: 3, redirectUrl: null, crawledAt: 1,
+    }));
+    expect(readFileSync(exportImages(store, sid, 'e.com', dir), 'utf8').trim().split('\n')).toEqual([
+      'url,status,content_type,size_bytes,redirect_url,pages,no_alt,alt',
+      'https://e.com/a.png,200,image/png,2048,,1,0,"A, ""quoted"""',
+      'https://cdn.test/b.png,,,,,1,1,',
+    ]);
   });
 });

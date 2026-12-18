@@ -32,6 +32,15 @@ const DEFAULT_BATCH_SIZE = 1000;
  *   before they reach the queue). Once that many distinct requests have been served, only retries of
  *   requests already served in this run are served; adds are still persisted, so a later run can go on.
  */
+/** The earlier of two queue rows in (order_key, id) order; either may be missing. */
+function earliest(a: Row | undefined, b: Row | undefined): Row | undefined {
+    if (!a || !b) return a ?? b;
+    const ak = Number(a['order_key']);
+    const bk = Number(b['order_key']);
+    if (ak !== bk) return ak < bk ? a : b;
+    return Number(a['id']) < Number(b['id']) ? a : b;
+}
+
 export class SqliteRequestManager implements IRequestManager {
     private lockSecs: number;
     private readonly maxFetches: number;
@@ -63,6 +72,8 @@ export class SqliteRequestManager implements IRequestManager {
         byKey: StatementSync;
         nextPending: StatementSync;
         nextExpired: StatementSync;
+        nextPendingResource: StatementSync;
+        nextExpiredResource: StatementSync;
         lock: StatementSync;
         markHandled: StatementSync;
         reclaim: StatementSync;
@@ -87,19 +98,30 @@ export class SqliteRequestManager implements IRequestManager {
             maxId: db.prepare('SELECT COALESCE(MAX(id), 0) AS n FROM queue WHERE session_id = ?'),
             minOrder: db.prepare('SELECT MIN(0, COALESCE(MIN(order_key), 0)) AS n FROM queue WHERE session_id = ?'),
             insert: db.prepare(
-                `INSERT OR IGNORE INTO queue (session_id, id, unique_key, url, request_json, state, order_key)
-                 VALUES (?, ?, ?, ?, ?, 'pending', ?)`,
+                `INSERT OR IGNORE INTO queue (session_id, id, unique_key, url, request_json, state, order_key, is_resource)
+                 VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`,
             ),
             byKey: db.prepare('SELECT id, state FROM queue WHERE session_id = ? AND unique_key = ?'),
             // Two queries rather than one OR so both walk the (session_id, state, order_key, id) index.
             nextPending: db.prepare(
-                `SELECT id, order_key, request_json FROM queue
+                `SELECT id, order_key, request_json, is_resource FROM queue
                  WHERE session_id = ? AND state = 'pending'
                  ORDER BY order_key, id LIMIT ?`,
             ),
             nextExpired: db.prepare(
-                `SELECT id, order_key, request_json FROM queue
+                `SELECT id, order_key, request_json, is_resource FROM queue
                  WHERE session_id = ? AND state = 'in-progress' AND locked_until < ?
+                 ORDER BY order_key, id LIMIT ?`,
+            ),
+            // The same over resource rows only (the partial index), for once the page budget is spent.
+            nextPendingResource: db.prepare(
+                `SELECT id, order_key, request_json, is_resource FROM queue
+                 WHERE session_id = ? AND state = 'pending' AND is_resource = 1
+                 ORDER BY order_key, id LIMIT ?`,
+            ),
+            nextExpiredResource: db.prepare(
+                `SELECT id, order_key, request_json, is_resource FROM queue
+                 WHERE session_id = ? AND state = 'in-progress' AND locked_until < ? AND is_resource = 1
                  ORDER BY order_key, id LIMIT ?`,
             ),
             lock: db.prepare(
@@ -128,7 +150,7 @@ export class SqliteRequestManager implements IRequestManager {
             ),
             purge: db.prepare('DELETE FROM queue WHERE session_id = ?'),
             fetchableById: db.prepare(
-                `SELECT id, order_key, request_json FROM queue
+                `SELECT id, order_key, request_json, is_resource FROM queue
                  WHERE session_id = ? AND id = ?
                    AND (state = 'pending' OR (state = 'in-progress' AND locked_until < ?))`,
             ),
@@ -181,33 +203,27 @@ export class SqliteRequestManager implements IRequestManager {
     }
 
     /** The first fetchable row in (order_key, id) order, skipping rows with a buffered handled mark. */
-    private nextFetchable(now: number): Row | undefined {
+    private nextFetchable(now: number, resourcesOnly = false): Row | undefined {
         const limit = this.bufferedHandled.size + 1;
         const usable = (rows: Row[]) => rows.find((r) => !this.bufferedHandled.has(Number(r['id'])));
-        const pending = usable(this.stmts.nextPending.all(this.sessionId, limit) as Row[]);
-        const expired = usable(this.stmts.nextExpired.all(this.sessionId, now, limit) as Row[]);
-        if (!pending || !expired) return pending ?? expired;
-        const pk = Number(pending['order_key']);
-        const ek = Number(expired['order_key']);
-        if (pk !== ek) return pk < ek ? pending : expired;
-        return Number(pending['id']) < Number(expired['id']) ? pending : expired;
+        const [pendingStmt, expiredStmt] = resourcesOnly
+            ? [this.stmts.nextPendingResource, this.stmts.nextExpiredResource]
+            : [this.stmts.nextPending, this.stmts.nextExpired];
+        const pending = usable(pendingStmt.all(this.sessionId, limit) as Row[]);
+        const expired = usable(expiredStmt.all(this.sessionId, now, limit) as Row[]);
+        return earliest(pending, expired);
     }
 
-    /** Like nextFetchable, but once the fetch budget is used only rows already served in this run qualify. */
+    /**
+     * Like nextFetchable, but once the fetch budget is used only rows already served in this run, and
+     * resources (which never count against it), qualify.
+     */
     private nextWithinBudget(now: number): Row | undefined {
         if (this.fetchedThisRun.size < this.maxFetches) return this.nextFetchable(now);
-        let best: Row | undefined;
+        let best = this.nextFetchable(now, true);
         for (const id of this.openThisRun) {
             if (this.bufferedHandled.has(id)) continue;
-            const row = this.stmts.fetchableById.get(this.sessionId, id, now) as Row | undefined;
-            if (!row) continue;
-            if (
-                !best ||
-                Number(row['order_key']) < Number(best['order_key']) ||
-                (Number(row['order_key']) === Number(best['order_key']) && Number(row['id']) < Number(best['id']))
-            ) {
-                best = row;
-            }
+            best = earliest(best, this.stmts.fetchableById.get(this.sessionId, id, now) as Row | undefined);
         }
         return best;
     }
@@ -314,6 +330,7 @@ export class SqliteRequestManager implements IRequestManager {
                 request.url,
                 JSON.stringify(request),
                 order,
+                request.userData?.['image'] === true ? 1 : 0,
             );
             if (Number(changes) > 0) {
                 nextId++;
@@ -369,8 +386,11 @@ export class SqliteRequestManager implements IRequestManager {
         const row = this.nextWithinBudget(now);
         if (!row) return null;
         const id = Number(row['id']);
-        this.fetchedThisRun.add(id);
-        this.openThisRun.add(id);
+        // Resources (images) are served whatever the budget, so they neither use nor need a slot.
+        if (row['is_resource'] !== 1) {
+            this.fetchedThisRun.add(id);
+            this.openThisRun.add(id);
+        }
         this.stmts.lock.run(now + this.lockSecs * 1000, this.sessionId, id);
         const request = Request.fromSchema(JSON.parse(row['request_json'] as string)) as Request<T>;
         request.id = String(id);

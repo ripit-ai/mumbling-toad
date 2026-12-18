@@ -189,6 +189,42 @@ describe('App Issues view', () => {
         }
     });
 
+    it('lists images, explains the selected one, and Enter drills into the pages that show it', async () => {
+        const id = makeSession(store);
+        seedPages(store, id, 3);
+        const pageUrls = store.pages.window(id, 0, 10).map((p) => p.url);
+        const img = (url: string, alt: string | null) => ({ url, alt, hasWidth: true, hasHeight: true, position: 0 });
+        store.images.replaceForPage(id, pageUrls[0]!, [img('https://e.com/logo.png', 'Company logo'), img('https://e.com/hero.jpg', null)]);
+        store.images.replaceForPage(id, pageUrls[2]!, [img('https://e.com/logo.png', '')]);
+        store.images.upsertResource(id, {
+            url: 'https://e.com/logo.png', statusCode: 200, fetchStatus: 'non-html', errorMessage: null, contentType: 'image/png',
+            sizeBytes: 150 * 1024, responseTimeMs: 1, redirectUrl: null, crawledAt: 1,
+        });
+        const { stdout, app, press } = renderApp(id);
+        try {
+            await tick();
+            // Images never show in the Pages view.
+            expect(stdout.lastFrame).not.toContain('logo.png');
+            await press('3');
+            const frame = stdout.lastFrame;
+            expect(frame).toContain('[3] Images');
+            expect(frame).toContain('Images · 2');
+            expect(frame).toContain('150 KB');
+            expect(frame).toContain('Not fetched');
+            expect(frame).toContain('Alt: Company logo');
+            await press('\u001b[B');
+            expect(stdout.lastFrame).toContain('No alt text');
+            await press('\u001b[A');
+            await press('\r');
+            expect(stdout.lastFrame).toContain('filter: Image https://e.com/logo.png');
+            expect(stdout.lastFrame).toContain('Crawled Pages · 2 of 3 match');
+            await press('x');
+            expect(stdout.lastFrame).not.toContain('filter:');
+        } finally {
+            app.unmount();
+        }
+    });
+
     it('says there is nothing to show when no page has an issue', async () => {
         const id = makeSession(store);
         const { stdout, app, press } = renderApp(id);
@@ -259,7 +295,8 @@ describe('App exports', () => {
             await press('E');
             expect(stdout.lastFrame).toContain('Issues summary (Markdown)');
             await press('\u001b[B');
-            await press('\u001b[B'); // ↓↓ to Broken links CSV
+            await press('\u001b[B');
+            await press('\u001b[B'); // ↓↓↓ to Broken links CSV
             await press('\r');
             const { name, lines } = exported('-broken-links.csv');
             expect(lines).toEqual(['source,target,anchor,status', 'https://e.com/p0,https://e.com/gone,Gone,404']);
@@ -341,6 +378,7 @@ describe('App terminal resize', () => {
     const VIEWS: { name: string; kind: 'open' | 'resume'; keys: string[]; fills: boolean; narrowNotice: boolean }[] = [
         { name: 'Pages', kind: 'open', keys: [], fills: true, narrowNotice: true },
         { name: 'Issues', kind: 'open', keys: ['2'], fills: true, narrowNotice: true },
+        { name: 'Images', kind: 'open', keys: ['3'], fills: true, narrowNotice: true },
         { name: 'page detail', kind: 'open', keys: ['\r'], fills: true, narrowNotice: true },
         { name: 'console', kind: 'open', keys: ['c'], fills: true, narrowNotice: true },
         { name: 'filter menu', kind: 'open', keys: ['F'], fills: true, narrowNotice: true },

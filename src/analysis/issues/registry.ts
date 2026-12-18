@@ -3,6 +3,7 @@ import { CANONICAL_ISSUES } from './canonicals.js';
 import { DESCRIPTION_ISSUES } from './descriptions.js';
 import { DIRECTIVE_ISSUES } from './directives.js';
 import { HEADING_ISSUES } from './headings.js';
+import { IMAGE_ISSUES } from './images.js';
 import { LINK_ISSUES } from './links.js';
 import { RESPONSE_ISSUES } from './response.js';
 import { SECURITY_ISSUES } from './security.js';
@@ -16,6 +17,7 @@ export { isHtmlOk } from './types.js';
 export const ISSUES: readonly IssueDef[] = [
     ...RESPONSE_ISSUES,
     ...LINK_ISSUES,
+    ...IMAGE_ISSUES,
     ...TITLE_ISSUES,
     ...DESCRIPTION_ISSUES,
     ...HEADING_ISSUES,
@@ -31,6 +33,7 @@ export const ISSUE_BY_ID: ReadonlyMap<string, IssueDef> = new Map(ISSUES.map((d)
 export const CATEGORY_LABELS: Record<IssueCategory, string> = {
     response: 'Response codes',
     links: 'Links',
+    images: 'Images',
     titles: 'Page titles',
     descriptions: 'Meta descriptions',
     headings: 'Headings',

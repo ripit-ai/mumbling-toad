@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NO_AUDIT_FIELDS, type CrawlOptions, type NewPage } from '../crawler/types.js';
 import { openDatabase } from './db.js';
 import { buildWhere, type SortKey } from './page-query.js';
+import { ImageRepo } from './images.js';
 import { PageRepo } from './pages.js';
 import { SessionRepo } from './sessions.js';
 import { UrlRepo } from './urls.js';
@@ -272,6 +273,25 @@ describe('UrlRepo / PageRepo', () => {
         pages.upsert(sid, page('https://e.com/b'));
         expect(pages.count(sid, { issueId: 'title-missing' })).toBe(1);
         expect(pages.window(sid, 0, 10, { issueId: 'title-missing' }).map((p) => p.url)).toEqual(['https://e.com/a']);
+    });
+
+    it('filters by an image the pages show', () => {
+        for (const p of ['a', 'b', 'c']) pages.upsert(sid, page(`https://e.com/${p}`));
+        const img = (url: string) => ({ url, alt: null, hasWidth: false, hasHeight: false, position: 0 });
+        new ImageRepo(db, urls).replaceForPage(sid, 'https://e.com/a', [img('https://e.com/x.png')]);
+        new ImageRepo(db, urls).replaceForPage(sid, 'https://e.com/c', [img('https://e.com/x.png'), img('https://e.com/y.png')]);
+        const q = { imageUrl: 'https://e.com/x.png' };
+        expect(pages.count(sid, q)).toBe(2);
+        expect(pages.window(sid, 0, 10, q).map((p) => p.url)).toEqual(['https://e.com/a', 'https://e.com/c']);
+        expect(pages.count(sid, { imageUrl: 'https://e.com/unknown.png' })).toBe(0);
+    });
+
+    it('windows the image list from any offset', () => {
+        const images = new ImageRepo(db, urls);
+        const srcs = Array.from({ length: 5 }, (_, i) => `https://e.com/i${i}.png`);
+        images.replaceForPage(sid, 'https://e.com/p', srcs.map((url, position) => ({ url, alt: 'x', hasWidth: true, hasHeight: true, position })));
+        expect(images.window(sid, 2, 2).map((r) => r.url)).toEqual(srcs.slice(2, 4));
+        expect(images.window(sid, 5, 2)).toEqual([]);
     });
 
     it('sorts with seq as a stable tiebreaker, both directions, and pages by row index', () => {

@@ -49,7 +49,7 @@ describe('getHintsText', () => {
 
   it('hints the new keys within 100 columns', () => {
     for (const hints of [getHintsText(false), getHintsText(true), getHintsText(false, false)]) {
-      for (const hint of ['/ Search', 'F Filter', 'S Sort', '1/2 View', 'e Export', 'E Exports']) expect(hints).toContain(hint);
+      for (const hint of ['/ Search', 'F Filter', 'S Sort', '1/2/3 View', 'e Export', 'E Exports']) expect(hints).toContain(hint);
       expect('[C: 99] '.length + hints.length + 2).toBeLessThanOrEqual(100);
     }
   });

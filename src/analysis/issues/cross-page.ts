@@ -7,6 +7,7 @@ import type { SQLInputValue } from 'node:sqlite';
 import type { Store } from '../../storage/store.js';
 import { yieldToEventLoop } from '../transaction.js';
 import { normalizeText } from './pixel-width.js';
+import { THRESHOLDS } from './thresholds.js';
 import { countOf, type AnalysisHit } from './types.js';
 
 /** Rows read per batch before yielding to the event loop (a batch stays near 60 ms at 100k pages). */
@@ -101,6 +102,49 @@ export async function linkHits(store: Store, sessionId: number): Promise<Analysi
             const redirecting = r['redirecting'] as number;
             if (broken > 0) hits.push({ urlId, issueId: 'links-to-broken', detail: countOf(broken, 'broken target') });
             if (redirecting > 0) hits.push({ urlId, issueId: 'links-to-redirect', detail: countOf(redirecting, 'redirecting target') });
+        },
+    );
+    return hits;
+}
+
+/**
+ * Image issues on the crawled pages that show the images (each counts distinct image URLs): alt
+ * attributes missing, empty or over THRESHOLDS.imageAltMaxChars; width or height missing; and, for
+ * fetched images, broken (4xx/5xx or no response) or larger than THRESHOLDS.imageMaxBytes as declared.
+ * Pinned like linkHits: a batch of pages by seq, then their images.
+ */
+export async function imageHits(store: Store, sessionId: number): Promise<AnalysisHit[]> {
+    const hits: AnalysisHit[] = [];
+    const counts: [issueId: string, column: string][] = [
+        ['images-missing-alt', 'missing_alt'],
+        ['images-empty-alt', 'empty_alt'],
+        ['images-long-alt', 'long_alt'],
+        ['images-missing-size-attributes', 'no_size'],
+        ['images-broken', 'broken'],
+        ['images-over-100kb', 'heavy'],
+    ];
+    await forEachSeqBatch(
+        store,
+        sessionId,
+        `SELECT s.url_id,
+                COUNT(DISTINCT CASE WHEN pi.alt IS NULL THEN pi.image_url_id END) AS missing_alt,
+                COUNT(DISTINCT CASE WHEN trim(pi.alt) = '' THEN pi.image_url_id END) AS empty_alt,
+                COUNT(DISTINCT CASE WHEN length(pi.alt) > ${THRESHOLDS.imageAltMaxChars} THEN pi.image_url_id END) AS long_alt,
+                COUNT(DISTINCT CASE WHEN pi.has_width = 0 OR pi.has_height = 0 THEN pi.image_url_id END) AS no_size,
+                COUNT(DISTINCT CASE WHEN i.status_code >= 400 OR i.fetch_status = 'network-error' THEN pi.image_url_id END) AS broken,
+                COUNT(DISTINCT CASE WHEN i.size_bytes > ${THRESHOLDS.imageMaxBytes} THEN pi.image_url_id END) AS heavy
+         FROM pages s INDEXED BY pages_session_seq
+         CROSS JOIN page_images pi ON pi.session_id = s.session_id AND pi.page_url_id = s.url_id
+         LEFT JOIN images i ON i.session_id = pi.session_id AND i.url_id = pi.image_url_id
+         WHERE s.session_id = ? AND s.seq > ? AND s.seq <= ?
+         GROUP BY s.url_id
+         ORDER BY s.seq`,
+        (r) => {
+            const urlId = r['url_id'] as number;
+            for (const [issueId, column] of counts) {
+                const n = r[column] as number;
+                if (n > 0) hits.push({ urlId, issueId, detail: countOf(n, 'image') });
+            }
         },
     );
     return hits;

@@ -7,6 +7,7 @@ import { filterChain, sortLabel, type View } from './view-state.js';
 const TABS: readonly { view: View; label: string }[] = [
   { view: 'pages', label: '[1] Pages' },
   { view: 'issues', label: '[2] Issues' },
+  { view: 'images', label: '[3] Images' },
 ];
 const TAB_GAP = 2;
 
@@ -29,7 +30,7 @@ interface TabLineProps {
   issueTitle: (id: string) => string;
 }
 
-/** One row: `[1] Pages  [2] Issues` (active view inverse), with the filter chain and sort right-aligned. */
+/** One row: `[1] Pages  [2] Issues  [3] Images` (active view inverse), with the filter chain and sort right-aligned. */
 export const TabLine: React.FC<TabLineProps> = ({ view, query, width, issueTitle }) => {
   const tabsWidth = TABS.reduce((n, t) => n + t.label.length, 0) + TAB_GAP * TABS.length;
   const room = Math.max(0, width - tabsWidth - 1);
