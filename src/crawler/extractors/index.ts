@@ -3,6 +3,7 @@
  */
 
 import type { CheerioAPI } from 'cheerio';
+import { NO_AUDIT_FIELDS, type AuditFields } from '../types.js';
 import { titleExtractor } from './title.js';
 import { metaDescriptionExtractor } from './meta-description.js';
 import { headingsExtractor } from './headings.js';
@@ -10,6 +11,7 @@ import { wordCountExtractor } from './word-count.js';
 import { canonicalExtractor } from './canonical.js';
 import { directivesExtractor } from './directives.js';
 import { metaRefreshExtractor } from './meta-refresh.js';
+import { securityExtractor } from './security.js';
 
 export interface ExtractContext {
   $: CheerioAPI;
@@ -25,7 +27,9 @@ export interface Extractor<T extends object> {
   extract(ctx: ExtractContext): T;
 }
 
-export interface ExtractedFields {
+export type ExtractedFields = BaseFields & Required<{ [K in keyof AuditFields]: AuditFields[K] }>;
+
+interface BaseFields {
   title: string;
   metaDescription: string;
   h1: string;
@@ -45,6 +49,7 @@ export const EXTRACTORS: readonly Extractor<Partial<ExtractedFields>>[] = [
   canonicalExtractor,
   directivesExtractor,
   metaRefreshExtractor,
+  securityExtractor,
 ];
 
 const DEFAULTS: ExtractedFields = {
@@ -56,6 +61,7 @@ const DEFAULTS: ExtractedFields = {
   metaRobots: '',
   xRobotsTag: '',
   metaRefreshUrl: null,
+  ...NO_AUDIT_FIELDS,
 };
 
 export function runExtractors(

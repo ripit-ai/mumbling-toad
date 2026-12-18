@@ -24,6 +24,13 @@ export interface CrawlStats {
   /** Timestamp when crawl started (milliseconds since epoch) */
   startTime: number;
 
+  /**
+   * When the run's clock stopped (milliseconds since epoch), or 0 while it runs. Set when a run ends, and in
+   * snapshots taken while paused, so elapsed time is `(endTime || now) - startTime - pausedDurationMs`.
+   * Stats saved before this field existed lack it.
+   */
+  endTime: number;
+
   /** Total unique URLs discovered during crawl */
   uniqueUrlsFound: number;
 
@@ -143,8 +150,86 @@ export type OnCrawlError = (error: Error, url?: string) => void;
 export type FetchStatus = 'ok' | 'redirect' | 'http-error' | 'network-error' | 'blocked-robots' | 'non-html' | 'render-error';
 export type RedirectType = '301' | '302' | '303' | '307' | '308' | 'meta-refresh' | 'javascript';
 
+/** The robots directives of one user-agent group. */
+export interface DirectiveSet {
+  noindex: boolean;
+  nofollow: boolean;
+  none: boolean;
+  noarchive: boolean;
+  nosnippet: boolean;
+  noimageindex: boolean;
+  notranslate: boolean;
+  maxSnippet: number | null;
+  maxImagePreview: string | null;
+  maxVideoPreview: number | null;
+  unavailableAfter: string | null;
+}
+
+/** Directives stored for a page: the generic set plus the googlebot and bingbot sets, when present. */
+export interface StoredDirectives {
+  all: DirectiveSet;
+  googlebot?: DirectiveSet;
+  bingbot?: DirectiveSet;
+}
+
+export interface SecurityHeaders {
+  hsts: boolean;
+  csp: boolean;
+  xContentTypeOptions: boolean;
+  xFrameOptions: boolean;
+  referrerPolicy: boolean;
+}
+
+export interface MixedContent {
+  count: number;
+  urls: string[];
+}
+
+/** Fields the audit checks read; null when not extracted (non-HTML rows, rows from older databases). */
+export interface AuditFields {
+  titleCount: number | null;
+  metaDescriptionCount: number | null;
+  h1Count: number | null;
+  h1Second: string | null;
+  h2Count: number | null;
+  h2: string | null;
+  firstHeadingLevel: number | null;
+  titleOutsideHead: boolean | null;
+  metaDescriptionOutsideHead: boolean | null;
+  canonicalOutsideHead: boolean | null;
+  canonicals: string[] | null;
+  canonicalHeader: string | null;
+  directives: StoredDirectives | null;
+  security: SecurityHeaders | null;
+  mixedContent: MixedContent | null;
+  insecureFormCount: number | null;
+  unsafeBlankCount: number | null;
+  protocolRelativeCount: number | null;
+}
+
+export const NO_AUDIT_FIELDS: AuditFields = {
+  titleCount: null,
+  metaDescriptionCount: null,
+  h1Count: null,
+  h1Second: null,
+  h2Count: null,
+  h2: null,
+  firstHeadingLevel: null,
+  titleOutsideHead: null,
+  metaDescriptionOutsideHead: null,
+  canonicalOutsideHead: null,
+  canonicals: null,
+  canonicalHeader: null,
+  directives: null,
+  security: null,
+  mixedContent: null,
+  insecureFormCount: null,
+  unsafeBlankCount: null,
+  protocolRelativeCount: null,
+};
+
 /** A persisted crawled page (SQLite-backed). */
-export interface PageData {
+export interface PageData extends AuditFields {
   seq: number;
   url: string;
   finalUrl: string;
@@ -171,6 +256,8 @@ export interface PageData {
   crawledAt: number;
   /** PNG path relative to the database's folder; null when no screenshot was taken. */
   screenshotPath: string | null;
+  /** Written by the link analysis, never by a crawl; null until the first analysis. */
+  linkScore: number | null;
 }
 
-export type NewPage = Omit<PageData, 'seq' | 'inlinksCount' | 'uniqueInlinksCount'>;
+export type NewPage = Omit<PageData, 'seq' | 'inlinksCount' | 'uniqueInlinksCount' | 'linkScore'>;

@@ -2,12 +2,15 @@
  * Pure helpers for the page detail view: which section Tab moves to, how a link row renders, and how the
  * view fits the terminal height (link paging, the fields window, collapsed redirect chains).
  */
+import { ISSUE_BY_ID } from '../analysis/issues/registry.js';
+import type { IssueType } from '../analysis/issues/types.js';
 import type { LinkRow } from '../storage/links.js';
 import { sanitizeForTerminal } from '../utils.js';
 
-export type DetailSection = 'fields' | 'inlinks' | 'outlinks';
+export type DetailSection = 'fields' | 'issues' | 'inlinks' | 'outlinks';
 
-const SECTIONS: readonly DetailSection[] = ['fields', 'inlinks', 'outlinks'];
+/** The sections in Tab order (Ruling 15). */
+export const SECTIONS: readonly DetailSection[] = ['fields', 'issues', 'inlinks', 'outlinks'];
 
 /**
  * Terminal rows the page detail view uses around its content: border and padding (4), title and tabs with
@@ -48,10 +51,10 @@ export function fieldWindow(scroll: number, count: number, height: number): { st
   return { start, end: Math.min(count, start + height) };
 }
 
-/** The fields' scroll footer; empty when every field is shown. */
-export function fieldScrollFooter(start: number, end: number, count: number): string {
+/** The fields' (or issues') scroll footer; empty when every line is shown. */
+export function fieldScrollFooter(start: number, end: number, count: number, noun = 'fields'): string {
   if (end - start >= count) return '';
-  return `${start + 1}–${end} of ${count} fields (↑/↓ to scroll)`;
+  return `${start + 1}–${end} of ${count} ${noun} (↑/↓ to scroll)`;
 }
 
 /** Numbered lines of a redirect chain's URLs; a chain of more than 3 shows its first and final URL only. */
@@ -75,6 +78,8 @@ export interface LinkCells {
   rel: string;
   /** Outlinks only: `int` or `ext`. */
   scope?: 'int' | 'ext';
+  /** Inlinks only: the source page's HTTP status, `—` when it has none. */
+  status?: string;
 }
 
 /**
@@ -90,5 +95,24 @@ export function formatLinkCells(row: LinkRow, section: 'inlinks' | 'outlinks'): 
     rel: sanitizeForTerminal(row.rel),
   };
   if (section === 'outlinks') cells.scope = row.isInternal ? 'int' : 'ext';
+  else cells.status = row.fromStatus === null ? '—' : String(row.fromStatus);
   return cells;
+}
+
+const ISSUE_TYPE_COLORS: Record<IssueType, string> = { issue: 'red', warning: 'yellow', opportunity: 'cyan', info: 'gray' };
+
+/**
+ * A page's issues as field lines: the issue title (an id missing from the registry shows as itself) and its
+ * detail, colored by issue type. Sanitized: details hold crawled values such as URLs.
+ */
+export function issueLines(rows: { issueId: string; detail: string | null }[]): { label: string; value: string; color?: string }[] {
+  return rows.map(({ issueId, detail }) => {
+    const def = ISSUE_BY_ID.get(issueId);
+    const line: { label: string; value: string; color?: string } = {
+      label: sanitizeForTerminal(def?.title ?? issueId),
+      value: sanitizeForTerminal(detail ?? ''),
+    };
+    if (def) line.color = ISSUE_TYPE_COLORS[def.type];
+    return line;
+  });
 }

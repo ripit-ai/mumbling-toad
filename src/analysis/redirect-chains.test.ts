@@ -4,7 +4,7 @@ import { Store } from '../storage/store.js';
 import { tmpFile } from '../storage/test-helpers.js';
 import { makeNewPage, makeSession } from '../test-support/pages.js';
 import type { AnalysisContext } from './index.js';
-import { getChainFor, MAX_CHAIN_HOPS, redirectChains } from './redirect-chains.js';
+import { getChainFor, iterateChains, MAX_CHAIN_HOPS, redirectChains } from './redirect-chains.js';
 
 const E = 'https://e.com';
 const u = (p: string) => `${E}/${p}`;
@@ -184,5 +184,17 @@ describe('redirect chains analysis', () => {
         expect(rowCount()).toBe(6000);
         expect(pct.at(-1)).toBe(100);
         expect(pct.length).toBeGreaterThan(1);
+    });
+
+    it('iterateChains yields every chain by start id, as getChainFor reads it, across batches', async () => {
+        hop('a', 'b');
+        hop('b', 'c');
+        final('c');
+        hop('p', 'q');
+        hop('q', 'p');
+        await run();
+        const chains = [...iterateChains(store, sid, 1)];
+        expect(chains).toEqual([getChainFor(store, sid, u('a')), getChainFor(store, sid, u('p'))]);
+        expect([...iterateChains(store, sid)]).toEqual(chains);
     });
 });

@@ -1,6 +1,7 @@
 import React from 'react';
 import os from 'node:os';
-import { Box, Text, useStdout } from 'ink';
+import { Box, Text } from 'ink';
+import { useTerminalSize } from '../hooks/use-terminal-size.js';
 import { sanitizeForTerminal } from '../utils.js';
 import type { AnalysisProgress } from '../analysis/index.js';
 
@@ -53,7 +54,8 @@ export function sessionLabel(dbPath: string | undefined, sessionId: number | und
 export function getHintsText(isPaused: boolean, crawling = true): string {
   const pauseHint = !crawling ? 'a Analyze' : isPaused ? 'p Resume' : 'p Pause';
   // Keep this short: with the console badge it must fit in a 100-column terminal.
-  return `↑↓ Scroll  ←→ Cols  Tab Switch  ${pauseHint}  s Stats  c Console  o Options  e Export  q Back`;
+  // `s`, `o`, `←→` and Tab still work (see the README); they gave way to the view keys.
+  return `/ Search  F Filter  S Sort  1/2/3 View  ${pauseHint}  c Console  e Export  E Exports  q Back`;
 }
 
 /**
@@ -111,14 +113,14 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   crawling = true,
   analysis = null,
 }) => {
-  const { stdout } = useStdout();
+  const terminal = useTerminalSize();
   const displayMessage = statusMessage({ errorMessage, exportMessage, isPaused, crawling, analysis });
   const color = errorMessage ? 'red' : analysis ? 'cyan' : isPaused ? 'yellow' : undefined;
   const showBadge = messageCount > 0;
   const badgeColor = hasErrorMessages ? 'yellow' : 'cyan';
   // The session label only shows when it fits beside the message; the hints never give way to it.
   const badgeWidth = showBadge ? `[C: ${messageCount}]`.length + (consoleOpen ? ACTIVE_BADGE_PADDING : BADGE_PADDING) : 0;
-  const room = (stdout?.columns ?? 0) - 2 - badgeWidth - displayMessage.length - LABEL_GAP;
+  const room = (terminal.columns ?? 0) - 2 - badgeWidth - displayMessage.length - LABEL_GAP;
   const label = sessionLabel(dbPath, sessionId, room);
 
   return (

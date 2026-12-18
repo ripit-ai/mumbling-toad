@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 import React from 'react';
 import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';

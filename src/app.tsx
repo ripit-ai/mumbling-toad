@@ -1,14 +1,37 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Box, useApp, useInput, useStdout, Text as InkText } from 'ink';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { Box, useApp, useInput, Text as InkText } from 'ink';
+import { useTerminalSize } from './hooks/use-terminal-size.js';
 import { Prompt } from './components/prompt.js';
 import { Sidebar, type SidebarHandle } from './components/sidebar.js';
 import { StatusBar, getHintsText, pauseToggleRefusal } from './components/status-bar.js';
 import { Table, type TableHandle } from './components/table.js';
+import { useRefreshVersion } from './components/refresh-version.js';
 import { Options } from './components/options.js';
 import { SessionsScreen } from './components/sessions-screen.js';
 import { maxPagesMessage, runtimeOverrides } from './components/options-mode.js';
 import { PageDetail } from './components/page-detail.js';
 import { ConsolePanel } from './components/console-panel.js';
+import { TabLine } from './components/tab-line.js';
+import { SearchBox } from './components/search-box.js';
+import { ChoiceMenu } from './components/choice-menu.js';
+import { ImagesView } from './components/images-view.js';
+import { IssuesView } from './components/issues-view.js';
+import { issueRows } from './components/issues-view-model.js';
+import {
+  EXPORT_CHOICES,
+  QUICK_FILTERS,
+  applyQuickFilter,
+  canFollow,
+  clearFilters,
+  nextSort,
+  pagesExportMessage,
+  viewForKey,
+  type ExportChoice,
+  type QuickFilter,
+  type View,
+} from './components/view-state.js';
+import { hasFilters, isDefaultQuery, type PageQuery } from './storage/page-query.js';
+import { ISSUE_BY_ID } from './analysis/issues/registry.js';
 import { CrawlEngine } from './crawler/engine.js';
 import type { CrawlStats, PageData, CrawlOptions, OnStatsUpdate, OnCrawlComplete, OnCrawlError } from './crawler/types.js';
 import { DEFAULT_CRAWL_OPTIONS } from './constants.js';
@@ -17,7 +40,14 @@ import { rebuildStats } from './storage/stats.js';
 import type { LaunchPlan } from './sessions/launch.js';
 import { countPending, createSession, prepareResume, prepareRestart, recoverFailedStart } from './sessions/lifecycle.js';
 import { normalizeUrl } from './utils.js';
-import { exportResults } from './export/index.js';
+import {
+  exportBrokenLinks,
+  exportImages,
+  exportIssues,
+  exportIssuesSummary,
+  exportRedirects,
+  exportResults,
+} from './export/index.js';
 import { runAnalyses, type AnalysisProgress } from './analysis/index.js';
 import { SessionLockedError } from './storage/sessions.js';
 import { ConsoleMessage, startCapture, stopCapture } from './console-capture.js';
@@ -39,6 +69,17 @@ interface AppProps {
 
 type AppState = 'idle' | 'prompting' | 'preparing' | 'crawling' | 'finished';
 
+/** An issue's title for the tab line's filter chain; an unknown id shows as itself. */
+const issueTitle = (id: string): string => ISSUE_BY_ID.get(id)?.title ?? id;
+
+/** `q` with `search` set to `value`, or without a search when `value` is blank. */
+function withSearch(q: PageQuery, value: string): PageQuery {
+  const next = { ...q };
+  if (value.trim() === '') delete next.search;
+  else next.search = value;
+  return next;
+}
+
 /** A resume or restart waiting on its runtime-only Options step. */
 interface PendingStart {
   kind: 'resume' | 'restart';
@@ -54,6 +95,7 @@ const INITIAL_STATS: CrawlStats = {
   errors: 0,
   blockedByRobots: 0,
   startTime: 0,
+  endTime: 0,
   uniqueUrlsFound: 0,
   indexableCount: 0,
   nonIndexableCount: 0,
@@ -102,7 +144,7 @@ function initialFromLaunch(store: Store, launch: LaunchPlan) {
 
 export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
   const { exit } = useApp();
-  const { stdout } = useStdout();
+  const terminal = useTerminalSize();
   const [initial] = useState(() => initialFromLaunch(store, launch));
   // Sessions created in the app are crawled from their start URL; launched sessions continue.
   const [startMode, setStartMode] = useState<'new' | 'resume'>(launch.kind === 'new' ? 'new' : 'resume');
@@ -132,27 +174,30 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
    // Progress of a running analysis (after a natural finish, or started with `a`); null when none runs.
    const [analysis, setAnalysis] = useState<AnalysisProgress | null>(null);
    const analyzingRef = useRef(false);
+   // The Pages view's filters and sort, and the text inputs that own the keyboard while open.
+   const [view, setView] = useState<View>('pages');
+   const [query, setQuery] = useState<PageQuery>({});
+   const [searchOpen, setSearchOpen] = useState(false);
+   const [menu, setMenu] = useState<'filter' | 'export' | null>(null);
+   const textInputOpen = searchOpen || menu !== null;
+   // During a crawl, a filtered or sorted query, the Issues counts and the Images list cost tens of
+   // milliseconds a read at 100k pages: they re-read after writes at most once a second. The default view
+   // follows every flush.
+   const refreshVersion = useRefreshVersion(dataVersion, state === 'crawling' && (!isDefaultQuery(query) || view !== 'pages'));
   
    const engineRef = useRef<CrawlEngine | null>(null);
    const tableRef = useRef<TableHandle | null>(null);
    const sidebarRef = useRef<SidebarHandle | null>(null);
 
-  const termWidth = stdout?.columns || 120;
+  const termWidth = terminal.columns || 120;
   const MIN_WIDTH = 100;
 
   const CONSOLE_PANEL_HEIGHT = 11;
   const STATUS_BAR_HEIGHT = 2;
-  const tableAvailableHeight = (stdout?.rows || 24) - STATUS_BAR_HEIGHT;
-
-  if (termWidth < MIN_WIDTH && state !== 'prompting' && state !== 'preparing') {
-    return (
-      <Box padding={2}>
-        <InkText color="yellow">
-          Terminal too narrow ({termWidth} columns). Please resize to at least {MIN_WIDTH} columns.
-        </InkText>
-      </Box>
-    );
-  }
+  const TAB_LINE_HEIGHT = 1;
+  const SEARCH_BOX_HEIGHT = 1;
+  const tableAvailableHeight =
+    (terminal.rows || 24) - STATUS_BAR_HEIGHT - TAB_LINE_HEIGHT - (searchOpen ? SEARCH_BOX_HEIGHT : 0);
 
   // Engine callbacks
   const onPagesWritten = (total: number) => {
@@ -272,7 +317,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
   // Initialize start time if we start immediately
   useEffect(() => {
     if (initialUrl) {
-      setStats(prev => ({ ...prev, startTime: Date.now() }));
+      setStats(prev => ({ ...prev, startTime: Date.now(), endTime: 0 }));
     }
   }, [initialUrl]);
 
@@ -309,6 +354,10 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     setDetailPage(null);
     setOptionsOpen(false);
     setFocusedPanel('table');
+    setView('pages');
+    setQuery({});
+    setSearchOpen(false);
+    setMenu(null);
     setSessionId(undefined);
     setTargetUrl(undefined);
     setStats(INITIAL_STATS);
@@ -390,6 +439,9 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
       if (input === 'e' && pageCount > 0) {
        runExport();
      }
+     if (input === 'E' && sessionId !== undefined) {
+       setMenu('export');
+     }
      if (input === 'o' && !optionsOpen) {
        setOptionsOpen(true);
      }
@@ -402,7 +454,39 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
      if (input === 'a') {
        runAnalysisNow();
      }
-   }, { isActive: state !== 'prompting' && state !== 'preparing' && !optionsOpen && !detailPage });
+     const nextView = viewForKey(input);
+     if (nextView) {
+       setView(nextView);
+     }
+     if (input === 'x') {
+       setQuery(clearFilters);
+     }
+     if (view === 'pages') {
+       if (input === '/') {
+         setSearchOpen(true);
+       }
+       if (input === 'F') {
+         setMenu('filter');
+       }
+       if (input === 'S') {
+         applyNextSort();
+       }
+     }
+     // While the search box or a menu is open, it owns the keyboard.
+   }, { isActive: state !== 'prompting' && state !== 'preparing' && !optionsOpen && !detailPage && !textInputOpen });
+
+  /** Show `message` in the status bar for 3 s. */
+  const flash = (message: string) => {
+    setExportMessage(message);
+    setTimeout(() => setExportMessage(''), 3000);
+  };
+
+  /** `S`: the next sort; says so when it turns follow off. */
+  const applyNextSort = () => {
+    const next = nextSort(query);
+    setQuery(next);
+    if (canFollow(query) && !canFollow(next)) flash('Follow is off while sorted');
+  };
 
   /** `p`: pause or resume the crawl, unless an `a` analysis must finish first (pauseToggleRefusal). */
   const togglePause = (engine: CrawlEngine) => {
@@ -416,16 +500,47 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     setIsPaused(engine.isPaused);
   };
 
-  const runExport = () => {
+  /** Run an export of the shown session; `write` returns the path and the flash message for its file name. */
+  const exportWith = (write: (id: number, domain: string) => { path: string; message: (name: string) => string }) => {
     if (sessionId === undefined) return;
     try {
-      const { csvPath } = exportResults(store, sessionId, targetUrl || 'crawl');
-      const csvName = csvPath.split('/').pop();
-      setExportMessage(`Exported to ${csvName}`);
-      setTimeout(() => setExportMessage(''), 3000);
+      const { path, message } = write(sessionId, targetUrl || 'crawl');
+      flash(message(path.split('/').pop() ?? path));
     } catch (err) {
       onCrawlError(err instanceof Error ? err : new Error(String(err)));
     }
+  };
+
+  /**
+   * `e`: in Pages, the current query's rows as CSV and JSON; in Issues (Images), every issue (image) row as CSV. The Pages
+   * count is the query's `total` re-read after flushing the write buffer (as the export does), so during a
+   * live crawl it matches the rows in the file rather than the last render.
+   */
+  const runExport = () => {
+    exportWith((id, domain) => {
+      if (view === 'issues') return { path: exportIssues(store, id, domain), message: (name) => `Exported to ${name}` };
+      if (view === 'images') return { path: exportImages(store, id, domain), message: (name) => `Exported to ${name}` };
+      store.buffer.flush();
+      const rows = isDefaultQuery(query) ? total : store.pages.count(id, query);
+      return {
+        path: exportResults(store, id, domain, undefined, query).csvPath,
+        message: (name) => pagesExportMessage(name, query, rows),
+      };
+    });
+  };
+
+  /** An `E` menu choice: a whole-session export. */
+  const runMenuExport = (choice: ExportChoice) => {
+    exportWith((id, domain) => {
+      const path =
+        choice === 'pages' ? exportResults(store, id, domain, undefined, {}).csvPath
+        : choice === 'issues' ? exportIssues(store, id, domain)
+        : choice === 'images' ? exportImages(store, id, domain)
+        : choice === 'broken-links' ? exportBrokenLinks(store, id, domain)
+        : choice === 'redirects' ? exportRedirects(store, id, domain)
+        : exportIssuesSummary(store, id, domain);
+      return { path, message: (name) => `Exported to ${name}` };
+    });
   };
 
   /**
@@ -459,9 +574,45 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
 
   const getRows = useCallback(
     (offset: number, limit: number): PageData[] =>
-      sessionId === undefined ? [] : store.pages.window(sessionId, offset, limit),
+      sessionId === undefined ? [] : store.pages.window(sessionId, offset, limit, query),
+    [store, sessionId, query],
+  );
+
+  // Rows matching the query: the session's page count when nothing filters. A filtered count is re-read at
+  // the (throttled) refresh version, not on each page count change.
+  const filteredTotal = useMemo(
+    () => (sessionId === undefined || isDefaultQuery(query) ? undefined : store.pages.count(sessionId, query)),
+    [store, sessionId, query, refreshVersion],
+  );
+  const total = filteredTotal ?? pageCount;
+
+  // The Issues view's rows: counted only while it is shown, and again after writes (throttled while crawling) or an analysis.
+  const issuesList = useMemo(
+    () => (view === 'issues' && sessionId !== undefined ? issueRows(store.issues.counts(sessionId)) : []),
+    [store, sessionId, refreshVersion, view],
+  );
+
+  // The Images view: its row count, re-read like the Issues counts, and its window reader.
+  const imageTotal = useMemo(
+    () => (view === 'images' && sessionId !== undefined ? store.images.count(sessionId) : 0),
+    [store, sessionId, refreshVersion, view],
+  );
+  const getImageRows = useCallback(
+    (offset: number, limit: number) => (sessionId === undefined ? [] : store.images.window(sessionId, offset, limit)),
     [store, sessionId],
   );
+
+  /** Enter on an image: the Pages view, showing only the pages that use it (other filters cleared, sort kept). */
+  const drillIntoImage = (imageUrl: string) => {
+    setQuery(q => ({ ...clearFilters(q), imageUrl }));
+    setView('pages');
+  };
+
+  /** Enter on an issue: the Pages view, showing only the pages that have it (other filters cleared, sort kept). */
+  const drillIntoIssue = (issueId: string) => {
+    setQuery(q => ({ ...clearFilters(q), issueId }));
+    setView('pages');
+  };
 
   const openDetail = (page: PageData) => {
     // Re-read the full row: the table's copy may predate later writes.
@@ -477,19 +628,21 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
 
   const handleMouse = (event: MouseEvent) => {
     if (event.type === 'wheel') {
+      // An open search box or menu owns the input; the hidden Pages table must not scroll under Issues.
+      if (textInputOpen) return;
       const delta = event.button === 64 ? -1 : 1;
       if (statsVisible && focusedPanel === 'sidebar' && sidebarRef.current) {
         sidebarRef.current.adjustScroll(delta);
-      } else if (tableRef.current) {
+      } else if (view === 'pages' && tableRef.current) {
         tableRef.current.adjustScroll(delta);
       }
       return;
     }
 
-    if (state !== 'crawling') return;
+    if (state !== 'crawling' || textInputOpen) return;
 
     if (event.type === 'press') {
-      const statusBarY = (stdout?.rows || 24) - 2;
+      const statusBarY = (terminal.rows || 24) - 2;
       if (event.y >= statusBarY) {
         const hintsText = getHintsText(isPaused);
 
@@ -513,14 +666,12 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
         const pauseLabel = isPaused ? 'p Resume' : 'p Pause';
         if (hitLabel(pauseLabel) && engineRef.current) {
           togglePause(engineRef.current);
-        } else if (hitLabel('s Stats')) {
-          toggleStats();
         } else if (hitLabel('c Console')) {
           setConsoleOpen(prev => !prev);
-        } else if (hitLabel('o Options')) {
-          setOptionsOpen(true);
         } else if (hitLabel('e Export') && pageCount > 0) {
           runExport();
+        } else if (hitLabel('E Exports') && sessionId !== undefined) {
+          setMenu('export');
         } else if (hitLabel('q Back')) {
           backToPrompt();
         }
@@ -611,9 +762,20 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
 
   const handleUrlSubmit = (url: string) => {
     setTargetUrl(url);
-    setStats(prev => ({ ...prev, startTime: Date.now() }));
+    setStats(prev => ({ ...prev, startTime: Date.now(), endTime: 0 }));
     setState('crawling');
   };
+
+  // After every hook: an early return above one would change the hook count when the width crosses MIN_WIDTH.
+  if (termWidth < MIN_WIDTH && state !== 'prompting' && state !== 'preparing') {
+    return (
+      <Box padding={2}>
+        <InkText color="yellow">
+          Terminal too narrow ({termWidth} columns). Please resize to at least {MIN_WIDTH} columns.
+        </InkText>
+      </Box>
+    );
+  }
 
   if (state === 'preparing' && pending) {
     const session = store.sessions.get(pending.id);
@@ -691,24 +853,108 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
         store={store}
         sessionId={sessionId}
         onOpen={setDetailPage}
-        height={stdout?.rows || 24}
+        height={terminal.rows || 24}
       />
     );
   }
 
-  const termHeight = stdout?.rows || 24;
+  const termHeight = terminal.rows || 24;
+  const tableWidth = statsVisible ? Math.floor(termWidth * 0.7) : termWidth;
 
   return (
     <Box flexDirection="column" width="100%" height={termHeight}>
+      <TabLine view={view} query={query} width={termWidth} issueTitle={issueTitle} />
+      {searchOpen && (
+        <SearchBox
+          initialValue={query.search ?? ''}
+          width={termWidth}
+          onSubmit={(value) => {
+            setQuery(q => withSearch(q, value));
+            setSearchOpen(false);
+          }}
+          onCancel={() => {
+            setQuery(q => withSearch(q, ''));
+            setSearchOpen(false);
+          }}
+        />
+      )}
       <Box flexDirection="row" flexGrow={1} overflowY="hidden">
-        <Table ref={tableRef} total={pageCount} getRows={getRows} dataVersion={dataVersion} isFocused={!optionsOpen && focusedPanel === 'table'} width={statsVisible ? Math.floor(termWidth * 0.7) : termWidth} availableHeight={tableAvailableHeight} onSelect={openDetail} />
+        {/* The Pages table stays mounted under the Issues view, so switching views keeps its selection. */}
+        <Box display={view === 'pages' ? 'flex' : 'none'}>
+          <Table
+            // A new query starts a new table: selection and scroll reset.
+            key={JSON.stringify(query)}
+            ref={tableRef}
+            total={total}
+            getRows={getRows}
+            dataVersion={refreshVersion}
+            isFocused={view === 'pages' && !optionsOpen && !textInputOpen && focusedPanel === 'table'}
+            width={tableWidth}
+            availableHeight={tableAvailableHeight}
+            onSelect={openDetail}
+            followAllowed={canFollow(query)}
+            header={
+              <Box justifyContent="center">
+                <InkText bold underline={!textInputOpen && focusedPanel === 'table'}>
+                  {hasFilters(query) ? `Crawled Pages · ${total} of ${pageCount} match` : 'Crawled Pages'}
+                </InkText>
+              </Box>
+            }
+          />
+        </Box>
+        {view === 'issues' && (
+          <IssuesView
+            rows={issuesList}
+            isFocused={!optionsOpen && !textInputOpen && focusedPanel === 'table'}
+            width={tableWidth}
+            height={tableAvailableHeight}
+            onDrill={drillIntoIssue}
+          />
+        )}
+        {view === 'images' && (
+          <ImagesView
+            total={imageTotal}
+            getRows={getImageRows}
+            dataVersion={refreshVersion}
+            isFocused={!optionsOpen && !textInputOpen && focusedPanel === 'table'}
+            width={tableWidth}
+            height={tableAvailableHeight}
+            onDrill={drillIntoImage}
+          />
+        )}
         {statsVisible && (
-          <Sidebar ref={sidebarRef} stats={stats} isFocused={focusedPanel === 'sidebar'} availableHeight={tableAvailableHeight} />
+          <Sidebar ref={sidebarRef} stats={stats} isFocused={!textInputOpen && focusedPanel === 'sidebar'} availableHeight={tableAvailableHeight} />
         )}
       </Box>
+      {menu === 'filter' && (
+        <Box position="absolute" marginTop={TAB_LINE_HEIGHT + 1} marginLeft={2}>
+          <ChoiceMenu<QuickFilter>
+            title="Filter"
+            options={QUICK_FILTERS}
+            onChoose={(f) => {
+              setQuery(q => applyQuickFilter(q, f));
+              setMenu(null);
+            }}
+            onCancel={() => setMenu(null)}
+          />
+        </Box>
+      )}
+      {menu === 'export' && (
+        <Box position="absolute" marginTop={TAB_LINE_HEIGHT + 1} marginLeft={2}>
+          <ChoiceMenu<ExportChoice>
+            title="Export"
+            options={EXPORT_CHOICES}
+            onChoose={(choice) => {
+              setMenu(null);
+              runMenuExport(choice);
+            }}
+            onCancel={() => setMenu(null)}
+          />
+        </Box>
+      )}
 
        {consoleOpen && (
-         <Box position="absolute" marginTop={(stdout?.rows || 24) - CONSOLE_PANEL_HEIGHT - STATUS_BAR_HEIGHT} width="100%">
+         <Box position="absolute" marginTop={(terminal.rows || 24) - CONSOLE_PANEL_HEIGHT - STATUS_BAR_HEIGHT} width="100%">
            <ConsolePanel messages={consoleMessages} visible={true} />
          </Box>
        )}

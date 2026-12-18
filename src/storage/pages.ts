@@ -1,21 +1,47 @@
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
-import type { FetchStatus, NewPage, PageData, RedirectType } from '../crawler/types.js';
+import type { FetchStatus, MixedContent, NewPage, PageData, RedirectType, SecurityHeaders, StoredDirectives } from '../crawler/types.js';
+import { runPageChecks } from '../analysis/issues/registry.js';
+import { IssueRepo } from './issues.js';
+import { buildOrderBy, buildWhere, hasFilters, isDefaultQuery, type PageQuery } from './page-query.js';
 import type { UrlRepo } from './urls.js';
 
 type Row = Record<string, SQLInputValue>;
+
+/** The joins every page read uses: `u` is the page's url, `f` its final url, `r` its redirect target. */
+const FROM = `FROM pages p
+JOIN urls u ON u.session_id = p.session_id AND u.id = p.url_id
+LEFT JOIN urls f ON f.session_id = p.session_id AND f.id = p.final_url_id
+LEFT JOIN urls r ON r.session_id = p.session_id AND r.id = p.redirect_url_id`;
 
 const SELECT = `
 SELECT p.seq, u.url AS url, f.url AS final_url, r.url AS redirect_url,
        p.status_code, p.fetch_status, p.error_message, p.content_type, p.response_time_ms, p.crawl_depth,
        p.title, p.meta_description, p.h1, p.word_count, p.canonical, p.meta_robots, p.x_robots_tag,
        p.is_indexable, p.indexability_reasons_json, p.redirect_type,
-       p.inlinks_count, p.unique_inlinks_count, p.outlinks_count, p.crawled_at, p.screenshot_path
-FROM pages p
-JOIN urls u ON u.session_id = p.session_id AND u.id = p.url_id
-LEFT JOIN urls f ON f.session_id = p.session_id AND f.id = p.final_url_id
-LEFT JOIN urls r ON r.session_id = p.session_id AND r.id = p.redirect_url_id`;
+       p.inlinks_count, p.unique_inlinks_count, p.outlinks_count, p.crawled_at, p.screenshot_path,
+       p.title_count, p.meta_description_count, p.h1_count, p.h1_2, p.h2_count, p.h2, p.first_heading_level,
+       p.title_outside_head, p.meta_description_outside_head, p.canonical_outside_head,
+       p.canonicals_json, p.canonical_header, p.directives_json, p.security_json, p.mixed_content_json,
+       p.insecure_form_count, p.unsafe_blank_count, p.protocol_relative_count, p.link_score
+${FROM}`;
 
 const WINDOW_SQL = `${SELECT} WHERE p.session_id = ? AND p.seq > ? ORDER BY p.seq LIMIT ?`;
+
+function nullableBool(v: SQLInputValue | undefined): boolean | null {
+    return v === null || v === undefined ? null : v === 1;
+}
+
+function parseJson<T>(v: SQLInputValue | undefined): T | null {
+    return typeof v === 'string' ? (JSON.parse(v) as T) : null;
+}
+
+function jsonOrNull(v: unknown): string | null {
+    return v === null || v === undefined ? null : JSON.stringify(v);
+}
+
+function boolOrNull(v: boolean | null): 0 | 1 | null {
+    return v === null ? null : v ? 1 : 0;
+}
 
 function toPage(r: Row): PageData {
     return {
@@ -46,15 +72,38 @@ function toPage(r: Row): PageData {
         outlinksCount: r['outlinks_count'] as number | null,
         crawledAt: (r['crawled_at'] as number | null) ?? 0,
         screenshotPath: (r['screenshot_path'] as string | null) ?? null,
+        titleCount: (r['title_count'] as number | null) ?? null,
+        metaDescriptionCount: (r['meta_description_count'] as number | null) ?? null,
+        h1Count: (r['h1_count'] as number | null) ?? null,
+        h1Second: (r['h1_2'] as string | null) ?? null,
+        h2Count: (r['h2_count'] as number | null) ?? null,
+        h2: (r['h2'] as string | null) ?? null,
+        firstHeadingLevel: (r['first_heading_level'] as number | null) ?? null,
+        titleOutsideHead: nullableBool(r['title_outside_head']),
+        metaDescriptionOutsideHead: nullableBool(r['meta_description_outside_head']),
+        canonicalOutsideHead: nullableBool(r['canonical_outside_head']),
+        canonicals: parseJson<string[]>(r['canonicals_json']),
+        canonicalHeader: (r['canonical_header'] as string | null) ?? null,
+        directives: parseJson<StoredDirectives>(r['directives_json']),
+        security: parseJson<SecurityHeaders>(r['security_json']),
+        mixedContent: parseJson<MixedContent>(r['mixed_content_json']),
+        insecureFormCount: (r['insecure_form_count'] as number | null) ?? null,
+        unsafeBlankCount: (r['unsafe_blank_count'] as number | null) ?? null,
+        protocolRelativeCount: (r['protocol_relative_count'] as number | null) ?? null,
+        linkScore: (r['link_score'] as number | null) ?? null,
     };
 }
 
 const UPSERT_SQL = `INSERT INTO pages (session_id, url_id, seq, final_url_id, status_code, fetch_status, error_message,
         content_type, response_time_ms, crawl_depth, title, meta_description, h1, word_count, canonical,
         meta_robots, x_robots_tag, is_indexable, indexability_reasons_json, redirect_url_id, redirect_type,
-        outlinks_count, crawled_at, screenshot_path)
+        outlinks_count, crawled_at, screenshot_path,
+        title_count, meta_description_count, h1_count, h1_2, h2_count, h2, first_heading_level,
+        title_outside_head, meta_description_outside_head, canonical_outside_head,
+        canonicals_json, canonical_header, directives_json, security_json, mixed_content_json,
+        insecure_form_count, unsafe_blank_count, protocol_relative_count)
      VALUES (?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM pages WHERE session_id = ?),
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (session_id, url_id) DO UPDATE SET
         final_url_id = excluded.final_url_id, status_code = excluded.status_code,
         fetch_status = excluded.fetch_status, error_message = excluded.error_message,
@@ -66,7 +115,16 @@ const UPSERT_SQL = `INSERT INTO pages (session_id, url_id, seq, final_url_id, st
         indexability_reasons_json = excluded.indexability_reasons_json,
         redirect_url_id = excluded.redirect_url_id, redirect_type = excluded.redirect_type,
         outlinks_count = excluded.outlinks_count, crawled_at = excluded.crawled_at,
-        screenshot_path = excluded.screenshot_path`;
+        screenshot_path = excluded.screenshot_path,
+        title_count = excluded.title_count, meta_description_count = excluded.meta_description_count,
+        h1_count = excluded.h1_count, h1_2 = excluded.h1_2, h2_count = excluded.h2_count, h2 = excluded.h2,
+        first_heading_level = excluded.first_heading_level, title_outside_head = excluded.title_outside_head,
+        meta_description_outside_head = excluded.meta_description_outside_head,
+        canonical_outside_head = excluded.canonical_outside_head, canonicals_json = excluded.canonicals_json,
+        canonical_header = excluded.canonical_header, directives_json = excluded.directives_json,
+        security_json = excluded.security_json, mixed_content_json = excluded.mixed_content_json,
+        insecure_form_count = excluded.insecure_form_count, unsafe_blank_count = excluded.unsafe_blank_count,
+        protocol_relative_count = excluded.protocol_relative_count`;
 
 export class PageRepo {
     /** upsertPage's statements, prepared on first use (they run in every buffered page op). */
@@ -75,6 +133,7 @@ export class PageRepo {
     constructor(
         private readonly db: DatabaseSync,
         private readonly urls: UrlRepo,
+        private readonly issues: IssueRepo = new IssueRepo(db, urls),
     ) {}
 
     private get statements(): { seqOf: StatementSync; upsert: StatementSync } {
@@ -94,7 +153,7 @@ export class PageRepo {
 
     /**
      * Like `upsert`, also reporting whether a new row was inserted (rather than a re-crawl updated), so
-     * callers can keep a page count without re-counting.
+     * callers can keep a page count without re-counting. Also replaces the page's page-scope issues.
      *
      * seq invariant: a session's seqs are contiguous 1..N. A new row takes MAX(seq) + 1, an update keeps
      * its seq, a rolled-back insert takes its seq with it, and rows are only ever deleted all at once
@@ -131,7 +190,26 @@ export class PageRepo {
             page.outlinksCount,
             page.crawledAt,
             page.screenshotPath,
+            page.titleCount,
+            page.metaDescriptionCount,
+            page.h1Count,
+            page.h1Second,
+            page.h2Count,
+            page.h2,
+            page.firstHeadingLevel,
+            boolOrNull(page.titleOutsideHead),
+            boolOrNull(page.metaDescriptionOutsideHead),
+            boolOrNull(page.canonicalOutsideHead),
+            jsonOrNull(page.canonicals),
+            page.canonicalHeader,
+            jsonOrNull(page.directives),
+            jsonOrNull(page.security),
+            jsonOrNull(page.mixedContent),
+            page.insecureFormCount,
+            page.unsafeBlankCount,
+            page.protocolRelativeCount,
         );
+        this.issues.replaceForPage(sessionId, urlId, runPageChecks(page));
         if (existing) return { seq: existing.seq, inserted: false };
         return { seq: (seqOf.get(sessionId, urlId) as { seq: number }).seq, inserted: true };
     }
@@ -147,8 +225,17 @@ export class PageRepo {
         return this.upsertPage(sessionId, page).inserted;
     }
 
-    count(sessionId: number): number {
-        return (this.db.prepare('SELECT COUNT(*) AS n FROM pages WHERE session_id = ?').get(sessionId) as { n: number }).n;
+    /**
+     * Pages matching `query`'s filters; its sort cannot change the count, but an unknown sort key throws,
+     * as in `window`.
+     */
+    count(sessionId: number, query: PageQuery = {}): number {
+        buildOrderBy(query);
+        if (!hasFilters(query)) {
+            return (this.db.prepare('SELECT COUNT(*) AS n FROM pages WHERE session_id = ?').get(sessionId) as { n: number }).n;
+        }
+        const where = buildWhere(sessionId, query);
+        return (this.db.prepare(`SELECT COUNT(*) AS n ${FROM} WHERE ${where.sql}`).get(...where.params) as { n: number }).n;
     }
 
     countFetched(sessionId: number): number {
@@ -160,13 +247,24 @@ export class PageRepo {
     }
 
     /**
-     * One window of pages in seq order: rows `offset + 1 .. offset + limit`. Seqs are contiguous 1..N
-     * (see upsertPage), so this seeks on the (session_id, seq) index instead of skipping `offset` rows.
+     * One window of the pages matching `query`, by row index: rows `offset + 1 .. offset + limit`. For the
+     * default query (crawl order, no filter) seqs are contiguous 1..N (see upsertPage), so it seeks on the
+     * (session_id, seq) index instead of skipping `offset` rows. Any other query filters with `buildWhere`,
+     * sorts by its whitelisted sort column with seq as the tiebreak, and pages with LIMIT/OFFSET.
+     * Throws on a sort key outside SORT_SQL.
      */
-    window(sessionId: number, offset: number, limit: number): PageData[] {
+    window(sessionId: number, offset: number, limit: number, query: PageQuery = {}): PageData[] {
+        if (isDefaultQuery(query)) {
+            return this.db
+                .prepare(WINDOW_SQL)
+                .all(sessionId, offset, limit)
+                .map((r) => toPage(r as Row));
+        }
+        const orderBy = buildOrderBy(query);
+        const where = buildWhere(sessionId, query);
         return this.db
-            .prepare(WINDOW_SQL)
-            .all(sessionId, offset, limit)
+            .prepare(`${SELECT} WHERE ${where.sql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`)
+            .all(...where.params, limit, offset)
             .map((r) => toPage(r as Row));
     }
 
@@ -181,8 +279,35 @@ export class PageRepo {
         return r ? toPage(r as Row) : undefined;
     }
 
-    /** Stream all pages in seq order using keyset pagination. */
-    *iterate(sessionId: number, batchSize = 5000): Generator<PageData> {
+    /**
+     * Stream the pages matching `query` in its order. The default query uses keyset pagination on seq. Any
+     * other query reads its ordered seq list in one statement first (a snapshot: rows written later are not
+     * yielded, and each row is yielded once), then loads the rows in seq batches, keeping that order.
+     */
+    *iterate(sessionId: number, batchSize = 5000, query: PageQuery = {}): Generator<PageData> {
+        if (!isDefaultQuery(query)) {
+            const orderBy = buildOrderBy(query);
+            const where = buildWhere(sessionId, query);
+            const seqs = (
+                this.db.prepare(`SELECT p.seq ${FROM} WHERE ${where.sql} ORDER BY ${orderBy}`).all(...where.params) as {
+                    seq: number;
+                }[]
+            ).map((r) => r.seq);
+            const batch = this.db.prepare(`${SELECT} WHERE p.session_id = ? AND p.seq IN (SELECT value FROM json_each(?))`);
+            for (let i = 0; i < seqs.length; i += batchSize) {
+                const ids = seqs.slice(i, i + batchSize);
+                const bySeq = new Map<number, PageData>();
+                for (const r of batch.all(sessionId, JSON.stringify(ids))) {
+                    const p = toPage(r as Row);
+                    bySeq.set(p.seq, p);
+                }
+                for (const seq of ids) {
+                    const p = bySeq.get(seq);
+                    if (p) yield p;
+                }
+            }
+            return;
+        }
         let after = 0;
         for (;;) {
             const rows = this.db
@@ -215,7 +340,7 @@ export class PageRepo {
      */
     clearSessionInTransaction(sessionId: number): void {
         if (!this.db.isTransaction) throw new Error('clearSessionInTransaction needs an open transaction');
-        for (const t of ['pages', 'links', 'queue', 'redirect_chains', 'urls']) {
+        for (const t of ['pages', 'links', 'queue', 'redirect_chains', 'page_issues', 'images', 'page_images', 'urls']) {
             this.db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sessionId);
         }
     }

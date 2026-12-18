@@ -4,8 +4,8 @@ import type { PageData } from '../crawler/types.js';
 import type { Store } from '../storage/store.js';
 import { formatDepthCell, formatStatusCell, truncateCell } from './table-window.js';
 import {
-  chainHopLines, fieldScrollFooter, fieldViewHeight, fieldWindow, formatLinkCells, linkFooter, linkPageSize,
-  listPosition, nextDetailSection, type DetailSection,
+  chainHopLines, fieldScrollFooter, fieldViewHeight, fieldWindow, formatLinkCells, issueLines, linkFooter, linkPageSize,
+  listPosition, nextDetailSection, SECTIONS, type DetailSection,
 } from './detail-sections.js';
 import { sanitizeForTerminal } from '../utils.js';
 import { openInViewer, openScreenshot, screenshotToOpen } from '../viewer.js';
@@ -92,17 +92,19 @@ export function buildFields(page: PageData, chain?: RedirectChain): DetailField[
 
 const LABEL_WIDTH = 20;
 
-const SECTION_TITLES: Record<DetailSection, string> = { fields: 'Fields', inlinks: 'Inlinks', outlinks: 'Outlinks' };
+const SECTION_TITLES: Record<DetailSection, string> = { fields: 'Fields', issues: 'Issues', inlinks: 'Inlinks', outlinks: 'Outlinks' };
 const URL_WIDTH = 60;
 const TYPE_WIDTH = 12;
 const ANCHOR_WIDTH = 24;
 const REL_WIDTH = 12;
+const STATUS_WIDTH = 6;
 
 export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive, store, sessionId, onOpen, height }) => {
   const [section, setSection] = useState<DetailSection>('fields');
   /** Absolute index of the selected link row; the page shown follows from it and the page size. */
   const [cursor, setCursor] = useState(0);
   const [fieldScroll, setFieldScroll] = useState(0);
+  const [issueScroll, setIssueScroll] = useState(0);
   const [status, setStatus] = useState('');
   const statusTimer = useRef<NodeJS.Timeout | undefined>(undefined);
   /** Bumped on unmount and on a page switch: a viewer result for an older value is dropped. */
@@ -118,9 +120,13 @@ export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive,
 
   const pageSize = linkPageSize(height);
   const fieldHeight = fieldViewHeight(height);
-  const listSection = section === 'fields' ? null : section;
+  const listSection = section === 'inlinks' || section === 'outlinks' ? section : null;
   const chain = useMemo(() => getChainFor(store, sessionId, page.url), [store, sessionId, page.url]);
   const fields = useMemo(() => buildFields(page, chain), [page, chain]);
+  const issues = useMemo(
+    () => (section === 'issues' ? issueLines(store.issues.forPage(sessionId, page.url)) : []),
+    [store, sessionId, page.url, section],
+  );
   // One page of rows and the total: the lists never load every edge of a page.
   const total = useMemo(() => {
     if (!listSection) return 0;
@@ -149,10 +155,13 @@ export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive,
     setStatus('');
   };
 
-  // Clamped on every render, so a resize never leaves the scroll position past the end.
-  const shown = fieldWindow(fieldScroll, fields.length, fieldHeight);
+  // The fields or the issues: both scroll the same way, each keeping its own position. Clamped on every
+  // render, so a resize never leaves the scroll position past the end.
+  const lines = section === 'issues' ? issues : fields;
+  const setScroll = section === 'issues' ? setIssueScroll : setFieldScroll;
+  const shown = fieldWindow(section === 'issues' ? issueScroll : fieldScroll, lines.length, fieldHeight);
   const scrollFields = (delta: number) => {
-    setFieldScroll(fieldWindow(shown.start + delta, fields.length, fieldHeight).start);
+    setScroll(fieldWindow(shown.start + delta, lines.length, fieldHeight).start);
   };
 
   useInput((_input, key) => {
@@ -218,7 +227,7 @@ export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive,
       </Box>
 
       <Box marginBottom={1} flexDirection="row">
-        {(['fields', 'inlinks', 'outlinks'] as const).map((s) => (
+        {SECTIONS.map((s) => (
           <Box key={s} marginRight={2}>
             <Text bold={s === section} color={s === section ? 'cyan' : 'gray'} inverse={s === section}>
               {` ${SECTION_TITLES[s]} `}
@@ -229,8 +238,10 @@ export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive,
 
       {listSection ? (
         <LinkList section={listSection} rows={rows} selected={selected} offset={offset} total={total} />
+      ) : section === 'issues' && issues.length === 0 ? (
+        <Text color="gray">No issues</Text>
       ) : (
-        <FieldList fields={fields} start={shown.start} end={shown.end} />
+        <FieldList fields={lines} start={shown.start} end={shown.end} noun={section === 'issues' ? 'issues' : 'fields'} />
       )}
 
       {/* Always one line, so the layout keeps its height. */}
@@ -249,8 +260,8 @@ export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive,
   );
 };
 
-const FieldList: React.FC<{ fields: DetailField[]; start: number; end: number }> = ({ fields, start, end }) => {
-  const footer = fieldScrollFooter(start, end, fields.length);
+const FieldList: React.FC<{ fields: DetailField[]; start: number; end: number; noun: string }> = ({ fields, start, end, noun }) => {
+  const footer = fieldScrollFooter(start, end, fields.length, noun);
   return (
     <Box flexDirection="column">
       {fields.slice(start, end).map((field, i) => (
@@ -285,6 +296,7 @@ const LinkList: React.FC<LinkListProps> = ({ section, rows, selected, offset, to
       <Box width={ANCHOR_WIDTH + 1}><Text bold>Anchor</Text></Box>
       <Box width={REL_WIDTH + 1}><Text bold>Rel</Text></Box>
       {section === 'outlinks' ? <Box width={4}><Text bold>Int</Text></Box> : null}
+      {section === 'inlinks' ? <Box width={STATUS_WIDTH}><Text bold>Status</Text></Box> : null}
     </Box>
   );
   return (
@@ -300,6 +312,11 @@ const LinkList: React.FC<LinkListProps> = ({ section, rows, selected, offset, to
             <Box width={ANCHOR_WIDTH + 1}><Text wrap="truncate">{truncateCell(cells.anchor, ANCHOR_WIDTH)}</Text></Box>
             <Box width={REL_WIDTH + 1}><Text wrap="truncate">{truncateCell(cells.rel, REL_WIDTH)}</Text></Box>
             {cells.scope ? <Box width={4}><Text color={cells.scope === 'int' ? 'green' : 'yellow'}>{cells.scope}</Text></Box> : null}
+            {cells.status !== undefined ? (
+              <Box width={STATUS_WIDTH}>
+                <Text color={row.fromStatus !== null && row.fromStatus >= 400 ? 'red' : undefined}>{cells.status}</Text>
+              </Box>
+            ) : null}
           </Box>
         );
       })}

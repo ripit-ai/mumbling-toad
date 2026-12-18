@@ -201,9 +201,11 @@ describe('Renderer', () => {
 
     it('loads third-party assets from any host', { timeout: TIMEOUT }, async () => {
         const s = await site();
-        const other = await site({ '/a.js': { headers: { 'content-type': 'text/javascript' }, body: '1' } }, '127.0.0.2');
+        // Another host by name: `localhost`, on 127.0.0.1. macOS has no 127.0.0.2 unless it is aliased.
+        const other = await site({ '/a.js': { headers: { 'content-type': 'text/javascript' }, body: '1' } });
+        const otherBase = `http://localhost:${new URL(other.url).port}`;
         const r = await launch();
-        await r.render(input(s, `<title>a</title><script src="${other.url}/a.js"></script>`));
+        await r.render(input(s, `<title>a</title><script src="${otherBase}/a.js"></script>`));
         expect(paths(other)).toContain('/a.js');
     });
 

@@ -14,6 +14,7 @@ const stats: CrawlStats = {
   errors: 0,
   blockedByRobots: 0,
   startTime: 1736936000000,
+  endTime: 1736936060000,
   uniqueUrlsFound: 2,
   indexableCount: 2,
   nonIndexableCount: 0,

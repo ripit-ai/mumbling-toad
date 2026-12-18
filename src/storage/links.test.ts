@@ -30,7 +30,7 @@ describe('LinkRepo', () => {
         expect(out).toEqual([
             {
                 fromUrl: `${E}/`, toUrl: `${E}/c`, type: 'hyperlink', anchor: 'C', rel: 'nofollow', nofollow: true,
-                isInternal: true, position: 0,
+                isInternal: true, position: 0, fromStatus: null,
             },
         ]);
         expect(store.links.countOutlinks(sid, `${E}/`)).toBe(1);
@@ -96,5 +96,35 @@ describe('LinkRepo', () => {
         store.links.replaceFrom(sid, `${E}/`, [link(`${E}/a`)]);
         expect(store.db.isTransaction).toBe(false);
         expect(store.links.countOutlinks(sid, `${E}/`)).toBe(1);
+    });
+
+    it('inlinks carry the source page status, null when the source was not crawled', () => {
+        store.pages.upsert(sid, makeNewPage(`${E}/x`));
+        store.links.replaceFrom(sid, `${E}/x`, [link(`${E}/t`)]);
+        store.links.replaceFrom(sid, `${E}/y`, [link(`${E}/t`)]);
+        expect(store.links.inlinks(sid, `${E}/t`, 0, 10).map((r) => [r.fromUrl, r.fromStatus])).toEqual([
+            [`${E}/x`, 200],
+            [`${E}/y`, null],
+        ]);
+    });
+
+    it('brokenLinks lists internal hyperlinks to 4xx/5xx targets, skipping external edges and 200 targets', () => {
+        store.pages.upsert(sid, makeNewPage(`${E}/`));
+        store.pages.upsert(sid, makeNewPage(`${E}/gone`, { statusCode: 404 }));
+        store.pages.upsert(sid, makeNewPage(`${E}/ok`));
+        store.pages.upsert(sid, makeNewPage('https://x.com/gone', { statusCode: 404 }));
+        store.pages.upsert(sid, makeNewPage(`${E}/down`, { statusCode: 500 }));
+        store.links.replaceFrom(sid, `${E}/`, [
+            link(`${E}/gone`, { anchor: 'Gone', position: 0 }),
+            link(`${E}/ok`, { position: 1 }),
+            link('https://x.com/gone', { isInternal: false, position: 2 }),
+            link(`${E}/gone`, { type: 'canonical', position: 3 }),
+            link(`${E}/unknown`, { position: 4 }),
+        ]);
+        store.links.replaceFrom(sid, `${E}/ok`, [link(`${E}/down`, { anchor: 'Down' })]);
+        expect([...store.links.brokenLinks(sid, 1)]).toEqual([
+            { source: `${E}/`, target: `${E}/gone`, anchor: 'Gone', status: 404 },
+            { source: `${E}/ok`, target: `${E}/down`, anchor: 'Down', status: 500 },
+        ]);
     });
 });

@@ -69,18 +69,18 @@ Dependencies matter more than individual scores. The link graph and an issues en
 | ~~F3~~ | ~~Record every redirect hop~~ (done) | ~~Response Codes tab, Redirect Chains report~~ | 0 | M | — |
 | ~~F4~~ | ~~Link graph (inlinks/outlinks)~~ (done) | ~~Inlinks / Outlinks lower-window tabs, All Inlinks export~~ | 0 | M | — |
 | ~~F5~~ | ~~Post-crawl analysis phase~~ (done) | ~~Crawl Analysis~~ | 0 | M | F4 |
-| F6 | Issues view with priorities | Issues tab, configurable issues (v25) | 1 | M | F5 |
-| F7 | Response code and redirect issues | Response Codes tab and filters | 1 | S | F3, F4 |
-| F8 | Broken links with source pages | Client Error (4xx) inlinks, Broken Links report | 1 | S | F4 |
-| F9 | Page title and meta description checks | Page Titles, Meta Description tabs | 1 | S | F5 |
-| F10 | Heading checks (H1, H2) | H1, H2 tabs | 1 | S | F5 |
-| F11 | Canonical checks | Canonicals tab | 1 | S | F4, F5 |
-| F12 | Full directives parsing | Directives tab | 1 | S | — |
-| F13 | Crawl depth and internal link counts | Crawl Depth, Inlinks columns, Link Score | 1 | S | F4 |
-| F14 | URL hygiene checks | URL tab | 1 | S | — |
-| F15 | Security checks | Security tab | 1 | S | — |
-| F16 | Filtering, search and views in the TUI | Tab filters, search box | 1 | M | — |
-| F17 | Better exports | Export, Bulk Export, Reports | 1 | S | F4, F6 |
+| ~~F6~~ | ~~Issues view with priorities~~ (done, except per-issue overrides → F33) | ~~Issues tab, configurable issues (v25)~~ | 1 | M | F5 |
+| ~~F7~~ | ~~Response code and redirect issues~~ (done) | ~~Response Codes tab and filters~~ | 1 | S | F3, F4 |
+| ~~F8~~ | ~~Broken links with source pages~~ (done) | ~~Client Error (4xx) inlinks, Broken Links report~~ | 1 | S | F4 |
+| ~~F9~~ | ~~Page title and meta description checks~~ (done) | ~~Page Titles, Meta Description tabs~~ | 1 | S | F5 |
+| ~~F10~~ | ~~Heading checks (H1, H2)~~ (done, except the heading outline and skipped-levels check) | ~~H1, H2 tabs~~ | 1 | S | F5 |
+| ~~F11~~ | ~~Canonical checks~~ (done) | ~~Canonicals tab~~ | 1 | S | F4, F5 |
+| ~~F12~~ | ~~Full directives parsing~~ (done) | ~~Directives tab~~ | 1 | S | — |
+| ~~F13~~ | ~~Crawl depth and internal link counts~~ (done) | ~~Crawl Depth, Inlinks columns, Link Score~~ | 1 | S | F4 |
+| ~~F14~~ | ~~URL hygiene checks~~ (done) | ~~URL tab~~ | 1 | S | — |
+| ~~F15~~ | ~~Security checks~~ (done) | ~~Security tab~~ | 1 | S | — |
+| ~~F16~~ | ~~Filtering, search and views in the TUI~~ (done, except the Links and Sitemaps views) | ~~Tab filters, search box~~ | 1 | M | — |
+| ~~F17~~ | ~~Better exports~~ (done, except filename patterns and output folder → F33) | ~~Export, Bulk Export, Reports~~ | 1 | S | F4, F6 |
 | F18 | XML sitemap audit | Sitemaps tab, Crawl Analysis | 2 | M | F5 |
 | F19 | List mode | Mode > List | 2 | S | — |
 | F20 | Headless CLI mode | Command-line interface, scheduling | 2 | M | F17 |
@@ -197,7 +197,7 @@ External links should be recorded as edges (and optionally checked with a `HEAD`
 
 These are the checks that make up most of a standard technical SEO audit.
 
-### F6. Issues view with priorities
+### ~~F6. Issues view with priorities~~ (done, except per-issue overrides → F33)
 
 **Screaming Frog:** the Issues tab lists 300+ issues, warnings and opportunities, each with a type (issue, warning, opportunity), a priority (high, medium, low), the affected URL count, and an explanation of what it means and how to fix it. Version 25 made issues configurable: turn them off or change their type and priority per crawl.
 
@@ -213,7 +213,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 **Effort:** M.
 
-### F7. Response code and redirect issues
+### ~~F7. Response code and redirect issues~~ (done)
 
 **Screaming Frog checks:** blocked by robots.txt, blocked resources, no response (timeouts, DNS failures, connection refused), 3xx redirects (with chains and loops), 4xx client errors, 5xx server errors, internal links to redirected URLs, redirects to non-indexable pages.
 
@@ -223,7 +223,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 **Effort:** S.
 
-### F8. Broken links with source pages
+### ~~F8. Broken links with source pages~~ (done)
 
 **Screaming Frog:** select a 4xx URL, then see every page linking to it, with anchor text. The "Client Error (4xx) Inlinks" bulk export is one of the most used exports.
 
@@ -233,7 +233,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 **Effort:** S.
 
-### F9. Page title and meta description checks
+### ~~F9. Page title and meta description checks~~ (done)
 
 **Screaming Frog checks (titles):** missing, duplicate, over 60 characters, below 30 characters, over/below pixel width (Screaming Frog's guidance cites about 561–580 px max and 200 px min), same as H1, multiple title tags, title outside `<head>`.
 
@@ -250,7 +250,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 **Effort:** S.
 
-### F10. Heading checks
+### ~~F10. Heading checks~~ (done, except the heading outline and skipped-levels check)
 
 **Screaming Frog checks:** H1 missing, duplicate, over 70 characters, multiple H1s, H1 not the first heading. The same set for H2. Columns show the first two of each.
 
@@ -260,7 +260,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 **Effort:** S.
 
-### F11. Canonical checks
+### ~~F11. Canonical checks~~ (done)
 
 **Screaming Frog checks:** missing canonical, self-referencing, canonicalized (points elsewhere), canonical points to non-indexable URL (redirect, 4xx, noindex), multiple conflicting canonicals, relative canonical, canonical outside `<head>`, canonical in HTTP `Link` header, canonical chains, unlinked canonical (only reachable through the canonical).
 
@@ -270,7 +270,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 **Effort:** S.
 
-### F12. Full directives parsing
+### ~~F12. Full directives parsing~~ (done)
 
 **Screaming Frog checks:** the Directives tab covers `index`/`noindex`, `follow`/`nofollow`, `none`, `noarchive`, `nosnippet`, `max-snippet`, `max-image-preview`, `max-video-preview`, `noimageindex`, `notranslate`, `unavailable_after`, `refresh`, from both meta robots and `X-Robots-Tag`, including bot-specific variants (`<meta name="googlebot">`).
 
@@ -280,7 +280,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 **Effort:** S.
 
-### F13. Crawl depth and internal link counts
+### ~~F13. Crawl depth and internal link counts~~ (done)
 
 **Screaming Frog:** Crawl Depth column (clicks from the start URL), unique inlinks count, outlinks counts, and Link Score (an internal PageRank-like score, 0–100), computed in Crawl Analysis.
 
@@ -290,7 +290,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 **Effort:** S.
 
-### F14. URL hygiene checks
+### ~~F14. URL hygiene checks~~ (done)
 
 **Screaming Frog checks:** uppercase characters, underscores, non-ASCII characters, multiple slashes, repetitive path segments, URLs with parameters, spaces, URLs over 115 characters, internal search URLs, fragment-only links, duplicate URLs differing only by case or trailing slash.
 
@@ -300,7 +300,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 **Effort:** S.
 
-### F15. Security checks
+### ~~F15. Security checks~~ (done)
 
 **Screaming Frog checks:** HTTP URLs, mixed content (HTTPS page loading HTTP resources), form on HTTP URL, form posting to HTTP, unsafe cross-origin links (`target="_blank"` without `rel="noopener"`), protocol-relative resource links, and missing security headers: HSTS, Content-Security-Policy, X-Content-Type-Options, X-Frame-Options, Referrer-Policy.
 
@@ -310,7 +310,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 **Effort:** S.
 
-### F16. Filtering, search and views in the TUI
+### ~~F16. Filtering, search and views in the TUI~~ (done, except the Links and Sitemaps views)
 
 **Screaming Frog:** each tab has filters (for example, Page Titles > Duplicate), there's a search box over the current view, and columns can be sorted, hidden and reordered.
 
@@ -326,7 +326,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 **Effort:** M.
 
-### F17. Better exports
+### ~~F17. Better exports~~ (done, except filename patterns and output folder → F33)
 
 **Screaming Frog:** export any tab or filter as shown, bulk exports (all inlinks, all outlinks, response codes with inlinks, images missing alt text with source pages), and reports (redirect chains, canonical chains, crawl overview). Version 25 added Markdown export and custom export filename patterns.
 

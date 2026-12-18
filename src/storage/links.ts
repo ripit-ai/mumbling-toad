@@ -15,15 +15,31 @@ export interface LinkInput {
 
 export interface LinkRow extends LinkInput {
     fromUrl: string;
+    /** The source page's status code; null when the source has no page row or no response. */
+    fromStatus: number | null;
 }
 
 type Row = Record<string, SQLInputValue>;
 
 const SELECT = `
-SELECT f.url AS from_url, t.url AS to_url, l.type, l.anchor, l.rel, l.nofollow, l.is_internal, l.position
+SELECT f.url AS from_url, t.url AS to_url, l.type, l.anchor, l.rel, l.nofollow, l.is_internal, l.position,
+       fp.status_code AS from_status
 FROM links l
 JOIN urls f ON f.session_id = l.session_id AND f.id = l.from_url_id
-JOIN urls t ON t.session_id = l.session_id AND t.id = l.to_url_id`;
+JOIN urls t ON t.session_id = l.session_id AND t.id = l.to_url_id
+LEFT JOIN pages fp ON fp.session_id = l.session_id AND fp.url_id = l.from_url_id`;
+
+/**
+ * A batch of a session's broken internal hyperlinks (session id, rowid lower bound exclusive, limit). NOT
+ * INDEXED forces a rowid range scan, as link-score's EDGE_SQL does, so a batch never sorts the session.
+ */
+const BROKEN_SQL = `SELECT l.rowid AS rid, f.url AS source, t.url AS target, l.anchor, tp.status_code AS status
+FROM links l NOT INDEXED
+JOIN pages tp ON tp.session_id = l.session_id AND tp.url_id = l.to_url_id
+JOIN urls f ON f.session_id = l.session_id AND f.id = l.from_url_id
+JOIN urls t ON t.session_id = l.session_id AND t.id = l.to_url_id
+WHERE l.session_id = ? AND l.rowid > ? AND l.type = 'hyperlink' AND l.is_internal = 1 AND tp.status_code >= 400
+ORDER BY l.rowid LIMIT ?`;
 
 function toRow(r: Row): LinkRow {
     return {
@@ -35,6 +51,7 @@ function toRow(r: Row): LinkRow {
         nofollow: r['nofollow'] === 1,
         isInternal: r['is_internal'] === 1,
         position: (r['position'] as number | null) ?? 0,
+        fromStatus: (r['from_status'] as number | null) ?? null,
     };
 }
 
@@ -109,6 +126,28 @@ export class LinkRepo {
             .prepare(`${SELECT} WHERE l.session_id = ? AND l.from_url_id = ? ORDER BY l.position, l.rowid LIMIT ? OFFSET ?`)
             .all(sessionId, id, limit, offset)
             .map((r) => toRow(r as Row));
+    }
+
+    /** Internal hyperlinks whose target page answered 4xx or 5xx, in link rowid order (keyset paged). */
+    *brokenLinks(
+        sessionId: number,
+        batchSize = 5000,
+    ): Generator<{ source: string; target: string; anchor: string; status: number }> {
+        const stmt = this.db.prepare(BROKEN_SQL);
+        let after = 0;
+        for (;;) {
+            const rows = stmt.all(sessionId, after, batchSize) as Row[];
+            for (const r of rows) {
+                yield {
+                    source: r['source'] as string,
+                    target: r['target'] as string,
+                    anchor: (r['anchor'] as string | null) ?? '',
+                    status: r['status'] as number,
+                };
+            }
+            if (rows.length < batchSize) return;
+            after = rows[rows.length - 1]!['rid'] as number;
+        }
     }
 
     countInlinks(sessionId: number, url: string): number {

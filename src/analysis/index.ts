@@ -1,11 +1,13 @@
 /**
  * The post-crawl analysis phase: whole-session computations that can't be done page by page while
- * crawling (redirect chains, inlink counts). Runs on the main thread, so analyses read in batches and
+ * crawling (redirect chains, inlink counts, link score, issues). Runs on the main thread, so analyses read in batches and
  * yield between them to keep the TUI responsive.
  */
 import type { Store } from '../storage/store.js';
 import { analysisTransaction } from './transaction.js';
 import { inlinkCounts } from './inlink-counts.js';
+import { issuesAnalysis } from './issue-analysis.js';
+import { linkScore } from './link-score.js';
 import { redirectChains } from './redirect-chains.js';
 
 export interface AnalysisContext {
@@ -22,7 +24,7 @@ export interface Analysis {
 }
 
 /** Every analysis, in the order they run. */
-export const ANALYSES: readonly Analysis[] = [redirectChains, inlinkCounts];
+export const ANALYSES: readonly Analysis[] = [redirectChains, inlinkCounts, linkScore, issuesAnalysis];
 
 export interface AnalysisProgress {
     /** 1-based position of the running analysis. */

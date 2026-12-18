@@ -1,5 +1,5 @@
 import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
-import type { CrawlOptions, NewPage, PageData } from '../crawler/types.js';
+import { NO_AUDIT_FIELDS, type CrawlOptions, type NewPage, type PageData } from '../crawler/types.js';
 import type { Store } from '../storage/store.js';
 
 /** A complete NewPage with harmless defaults, for tests. */
@@ -27,13 +27,14 @@ export function makeNewPage(url: string, over: Partial<NewPage> = {}): NewPage {
         outlinksCount: null,
         crawledAt: 0,
         screenshotPath: null,
+        ...NO_AUDIT_FIELDS,
         ...over,
     };
 }
 
 /** A complete PageData (as read from the store), for tests. */
 export function makePage(url: string, over: Partial<PageData> = {}): PageData {
-    return { ...makeNewPage(url), seq: 1, inlinksCount: null, uniqueInlinksCount: null, ...over };
+    return { ...makeNewPage(url), seq: 1, inlinksCount: null, uniqueInlinksCount: null, linkScore: null, ...over };
 }
 
 /** Create a session in the store and return its id. */
