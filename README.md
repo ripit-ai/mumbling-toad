@@ -390,7 +390,7 @@ Without `--debug`, Crawlee's own logging is turned off; crawl errors and console
 
 ```bash
 pnpm dev          # Run from source with tsx (debug logging at "debug" level)
-pnpm build        # Bundle src/cli.tsx to dist/ with tsup (ESM + type declarations)
+pnpm build        # Bundle src/bin.ts to dist/cli.js with tsup (ESM + type declarations)
 pnpm start        # Run the built CLI
 pnpm test         # Run the Vitest suite once
 pnpm lint         # ESLint over .ts/.tsx files
@@ -407,7 +407,8 @@ pnpm 12 refuses packages published within its minimum release age (about a day).
 
 ```
 src/
-├── cli.tsx               Entry point: parses flags, renders <App>
+├── bin.ts                Executable: sets NODE_ENV=production before React loads, then runs cli.tsx
+├── cli.tsx               Parses flags, renders <App>
 ├── app.tsx               App state, key and mouse handling, wires the engine to the UI
 ├── analysis/             Post-crawl analyses: redirect chains, inlink counts
 ├── constants.ts          Defaults, table column definitions, minimum terminal width
