@@ -51,7 +51,10 @@ export function rebuildStats(store: Store, sessionId: number, pendingInQueue: nu
         pagesInQueue: pendingInQueue,
         errors: totals['errors'] ?? 0,
         blockedByRobots: totals['blocked'] ?? 0,
-        startTime: session.startedAt ?? 0,
+        // The last run's clock, as the engine saved it; a stored session's clock never runs. Sessions saved
+        // before end times were kept stop at their end, else their last sign of life.
+        startTime: session.stats?.startTime || session.startedAt || 0,
+        endTime: session.stats?.endTime || session.endedAt || session.heartbeatAt || session.updatedAt,
         uniqueUrlsFound: pagesCrawled + pendingInQueue,
         indexableCount: totals['indexable'] ?? 0,
         nonIndexableCount: totals['non_indexable'] ?? 0,

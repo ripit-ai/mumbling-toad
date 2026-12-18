@@ -93,6 +93,7 @@ const INITIAL_STATS: CrawlStats = {
   errors: 0,
   blockedByRobots: 0,
   startTime: 0,
+  endTime: 0,
   uniqueUrlsFound: 0,
   indexableCount: 0,
   nonIndexableCount: 0,
@@ -313,7 +314,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
   // Initialize start time if we start immediately
   useEffect(() => {
     if (initialUrl) {
-      setStats(prev => ({ ...prev, startTime: Date.now() }));
+      setStats(prev => ({ ...prev, startTime: Date.now(), endTime: 0 }));
     }
   }, [initialUrl]);
 
@@ -740,7 +741,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
 
   const handleUrlSubmit = (url: string) => {
     setTargetUrl(url);
-    setStats(prev => ({ ...prev, startTime: Date.now() }));
+    setStats(prev => ({ ...prev, startTime: Date.now(), endTime: 0 }));
     setState('crawling');
   };
 

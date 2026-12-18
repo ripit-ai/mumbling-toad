@@ -3,6 +3,7 @@ import { Box, Text, useInput } from 'ink';
 import { CrawlStats } from '../crawler/types.js';
 import { computeScrollbar } from '../scrollbar.js';
 import { sanitizeForTerminal } from '../utils.js';
+import { useNow } from '../hooks/use-now.js';
 
 interface SidebarProps {
   stats: CrawlStats;
@@ -31,11 +32,20 @@ interface StatRow {
   labelDim?: boolean;
 }
 
-export function buildStatRows(stats: CrawlStats): StatRow[] {
-  const elapsedMs = stats.startTime > 0
-    ? Date.now() - stats.startTime - stats.pausedDurationMs
-    : 0;
-  const elapsedSeconds = elapsedMs / 1000;
+/** Whether the run's clock is running: started and not stopped (stats saved before `endTime` existed lack it). */
+export function clockRunning(stats: CrawlStats): boolean {
+  return stats.startTime > 0 && !stats.endTime;
+}
+
+/** The run's elapsed time, less paused time: up to `now` while the clock runs, up to where it stopped otherwise. */
+export function elapsedMs(stats: CrawlStats, now: number): number {
+  if (stats.startTime <= 0) return 0;
+  return Math.max(0, (stats.endTime || now) - stats.startTime - stats.pausedDurationMs);
+}
+
+export function buildStatRows(stats: CrawlStats, now: number): StatRow[] {
+  const elapsed = elapsedMs(stats, now);
+  const elapsedSeconds = elapsed / 1000;
   const pagesPerSecond = elapsedSeconds > 0 ? (stats.pagesCrawled / elapsedSeconds).toFixed(1) : '0.0';
   const avgResponseTime = stats.pagesCrawled > 0
     ? Math.round(stats.totalResponseTimeMs / stats.pagesCrawled)
@@ -51,7 +61,7 @@ export function buildStatRows(stats: CrawlStats): StatRow[] {
     { type: 'pair', label: 'Errors:', value: String(stats.errors), valueColor: stats.errors > 0 ? 'red' : 'green', valueBold: true },
     { type: 'pair', label: 'Blocked (robots.txt):', value: String(stats.blockedByRobots), valueColor: stats.blockedByRobots > 0 ? 'yellow' : undefined },
     { type: 'separator' },
-    { type: 'pair', label: 'Elapsed Time:', value: formatDuration(elapsedMs) },
+    { type: 'pair', label: 'Elapsed Time:', value: formatDuration(elapsed) },
     { type: 'pair', label: 'Pages/Second:', value: pagesPerSecond },
     { type: 'pair', label: 'Avg Response:', value: `${avgResponseTime}ms` },
     { type: 'separator' },
@@ -79,7 +89,9 @@ const BORDER_HEIGHT = 2;
 export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(({ stats, isFocused = false, availableHeight }, ref) => {
   const [scrollOffset, setScrollOffset] = useState(0);
 
-  const rows = buildStatRows(stats);
+  // The UI keeps its own clock: once a second while the run is timing, whatever the crawl is doing.
+  const now = useNow(1000, clockRunning(stats));
+  const rows = buildStatRows(stats, now);
   const totalRows = rows.length;
 
   const innerHeight = availableHeight !== undefined

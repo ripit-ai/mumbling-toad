@@ -24,6 +24,13 @@ export interface CrawlStats {
   /** Timestamp when crawl started (milliseconds since epoch) */
   startTime: number;
 
+  /**
+   * When the run's clock stopped (milliseconds since epoch), or 0 while it runs. Set when a run ends, and in
+   * snapshots taken while paused, so elapsed time is `(endTime || now) - startTime - pausedDurationMs`.
+   * Stats saved before this field existed lack it.
+   */
+  endTime: number;
+
   /** Total unique URLs discovered during crawl */
   uniqueUrlsFound: number;
 

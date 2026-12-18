@@ -115,7 +115,7 @@ Every crawl is stored in a SQLite database as a session, so crawls survive a qui
 - **Tab line** (top): the current view (`1` Pages, `2` Issues) and, on the right, the active filters and sort. With a drill-down active it also shows the issue.
 
 - **Results table** (left): one row per crawled URL. Columns that don't fit are hidden; scroll sideways with ← and →. Columns, in priority order: URL, Status, Title, Indexable, Redirect To, Canonical, Time (ms), H1, Words, Meta Desc, Content Type, Depth, Inlinks. Redirect To is the target of a redirect or meta refresh row; Inlinks is the number of hyperlinks pointing at the page, filled in by the [analysis](#analysis) (empty until it has run). While you're at the bottom of the table it follows new rows as they arrive.
-- **Statistics sidebar** (right, toggle with `s`): pages crawled, pages in queue, errors, elapsed time (excluding time spent paused), pages per second, average response time, unique URLs found, indexable and non-indexable counts, and breakdowns by status code class (`2xx`, `3xx`, ...) and content type. Hiding it gives the table the full terminal width, so more columns fit.
+- **Statistics sidebar** (right, toggle with `s`): pages crawled, pages in queue, errors, elapsed time (excluding time spent paused; it counts every second during a crawl and, for a stopped or stored session, shows how long its last run took), pages per second, average response time, unique URLs found, indexable and non-indexable counts, and breakdowns by status code class (`2xx`, `3xx`, ...) and content type. Hiding it gives the table the full terminal width, so more columns fit.
 - **Status bar** (bottom): key hints (`s` statistics, `o` options, `←→` columns and Tab focus still work, but no longer fit in the hints), export confirmations, the latest error, `Analyzing: <step> (<n>/<total>) <pct>%` while the analysis runs, and a `[C: n]` badge counting console messages. When no crawl is running, `a Analyze` replaces the pause hint.
 - **Issues view** (press `2`): one row per issue that at least one page has, with its type, priority, category and URL count. See [Issues](#issues).
 - **Page detail**: press Enter on a row to see every field for that page, including its issues, link score, inlink counts and the [redirect chain](#redirects) it belongs to (a chain of more than 3 URLs shows its first and final URL). Tab switches between the Fields, Issues, Inlinks and Outlinks sections; the Inlinks list has a Status column with each linking page's status code. The Screenshot field shows the saved screenshot's path (or `—`), and `v` opens it in the system image viewer. The Issues section lists that page's issues with details. The lists show every edge type in their Type column (hyperlink, canonical, redirect, meta-refresh, javascript-redirect), while the Inlinks field counts hyperlinks only.
@@ -423,7 +423,7 @@ src/
 ├── export/               CSV, JSON, issue, broken link, redirect and Markdown writers
 ├── sessions/             Session lifecycle (create, resume, restart), launch plan, list formatting
 ├── storage/              SQLite store: schema, sessions, pages, queue, write buffer
-├── hooks/                Mouse events, terminal size (re-renders on resize)
+├── hooks/                Mouse events, terminal size (re-renders on resize), the UI's own clock
 ├── mouse-parser.ts       SGR mouse escape sequence parser
 ├── console-capture.ts    Captures console.* output for the console panel
 ├── debug-logger.ts       --debug log file writer

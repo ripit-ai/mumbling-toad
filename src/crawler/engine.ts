@@ -102,6 +102,7 @@ function emptyStats(): CrawlStats {
     errors: 0,
     blockedByRobots: 0,
     startTime: 0,
+    endTime: 0,
     uniqueUrlsFound: 0,
     indexableCount: 0,
     nonIndexableCount: 0,
@@ -302,6 +303,7 @@ export class CrawlEngine {
       this.stats = emptyStats();
     }
     this.stats.startTime = Date.now();
+    this.stats.endTime = 0;
 
     store.sessions.update(sessionId, { status: this._isPaused ? 'paused' : 'running', endedAt: null });
 
@@ -467,6 +469,7 @@ export class CrawlEngine {
       this.stats.pausedDurationMs += Date.now() - this.pausedAt;
       this.pausedAt = 0;
     }
+    this.stats.endTime = Date.now();
 
     const { store, sessionId } = this;
     this.safeFlush();
@@ -512,6 +515,8 @@ export class CrawlEngine {
     }
     void this.closeRenderer();
     const err = new Error('lost session lock: another process took this session over');
+    // currentStats() adds a pause in progress to pausedDurationMs, so the clock stops where it stood.
+    this.stats.endTime = Date.now();
     this.callbacks.onLogMessage?.('ERROR', err.message);
     this.callbacks.onCrawlError(err);
     this.callbacks.onCrawlComplete(this.currentStats());
@@ -542,6 +547,8 @@ export class CrawlEngine {
     if (this._isPaused) {
       this.resume();
     }
+    // The run's clock stops here, before the post-crawl analyses.
+    this.stats.endTime = Date.now();
 
     this.clearTimers();
     this.cancelWaits();
@@ -1008,9 +1015,19 @@ export class CrawlEngine {
     }
   }
 
+  /**
+   * The stats as of now. A pause in progress counts as paused time, and while paused the clock is shown
+   * stopped at this snapshot: with the pause counted up to the same moment, the elapsed time it gives is
+   * the one the pause began at, so the UI's own clock cannot run on between snapshots.
+   */
   private currentStats(): CrawlStats {
-    const activePausedMs = this.pausedAt > 0 ? Date.now() - this.pausedAt : 0;
-    return { ...this.stats, pausedDurationMs: this.stats.pausedDurationMs + activePausedMs };
+    const now = Date.now();
+    const activePausedMs = this.pausedAt > 0 ? now - this.pausedAt : 0;
+    return {
+      ...this.stats,
+      pausedDurationMs: this.stats.pausedDurationMs + activePausedMs,
+      ...(this.pausedAt > 0 && !this.stats.endTime ? { endTime: now } : {}),
+    };
   }
 
   private emitStats(): void {
@@ -1026,7 +1043,10 @@ export class CrawlEngine {
   private persistStats(): void {
     if (!this.isRunning) return;
     try {
-      const stats = this.currentStats();
+      // Saved with the clock stopped at this save: if the process dies, the stored session's elapsed time
+      // ends here rather than running on.
+      const current = this.currentStats();
+      const stats = { ...current, endTime: current.endTime || Date.now() };
       this.store.sessions.update(this.sessionId, { stats, pausedDurationMs: stats.pausedDurationMs });
     } catch (err) {
       this.logError('Failed to save crawl stats', err);

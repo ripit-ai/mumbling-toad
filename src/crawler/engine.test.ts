@@ -73,6 +73,44 @@ describe('CrawlEngine (SQLite-backed)', () => {
         expect(written.at(-1)).toBe(5);
         expect(completed).toHaveLength(1);
         expect(completed[0]!.pagesCrawled).toBe(5);
+        // The run's clock stops when it ends, and the saved stats keep where it stopped.
+        expect(completed[0]!.endTime).toBeGreaterThanOrEqual(completed[0]!.startTime);
+        expect(completed[0]!.startTime).toBeGreaterThan(0);
+        expect(session.stats?.endTime).toBe(completed[0]!.endTime);
+    }, 20_000);
+
+    it('stops the clock in its stats while paused and restarts it on resume', async () => {
+        // A slow page keeps the crawl going while it is paused.
+        site = await startFixtureSite({ ...linkedSite(1), '/': { body: '<a href="/slow">s</a>' }, '/slow': { body: 'x', delayMs: 3_000 } });
+        store = Store.open(tmpFile());
+        const sid = makeSession(store, `${site.url}/`, FAST);
+        const snapshots: CrawlStats[] = [];
+        const { cb } = callbacks();
+        const engine = new CrawlEngine(store, sid, { ...cb, onStatsUpdate: (s) => snapshots.push(s) });
+        const done = engine.start('new');
+        const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+        try {
+            while (snapshots.length === 0) await wait(20);
+            expect(snapshots.at(-1)!.endTime).toBe(0);
+            engine.pause();
+            const from = snapshots.length;
+            await wait(1_200); // the engine emits stats every 500 ms
+            const paused = snapshots.slice(from);
+            expect(paused.length).toBeGreaterThanOrEqual(2);
+            // Each paused snapshot stops the clock at the same elapsed time.
+            const elapsed = paused.map((s) => s.endTime - s.startTime - s.pausedDurationMs);
+            for (const s of paused) expect(s.endTime).toBeGreaterThan(0);
+            expect(Math.max(...elapsed) - Math.min(...elapsed)).toBeLessThan(50);
+            engine.resume();
+            await wait(700);
+            expect(snapshots.at(-1)!.endTime).toBe(0);
+            engine.abort();
+            // Stopped mid-run: the saved stats keep where the clock stopped.
+            expect(store.sessions.get(sid)!.stats?.endTime).toBeGreaterThan(0);
+        } finally {
+            engine.abort();
+            await done.catch(() => {});
+        }
     }, 20_000);
 
     it('measures response time after the request delay', async () => {
