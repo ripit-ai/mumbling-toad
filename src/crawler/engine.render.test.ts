@@ -25,6 +25,7 @@ const RENDER: Partial<CrawlOptions> = {
     requestDelayMs: 0,
     maxConcurrency: 2,
     respectRobotsTxt: false,
+    readSitemaps: false,
     renderJs: true,
     renderWaitMs: 2000,
 };

@@ -28,7 +28,7 @@ function callbacks() {
     return { cb, completed };
 }
 
-const FAST: Partial<CrawlOptions> = { requestDelayMs: 0, maxConcurrency: 2, respectRobotsTxt: false };
+const FAST: Partial<CrawlOptions> = { requestDelayMs: 0, maxConcurrency: 2, respectRobotsTxt: false, readSitemaps: false };
 
 describe('CrawlEngine redirects, meta refresh and error responses (F3)', () => {
     const sites: FixtureSite[] = [];

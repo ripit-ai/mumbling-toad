@@ -12,7 +12,7 @@ const png = (bytes = 10): FixtureRoute => ({
     headers: { 'content-type': 'image/png', 'content-length': String(bytes) },
     body: 'x'.repeat(bytes),
 });
-const FAST: Partial<CrawlOptions> = { requestDelayMs: 0, maxConcurrency: 2, respectRobotsTxt: false };
+const FAST: Partial<CrawlOptions> = { requestDelayMs: 0, maxConcurrency: 2, respectRobotsTxt: false, readSitemaps: false };
 
 describe('CrawlEngine images', () => {
     const sites: FixtureSite[] = [];

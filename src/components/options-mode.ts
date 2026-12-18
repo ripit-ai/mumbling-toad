@@ -19,6 +19,8 @@ export const ALL_FIELDS: (keyof CrawlOptions)[] = [
   'maxDepth',
   'respectRobotsTxt',
   'respectMetaRobots',
+  'readSitemaps',
+  'crawlSitemapUrls',
   'renderJs',
   'blockAssets',
   'renderWaitMs',
@@ -75,7 +77,7 @@ export type OptionsSection = 'crawl' | 'scope' | 'requests' | 'browser';
 
 export const OPTIONS_SECTIONS: readonly { id: OptionsSection; label: string; fields: (keyof CrawlOptions)[] }[] = [
   { id: 'crawl', label: 'Crawl', fields: ['maxConcurrency', 'requestDelayMs', 'maxPages', 'maxDepth'] },
-  { id: 'scope', label: 'Scope', fields: ['crawlScope', 'include', 'exclude'] },
+  { id: 'scope', label: 'Scope', fields: ['crawlScope', 'include', 'exclude', 'readSitemaps', 'crawlSitemapUrls'] },
   { id: 'requests', label: 'Requests', fields: ['userAgent', 'respectRobotsTxt', 'respectMetaRobots', 'robotsUserAgent'] },
   { id: 'browser', label: 'Browser', fields: ['renderJs', 'blockAssets', 'renderWaitMs', 'screenshots', 'viewport'] },
 ];

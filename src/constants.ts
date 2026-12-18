@@ -66,6 +66,8 @@ export const DEFAULT_CRAWL_OPTIONS: CrawlOptions = {
   maxDepth: 10,
   respectRobotsTxt: true,
   respectMetaRobots: true,
+  readSitemaps: true,
+  crawlSitemapUrls: true,
   renderJs: false,
   blockAssets: false,
   renderWaitMs: 5000,

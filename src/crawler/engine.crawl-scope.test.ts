@@ -24,7 +24,7 @@ function callbacks() {
     return { cb, completed };
 }
 
-const FAST: Partial<CrawlOptions> = { requestDelayMs: 0, maxConcurrency: 2, respectRobotsTxt: false };
+const FAST: Partial<CrawlOptions> = { requestDelayMs: 0, maxConcurrency: 2, respectRobotsTxt: false, readSitemaps: false };
 
 /** Routes keyed by `<host><path>`; the fixture picks the route from the x-test-host header. */
 type HostRoutes = Record<string, FixtureRoute>;
