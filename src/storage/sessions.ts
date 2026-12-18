@@ -22,6 +22,8 @@ export interface SessionRecord {
     pausedDurationMs: number;
     analysisStatus: string | null;
     analysisCompletedAt: number | null;
+    /** When sitemap discovery completed for this session; null until then (a restart clears it). */
+    sitemapsReadAt: number | null;
 }
 
 export const HEARTBEAT_INTERVAL_MS = 5_000;
@@ -69,6 +71,7 @@ function rowToSession(r: Row): SessionRecord {
         pausedDurationMs: r['paused_duration_ms'] as number,
         analysisStatus: r['analysis_status'] as string | null,
         analysisCompletedAt: r['analysis_completed_at'] as number | null,
+        sitemapsReadAt: (r['sitemaps_read_at'] as number | null) ?? null,
     };
 }
 
@@ -87,6 +90,7 @@ const COLUMNS: Record<string, string> = {
     pausedDurationMs: 'paused_duration_ms',
     analysisStatus: 'analysis_status',
     analysisCompletedAt: 'analysis_completed_at',
+    sitemapsReadAt: 'sitemaps_read_at',
 };
 
 export class SessionRepo {

@@ -340,8 +340,11 @@ export class PageRepo {
      */
     clearSessionInTransaction(sessionId: number): void {
         if (!this.db.isTransaction) throw new Error('clearSessionInTransaction needs an open transaction');
-        for (const t of ['pages', 'links', 'queue', 'redirect_chains', 'page_issues', 'images', 'page_images', 'urls']) {
-            this.db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sessionId);
-        }
+        const tables = [
+            'pages', 'links', 'queue', 'redirect_chains', 'page_issues', 'images', 'page_images', 'sitemaps', 'sitemap_urls', 'urls',
+        ];
+        for (const t of tables) this.db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sessionId);
+        // Sitemaps are read again on the next crawl.
+        this.db.prepare('UPDATE sessions SET sitemaps_read_at = NULL WHERE id = ?').run(sessionId);
     }
 }

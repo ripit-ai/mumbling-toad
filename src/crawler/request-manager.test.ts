@@ -404,6 +404,52 @@ describe('SqliteRequestManager', () => {
         }, 20_000);
     });
 
+    describe('deferred requests (sitemap URLs)', () => {
+        it('serves deferred requests after normal ones added later', async () => {
+            setup();
+            await rm.addRequestsBatched([{ url: `${BASE}/a`, userData: { sitemap: true } }, `${BASE}/b`]);
+            expect((await rm.fetchNextRequest())?.url).toBe(`${BASE}/b`);
+            expect((await rm.fetchNextRequest())?.url).toBe(`${BASE}/a`);
+        });
+
+        it('promotes a pending deferred request when a link adds it, with the link’s depth', async () => {
+            setup();
+            await rm.addRequestsBatched([{ url: `${BASE}/x`, crawlDepth: 1, userData: { sitemap: true } }]);
+            const added = await rm.addRequest({ url: `${BASE}/x`, crawlDepth: 3 });
+            expect(added.wasAlreadyPresent).toBe(true);
+            await rm.addRequest({ url: `${BASE}/y` });
+            const first = (await rm.fetchNextRequest())!;
+            expect(first.url).toBe(`${BASE}/x`);
+            // crawlee 4 keeps the depth in userData.__crawlee (the crawlDepth getter needs a crawl context).
+            expect((first.userData['__crawlee'] as { crawlDepth?: number }).crawlDepth).toBe(3);
+            expect(first.userData['sitemap']).toBeUndefined();
+            expect((await rm.fetchNextRequest())?.url).toBe(`${BASE}/y`);
+            expect(await rm.getTotalCount()).toBe(2);
+        });
+
+        it('does not demote a normal request that a sitemap lists later', async () => {
+            setup();
+            await rm.addRequestsBatched([`${BASE}/x`, `${BASE}/y`]);
+            await rm.addRequestsBatched([{ url: `${BASE}/x`, crawlDepth: 1, userData: { sitemap: true } }]);
+            expect((await rm.fetchNextRequest())?.url).toBe(`${BASE}/x`);
+        });
+
+        it('holdOpen keeps an empty queue waiting until every hold is released', async () => {
+            setup();
+            const release = rm.holdOpen();
+            const release2 = rm.holdOpen();
+            expect((await rm.checkReadiness()).status).toBe('waiting');
+            release();
+            release(); // a second call is harmless
+            expect((await rm.checkReadiness()).status).toBe('waiting');
+            await rm.addRequest({ url: `${BASE}/a` });
+            expect((await rm.checkReadiness()).status).toBe('ready');
+            await rm.markRequestAsHandled((await rm.fetchNextRequest())!);
+            release2();
+            expect(await rm.checkReadiness()).toEqual({ status: 'finished' });
+        });
+    });
+
     it('recordPacingSignal is unsupported', () => {
         setup();
         expect(rm.recordPacingSignal({ reason: 'rateLimited', url: BASE })).toBe(false);
