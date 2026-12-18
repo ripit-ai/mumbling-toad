@@ -24,7 +24,7 @@ const formatDuration = (ms: number): string => {
 };
 
 interface StatRow {
-  type: 'pair' | 'separator' | 'label' | 'value';
+  type: 'pair' | 'separator' | 'label';
   label?: string;
   value?: string;
   valueColor?: string;
@@ -51,10 +51,6 @@ export function buildStatRows(stats: CrawlStats, now: number): StatRow[] {
     ? Math.round(stats.totalResponseTimeMs / stats.pagesCrawled)
     : 0;
 
-  const statusCodesString = Object.entries(stats.statusCodes)
-    .map(([code, count]) => `${code}: ${count}`)
-    .join(', ') || 'None';
-
   const rows: StatRow[] = [
     { type: 'pair', label: 'Pages Crawled:', value: String(stats.pagesCrawled), valueColor: 'green', valueBold: true },
     { type: 'pair', label: 'Pages in Queue:', value: String(stats.pagesInQueue), valueColor: 'yellow', valueBold: true },
@@ -69,9 +65,15 @@ export function buildStatRows(stats: CrawlStats, now: number): StatRow[] {
     { type: 'pair', label: 'Indexable:', value: String(stats.indexableCount), valueColor: 'green' },
     { type: 'pair', label: 'Non-Indexable:', value: String(stats.nonIndexableCount), valueColor: 'yellow' },
     { type: 'label', label: 'Status Codes:', labelDim: true },
-    { type: 'value', value: statusCodesString, valueColor: 'blue' },
-    { type: 'label', label: 'Content Types:', labelDim: true },
   ];
+
+  // One row per status class (2xx, 3xx, ...), in code order, like the content types below.
+  const statusCodeEntries = Object.entries(stats.statusCodes).sort(([a], [b]) => a.localeCompare(b));
+  for (const [code, count] of statusCodeEntries) {
+    rows.push({ type: 'pair', label: code, value: String(count), valueColor: 'blue' });
+  }
+
+  rows.push({ type: 'label', label: 'Content Types:', labelDim: true });
 
   const contentTypeEntries = Object.entries(stats.contentTypes).sort(([, a], [, b]) => b - a);
   for (const [type, count] of contentTypeEntries) {
@@ -133,12 +135,6 @@ export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(({ stats, isFocus
         return (
           <Box key={key} marginTop={1}>
             <Text dimColor={row.labelDim}>{row.label}</Text>
-          </Box>
-        );
-      case 'value':
-        return (
-          <Box key={key}>
-            <Text color={row.valueColor}>{row.value}</Text>
           </Box>
         );
       case 'pair':

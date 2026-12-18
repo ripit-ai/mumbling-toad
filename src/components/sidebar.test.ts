@@ -32,6 +32,23 @@ describe('buildStatRows', () => {
         }
     });
 
+    it('lists each status code class on its own row, in code order', () => {
+        const rows = buildStatRows({ ...STATS, statusCodes: { '4xx': 2, '2xx': 40, '3xx': 5 } }, 0);
+        const at = rows.findIndex((r) => r.label === 'Status Codes:');
+        expect(rows.slice(at + 1, at + 4).map((r) => [r.type, r.label, r.value])).toEqual([
+            ['pair', '2xx', '40'],
+            ['pair', '3xx', '5'],
+            ['pair', '4xx', '2'],
+        ]);
+        expect(rows[at + 4]?.label).toBe('Content Types:');
+    });
+
+    it('lists no status code rows before any response', () => {
+        const rows = buildStatRows(STATS, 0);
+        const at = rows.findIndex((r) => r.label === 'Status Codes:');
+        expect(rows[at + 1]?.label).toBe('Content Types:');
+    });
+
     it('shows no time before a crawl has started', () => {
         expect(elapsedMs(STATS, 5_000_000)).toBe(0);
         expect(value(STATS, 'Pages/Second:', 5_000_000)).toBe('0.0');
