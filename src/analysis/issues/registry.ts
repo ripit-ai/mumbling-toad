@@ -7,6 +7,7 @@ import { IMAGE_ISSUES } from './images.js';
 import { LINK_ISSUES } from './links.js';
 import { RESPONSE_ISSUES } from './response.js';
 import { SECURITY_ISSUES } from './security.js';
+import { SITEMAP_ISSUES } from './sitemaps.js';
 import { TITLE_ISSUES } from './titles.js';
 import type { CheckPage, IssueCategory, IssueDef, IssueHit, IssuePriority, IssueType } from './types.js';
 import { URL_ISSUES } from './urls.js';
@@ -18,6 +19,7 @@ export const ISSUES: readonly IssueDef[] = [
     ...RESPONSE_ISSUES,
     ...LINK_ISSUES,
     ...IMAGE_ISSUES,
+    ...SITEMAP_ISSUES,
     ...TITLE_ISSUES,
     ...DESCRIPTION_ISSUES,
     ...HEADING_ISSUES,
@@ -34,6 +36,7 @@ export const CATEGORY_LABELS: Record<IssueCategory, string> = {
     response: 'Response codes',
     links: 'Links',
     images: 'Images',
+    sitemaps: 'Sitemaps',
     titles: 'Page titles',
     descriptions: 'Meta descriptions',
     headings: 'Headings',

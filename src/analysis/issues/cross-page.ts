@@ -151,6 +151,61 @@ export async function imageHits(store: Store, sessionId: number): Promise<Analys
 }
 
 /**
+ * Sitemap issues on crawled pages: listed but not linked from another crawled page (the first page crawled,
+ * the start page, is exempt), listed but redirecting, failing or not answering, listed but not indexable,
+ * listed in two or more sitemaps, and indexable 200 pages no sitemap lists (only when some sitemap listing
+ * URLs was read). Sitemaps over the protocol limits are one site-level hit on the start page.
+ */
+export async function sitemapHits(store: Store, sessionId: number): Promise<AnalysisHit[]> {
+    const hits: AnalysisHit[] = [];
+    const anyRead = store.db
+        .prepare(`SELECT 1 FROM sitemaps WHERE session_id = ? AND status_code BETWEEN 200 AND 299 AND url_count > 0 LIMIT 1`)
+        .get(sessionId) !== undefined;
+    await forEachSeqBatch(
+        store,
+        sessionId,
+        `SELECT s.url_id, s.seq, s.status_code, s.fetch_status, s.is_indexable,
+                (SELECT COUNT(*) FROM sitemap_urls su WHERE su.session_id = s.session_id AND su.url_id = s.url_id) AS sitemaps,
+                CASE WHEN s.seq > 1 AND EXISTS (
+                    SELECT 1 FROM sitemap_urls su WHERE su.session_id = s.session_id AND su.url_id = s.url_id
+                ) THEN EXISTS (
+                    SELECT 1 FROM links l
+                    JOIN pages f ON f.session_id = l.session_id AND f.url_id = l.from_url_id
+                    WHERE l.session_id = s.session_id AND l.to_url_id = s.url_id AND l.from_url_id != s.url_id
+                      AND l.type = 'hyperlink' AND l.is_internal = 1
+                ) END AS linked
+         FROM pages s INDEXED BY pages_session_seq
+         WHERE s.session_id = ? AND s.seq > ? AND s.seq <= ?
+         ORDER BY s.seq`,
+        (r) => {
+            const urlId = r['url_id'] as number;
+            const listed = r['sitemaps'] as number;
+            const status = r['status_code'] as number | null;
+            const ok = r['fetch_status'] === 'ok';
+            if (listed === 0) {
+                if (anyRead && ok && r['is_indexable'] === 1 && status !== null && status >= 200 && status < 300) {
+                    hits.push({ urlId, issueId: 'sitemap-missing', detail: null });
+                }
+                return;
+            }
+            if (r['linked'] === 0) hits.push({ urlId, issueId: 'sitemap-orphan', detail: null });
+            if (status === null || status < 200 || status >= 300) {
+                hits.push({ urlId, issueId: 'sitemap-non-200', detail: status === null ? 'no response' : String(status) });
+            } else if (ok && r['is_indexable'] !== 1) {
+                hits.push({ urlId, issueId: 'sitemap-non-indexable', detail: null });
+            }
+            if (listed > 1) hits.push({ urlId, issueId: 'sitemap-multiple', detail: countOf(listed, 'sitemap') });
+        },
+    );
+    const { n: tooLarge } = store.db
+        .prepare('SELECT COUNT(*) AS n FROM sitemaps WHERE session_id = ? AND over_limit = 1')
+        .get(sessionId) as { n: number };
+    const start = store.db.prepare('SELECT url_id FROM pages WHERE session_id = ? AND seq = 1').get(sessionId) as { url_id: number } | undefined;
+    if (tooLarge > 0 && start) hits.push({ urlId: start.url_id, issueId: 'sitemap-too-large', detail: countOf(tooLarge, 'sitemap') });
+    return hits;
+}
+
+/**
  * Redirect issues on each chain's start URL (from `redirect_chains`, so run after the redirect chains
  * analysis): chains of more than one hop, loops, and non-loop chains whose final URL has a page row
  * that is not indexable (a final URL with no row is skipped).
