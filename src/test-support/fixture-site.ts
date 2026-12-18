@@ -5,7 +5,7 @@ export interface FixtureRoute {
     status?: number;
     /** A `null` value omits the header (e.g. `'content-type': null` sends no Content-Type). */
     headers?: Record<string, string | null>;
-    body?: string;
+    body?: string | Buffer;
     delayMs?: number;
 }
 
