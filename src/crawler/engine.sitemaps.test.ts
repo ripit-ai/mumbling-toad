@@ -58,8 +58,8 @@ describe('CrawlEngine XML sitemaps', () => {
             '/b': html('b'),
             '/only-in-sitemap': html('orphan'),
             '/sitemap.xml': xml(urlset(`${b}/`, `${b}/b`, `${b}/only-in-sitemap`, 'https://other.test/x')),
-            // One at a time: with a free slot, a deferred sitemap URL is taken while the link queue is empty.
-        }), { maxConcurrency: 1 });
+            // Free slots must not take sitemap URLs while a page whose links are still coming is in flight.
+        }), { maxConcurrency: 4 });
         expect([...pages.keys()].sort()).toEqual(['/', '/a', '/b', '/only-in-sitemap']);
         // Linked first: /b keeps its link depth; the sitemap-only page is crawled at depth 1.
         expect(pages.get('/b')!.crawlDepth).toBe(2);
@@ -146,6 +146,38 @@ describe('CrawlEngine XML sitemaps', () => {
         await done;
         expect(Date.now() - t).toBeLessThan(2_000);
         expect(store.sessions.get(sid)).toMatchObject({ status: 'stopped', sitemapsReadAt: null });
+    }, 20_000);
+
+    it('finishes when a sitemap body never ends, recording it as failed', async () => {
+        const table: Record<string, FixtureRoute> = {};
+        const site = await startFixtureSite(table);
+        sites.push(site);
+        Object.assign(table, { '/': html('home'), '/sitemap.xml': { ...xml('<urlset><url>'), neverEnd: true } });
+        store = Store.open(tmpFile());
+        const sid = makeSession(store, `${site.url}/`, FAST);
+        const t = Date.now();
+        await new CrawlEngine(store, sid, callbacks().cb, { requestHandlerTimeoutSecs: 1 }).start('new');
+        expect(Date.now() - t).toBeLessThan(6_000);
+        expect(store.sessions.get(sid)!.status).toBe('finished');
+        expect(store.sitemaps.list(sid)).toMatchObject([{ url: `${site.url}/sitemap.xml`, fetchStatus: 'network-error' }]);
+    }, 20_000);
+
+    it('cancels an unfinished sitemap download on stop', async () => {
+        const table: Record<string, FixtureRoute> = {};
+        const site = await startFixtureSite(table);
+        sites.push(site);
+        Object.assign(table, { '/': html('home'), '/sitemap.xml': { ...xml('<urlset><url>'), neverEnd: true } });
+        store = Store.open(tmpFile());
+        const sid = makeSession(store, `${site.url}/`, FAST);
+        const engine = new CrawlEngine(store, sid, callbacks().cb);
+        const done = engine.start('new');
+        while (!site.requests.some((r) => r.path === '/sitemap.xml')) await new Promise((r) => setTimeout(r, 20));
+        engine.abort();
+        await done;
+        const sitemapRequest = () => site.requests.find((r) => r.path === '/sitemap.xml')!;
+        for (let i = 0; i < 50 && sitemapRequest().writableFinished === undefined; i++) await new Promise((r) => setTimeout(r, 20));
+        // The connection was closed by the client (the response never finished on the server's side).
+        expect(sitemapRequest().writableFinished).toBe(false);
     }, 20_000);
 
     it('never requests a sitemap outside the crawl scope', async () => {

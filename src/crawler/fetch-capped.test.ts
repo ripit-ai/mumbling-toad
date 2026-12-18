@@ -69,6 +69,25 @@ describe('fetchCapped', () => {
         expect(bomb.body).toHaveLength(1_000);
     });
 
+    it('gives up on a body that never ends after timeoutMs', async () => {
+        const s = await site({ '/sitemap.xml': { ...xml('<urlset>'), neverEnd: true } });
+        const started = Date.now();
+        const r = await fetchCapped(client, `${s.url}/sitemap.xml`, opts({ timeoutMs: 500 }));
+        expect(Date.now() - started).toBeLessThan(3_000);
+        expect(r.status).toBeNull();
+        expect(r.error).not.toBeNull();
+    });
+
+    it('stops when its signal aborts', async () => {
+        const s = await site({ '/sitemap.xml': { ...xml('<urlset>'), neverEnd: true } });
+        const stop = new AbortController();
+        setTimeout(() => stop.abort(), 200);
+        const started = Date.now();
+        const r = await fetchCapped(client, `${s.url}/sitemap.xml`, opts({ timeoutMs: 30_000, signal: stop.signal }));
+        expect(Date.now() - started).toBeLessThan(3_000);
+        expect(r.error).not.toBeNull();
+    });
+
     it('reports a request that fails as an error with no status', async () => {
         const r = await fetchCapped(client, 'http://127.0.0.1:1/sitemap.xml', opts());
         expect(r.status).toBeNull();

@@ -408,7 +408,9 @@ describe('SqliteRequestManager', () => {
         it('serves deferred requests after normal ones added later', async () => {
             setup();
             await rm.addRequestsBatched([{ url: `${BASE}/a`, userData: { sitemap: true } }, `${BASE}/b`]);
-            expect((await rm.fetchNextRequest())?.url).toBe(`${BASE}/b`);
+            const b = (await rm.fetchNextRequest())!;
+            expect(b.url).toBe(`${BASE}/b`);
+            await rm.markRequestAsHandled(b);
             expect((await rm.fetchNextRequest())?.url).toBe(`${BASE}/a`);
         });
 
@@ -425,6 +427,39 @@ describe('SqliteRequestManager', () => {
             expect(first.userData['sitemap']).toBeUndefined();
             expect((await rm.fetchNextRequest())?.url).toBe(`${BASE}/y`);
             expect(await rm.getTotalCount()).toBe(2);
+        });
+
+        it('puts a promoted request behind the normal requests already queued', async () => {
+            setup();
+            await rm.addRequestsBatched([
+                { url: `${BASE}/x`, userData: { sitemap: true } },
+                { url: `${BASE}/z`, userData: { sitemap: true } },
+            ]);
+            await rm.addRequest({ url: `${BASE}/y` });
+            await rm.addRequest({ url: `${BASE}/z`, crawlDepth: 2 });
+            await rm.addRequest({ url: `${BASE}/w` });
+            const order: string[] = [];
+            for (let r = await rm.fetchNextRequest(); r; r = await rm.fetchNextRequest()) {
+                order.push(new URL(r.url).pathname);
+                await rm.markRequestAsHandled(r);
+            }
+            expect(order).toEqual(['/y', '/z', '/w', '/x']);
+        });
+
+        it('holds sitemap-only requests back while a page is in flight, but not while only an image is', async () => {
+            setup();
+            await rm.addRequestsBatched([`${BASE}/a`, { url: `${BASE}/s`, userData: { sitemap: true } }]);
+            const a = (await rm.fetchNextRequest())!;
+            expect(a.url).toBe(`${BASE}/a`);
+            expect(await rm.fetchNextRequest()).toBeNull();
+            const waiting = await rm.checkReadiness();
+            expect(waiting.status).toBe('waiting');
+            expect(waiting).toHaveProperty('readyAt');
+            await rm.addRequest({ url: `${BASE}/i.png`, userData: { image: true } });
+            const image = (await rm.fetchNextRequest())!;
+            expect(image.url).toBe(`${BASE}/i.png`);
+            await rm.markRequestAsHandled(a);
+            expect((await rm.fetchNextRequest())?.url).toBe(`${BASE}/s`);
         });
 
         it('does not demote a normal request that a sitemap lists later', async () => {

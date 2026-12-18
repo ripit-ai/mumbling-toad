@@ -7,6 +7,8 @@ export interface FixtureRoute {
     headers?: Record<string, string | null>;
     body?: string | Buffer;
     delayMs?: number;
+    /** Send the headers and `body`, then keep the response open without ever ending it. */
+    neverEnd?: boolean;
 }
 
 export interface FixtureSite {
@@ -52,7 +54,8 @@ export function startFixtureSite(
                 if (value !== null) headers[name] = value;
             }
             res.writeHead(route.status ?? 200, headers);
-            res.end(route.body ?? '');
+            if (route.neverEnd) res.write(route.body ?? '');
+            else res.end(route.body ?? '');
         };
         if (route.delayMs) setTimeout(send, route.delayMs);
         else send();

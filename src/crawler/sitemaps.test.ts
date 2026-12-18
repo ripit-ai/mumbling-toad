@@ -25,6 +25,13 @@ describe('robotsSitemaps', () => {
 });
 
 describe('readSitemapXml', () => {
+    it('reads hostile input in linear time: many <loc> openings with no closing tag', () => {
+        const body = `<urlset><url><loc>https://e.com/a</loc></url>${'<loc>'.repeat(40_000)}`;
+        const started = performance.now();
+        expect(readSitemapXml(body, 50_000)).toEqual({ kind: 'urlset', locs: ['https://e.com/a'], overLimit: false });
+        expect(performance.now() - started).toBeLessThan(500);
+    });
+
   it('reads a urlset, decoding entities and CDATA and trimming', () => {
     expect(readSitemapXml(urlset(`${E}/a?x=1&amp;y=2`, ` <![CDATA[${E}/b]]> `), 10)).toEqual({
       kind: 'urlset', locs: [`${E}/a?x=1&y=2`, `${E}/b`], overLimit: false,
@@ -57,6 +64,23 @@ describe('readSitemapXml', () => {
 });
 
 describe('discoverSitemaps', () => {
+    it('queues no more child sitemaps than it may fetch, however many nested indexes list', async () => {
+        let n = 0;
+        const fetch = async (url: string) => {
+            const children = Array.from({ length: 5_000 }, () => `<sitemap><loc>https://e.com/s${n++}.xml</loc></sitemap>`);
+            return ok(`<sitemapindex>${children.join('')}</sitemapindex>`, { finalUrl: url });
+        };
+        const records: SitemapRecord[] = [];
+        const started = performance.now();
+        await discoverSitemaps({
+            startUrl: 'https://e.com/', fetch, inScope: () => true, onSitemap: (r) => records.push(r), onUrls: () => {},
+            signal: new AbortController().signal, limits: { maxSitemaps: 200, maxUrlsPerSitemap: 5_000 },
+        });
+        expect(records).toHaveLength(200);
+        // Unbounded, the 200 indexes would queue (and canonicalize) a million child URLs.
+        expect(performance.now() - started).toBeLessThan(1_500);
+    });
+
   async function run(
     responses: Record<string, CappedFetch>,
     opts: { inScope?: (u: string) => boolean; limits?: Partial<SitemapLimits>; signal?: AbortSignal } = {},

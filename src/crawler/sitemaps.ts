@@ -67,10 +67,17 @@ export function readSitemapXml(body: string, maxLocs: number): { kind: 'urlset' 
   const xmlKind = /<(?:[\w-]+:)?sitemapindex[\s>]/i.test(head) ? 'index' : /<(?:[\w-]+:)?urlset[\s>]/i.test(head) ? 'urlset' : null;
   const locs: string[] = [];
   if (xmlKind) {
-    const re = /<(?:[\w-]+:)?loc\s*>([\s\S]*?)<\/(?:[\w-]+:)?loc\s*>/gi;
-    for (let m = re.exec(body); m; m = re.exec(body)) {
+    // Open and close tags are found separately, each scan resuming where the last ended: a single lazy
+    // regex rescans to the end of the body for every unclosed <loc>, quadratic on hostile input.
+    const open = /<(?:[\w-]+:)?loc\s*>/gi;
+    const close = /<\/(?:[\w-]+:)?loc\s*>/gi;
+    for (let o = open.exec(body); o; o = open.exec(body)) {
+      close.lastIndex = open.lastIndex;
+      const c = close.exec(body);
+      if (!c) break; // no complete <loc> follows
       if (locs.length >= maxLocs) return { kind: xmlKind, locs, overLimit: true };
-      locs.push(locText(m[1]!));
+      locs.push(locText(body.slice(open.lastIndex, c.index)));
+      open.lastIndex = close.lastIndex;
     }
     return { kind: xmlKind, locs, overLimit: false };
   }
@@ -144,10 +151,14 @@ export async function discoverSitemaps(input: {
       record({ ...fetched, errorMessage: 'not an XML sitemap', overLimit: f.overLimit });
       continue;
     }
-    const resolved = doc.locs.map((l) => resolveHttpUrl(l, url)).filter((u): u is string => u !== null);
     if (doc.kind === 'index') {
       record({ ...fetched, isIndex: true, errorMessage: null, overLimit: f.overLimit || doc.overLimit });
-      for (const child of resolved) {
+      // At most maxSitemaps are ever seen (each gets at most one record), so nested indexes can't grow
+      // the queue past what may be fetched.
+      for (const loc of doc.locs) {
+        if (seen.size >= limits.maxSitemaps) break;
+        const child = resolveHttpUrl(loc, url);
+        if (child === null) continue;
         const key = canonicalizeUrl(child);
         if (seen.has(key)) continue;
         seen.add(key);
@@ -155,6 +166,7 @@ export async function discoverSitemaps(input: {
       }
       continue;
     }
+    const resolved = doc.locs.map((l) => resolveHttpUrl(l, url)).filter((u): u is string => u !== null);
     const room = limits.maxUrls - urls;
     const kept = resolved.slice(0, room);
     const full = kept.length < resolved.length;

@@ -899,7 +899,7 @@ export class CrawlEngine {
           fetch: async (url) => {
             while (this._isPaused && live()) await new Promise((r) => setTimeout(r, 100));
             return fetchCapped(client, url, {
-              allow: hostInScope, userAgent: options.userAgent, maxBytes: DEFAULT_SITEMAP_LIMITS.maxBytes, timeoutMs,
+              allow: hostInScope, userAgent: options.userAgent, maxBytes: DEFAULT_SITEMAP_LIMITS.maxBytes, timeoutMs, signal,
             });
           },
           inScope: hostInScope,
