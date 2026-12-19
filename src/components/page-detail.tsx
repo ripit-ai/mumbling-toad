@@ -108,6 +108,12 @@ export function buildFields(page: PageData, chain?: RedirectChain, sitemaps?: re
         ...page.uncrawlableLinks.samples.map((value) => ({ label: '', value })),
       ]
       : []),
+    ...(page.structured
+      ? [
+        { label: 'Structured Data', value: page.structured.types.join(', ') || '(none)' },
+        ...page.structured.errors.map((value) => ({ label: '', value, color: 'red' as const })),
+      ]
+      : []),
     ...socialLines(page.social),
     ...(page.custom
       ? [

@@ -78,3 +78,17 @@ describe('uncrawlable links in the page detail', () => {
         expect(buildFields(makePage('https://e.com/', { uncrawlableLinks: { count: 0, samples: [] } })).some((f) => f.label === 'Uncrawlable Links')).toBe(false);
     });
 });
+
+describe('structured data in the page detail', () => {
+    it('lists the types and errors', () => {
+        const fields = buildFields(makePage('https://e.com/', { structured: { types: ['Article', 'Person'], jsonLdBlocks: 2, errors: ['block 2: no @type'], microdata: 0 } }));
+        const at = fields.findIndex((f) => f.label === 'Structured Data');
+        expect(fields.slice(at, at + 2)).toEqual([
+            { label: 'Structured Data', value: 'Article, Person' },
+            { label: '', value: 'block 2: no @type', color: 'red' },
+        ]);
+        expect(buildFields(makePage('https://e.com/', { structured: { types: [], jsonLdBlocks: 0, errors: [], microdata: 0 } }))
+            .find((f) => f.label === 'Structured Data')).toEqual({ label: 'Structured Data', value: '(none)' });
+        expect(buildFields(makePage('https://e.com/')).some((f) => f.label === 'Structured Data')).toBe(false);
+    });
+});
