@@ -16,6 +16,9 @@ import { SearchBox } from './components/search-box.js';
 import { ChoiceMenu } from './components/choice-menu.js';
 import { ImagesView } from './components/images-view.js';
 import { CustomView } from './components/custom-view.js';
+import { CompareView } from './components/compare-view.js';
+import { baselineOptions, compareHeader, COMPARE_KINDS } from './components/compare-view-model.js';
+import type { CompareKind } from './storage/compare.js';
 import { customColumns, customFilterFor, type CustomColumn } from './components/custom-view-model.js';
 import { IssuesView } from './components/issues-view.js';
 import { issueRows } from './components/issues-view-model.js';
@@ -46,6 +49,7 @@ import { describeUrlList, fetchSitemapUrls, loadUrlList, type LoadedList } from 
 import { normalizeUrl } from './utils.js';
 import {
   exportChoice,
+  exportCompare,
   exportCustom,
   exportImages,
   exportIssues,
@@ -185,7 +189,10 @@ export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => 
    const [view, setView] = useState<View>('pages');
    const [query, setQuery] = useState<PageQuery>({});
    const [searchOpen, setSearchOpen] = useState(false);
-   const [menu, setMenu] = useState<'filter' | 'export' | 'custom-filter' | null>(null);
+   const [menu, setMenu] = useState<'filter' | 'export' | 'custom-filter' | 'baseline' | 'compare-kind' | null>(null);
+   /** The Compare view's baseline session (chosen with C), and which of its rows it lists. */
+   const [baselineId, setBaselineId] = useState<number | null>(null);
+   const [compareKind, setCompareKind] = useState<CompareKind>('changes');
    /** The Custom view's filter: the rule column whose hits it shows. */
    const [customFilter, setCustomFilter] = useState<CustomColumn | null>(null);
    const textInputOpen = searchOpen || menu !== null;
@@ -390,6 +397,8 @@ export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => 
     setTargetUrl(undefined);
     setTargetList(undefined);
     setCustomFilter(null);
+    setBaselineId(null);
+    setCompareKind('changes');
     setStats(INITIAL_STATS);
     setPageCount(0);
     setDataVersion(v => v + 1);
@@ -472,6 +481,9 @@ export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => 
      if (input === 'E' && sessionId !== undefined) {
        setMenu('export');
      }
+     if (input === 'C' && sessionId !== undefined) {
+       setMenu('baseline');
+     }
      if (input === 'o' && !optionsOpen) {
        setOptionsOpen(true);
      }
@@ -487,6 +499,10 @@ export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => 
      const nextView = viewForKey(input);
      if (nextView) {
        setView(nextView);
+       if (nextView === 'compare' && baselineId === null && sessionId !== undefined) setMenu('baseline');
+     }
+     if (view === 'compare' && input === 'F' && baselineId !== null) {
+       setMenu('compare-kind');
      }
      if (input === 'x') {
        setQuery(clearFilters);
@@ -554,6 +570,9 @@ export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => 
       if (view === 'issues') return { path: exportIssues(store, id, domain), message: (name) => `Exported to ${name}` };
       if (view === 'images') return { path: exportImages(store, id, domain), message: (name) => `Exported to ${name}` };
       if (view === 'custom') return { path: exportCustom(store, id, domain), message: (name) => `Exported to ${name}` };
+      if (view === 'compare' && baselineId !== null) {
+        return { path: exportCompare(store, id, baselineId, domain), message: (name) => `Exported to ${name}` };
+      }
       store.buffer.flush();
       const rows = isDefaultQuery(query) ? total : store.pages.count(id, query);
       return {
@@ -648,6 +667,25 @@ export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => 
     (offset: number, limit: number) => (sessionId === undefined ? [] : store.custom.window(sessionId, offset, limit, customQuery)),
     [store, sessionId, customQuery],
   );
+  // The Compare view: the summary (header), the chosen kind's row count and its window reader.
+  const compareSummary = useMemo(
+    () => (view === 'compare' && sessionId !== undefined && baselineId !== null ? store.compare.summary(sessionId, baselineId) : null),
+    [store, sessionId, baselineId, refreshVersion, view],
+  );
+  const compareTotal = useMemo(
+    () => (view === 'compare' && sessionId !== undefined && baselineId !== null ? store.compare.count(sessionId, baselineId, compareKind) : 0),
+    [store, sessionId, baselineId, compareKind, refreshVersion, view],
+  );
+  const getCompareRows = useCallback(
+    (offset: number, limit: number) =>
+      (sessionId === undefined || baselineId === null ? [] : store.compare.rows(sessionId, baselineId, compareKind, offset, limit)),
+    [store, sessionId, baselineId, compareKind],
+  );
+  const baselineMenu = useMemo(
+    () => (menu === 'baseline' && sessionId !== undefined ? baselineOptions(store, sessionId) : []),
+    [store, sessionId, menu],
+  );
+
   const openPageByUrl = (url: string) => {
     const page = sessionId === undefined ? undefined : store.pages.getByUrl(sessionId, url);
     if (page) setDetailPage(page);
@@ -1007,6 +1045,20 @@ export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => 
             onOpen={openPageByUrl}
           />
         )}
+        {view === 'compare' && (
+          <CompareView
+            header={baselineId !== null && compareSummary ? compareHeader(baselineId, compareSummary) : null}
+            kind={compareKind}
+            kindLabel={COMPARE_KINDS.find((k) => k.id === compareKind)!.label}
+            total={compareTotal}
+            getRows={getCompareRows}
+            dataVersion={refreshVersion}
+            isFocused={!optionsOpen && !textInputOpen && focusedPanel === 'table'}
+            width={tableWidth}
+            height={tableAvailableHeight}
+            onOpen={openPageByUrl}
+          />
+        )}
         {statsVisible && (
           <Sidebar ref={sidebarRef} stats={stats} isFocused={!textInputOpen && focusedPanel === 'sidebar'} availableHeight={tableAvailableHeight} />
         )}
@@ -1031,6 +1083,43 @@ export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => 
             options={[{ id: '', label: 'All pages' }, ...customCols.map((c) => ({ id: c.name, label: `${c.name} hits` }))]}
             onChoose={(name) => {
               setCustomFilter(customCols.find((c) => c.name === name) ?? null);
+              setMenu(null);
+            }}
+            onCancel={() => setMenu(null)}
+          />
+        </Box>
+      )}
+      {menu === 'baseline' && (
+        <Box position="absolute" marginTop={TAB_LINE_HEIGHT + 1} marginLeft={2}>
+          {baselineMenu.length === 0 ? (
+            <ChoiceMenu<string>
+              title="Compare with: no other sessions in this database"
+              options={[{ id: '', label: 'Close' }]}
+              onChoose={() => setMenu(null)}
+              onCancel={() => setMenu(null)}
+            />
+          ) : (
+            <ChoiceMenu<string>
+              title="Compare with"
+              options={baselineMenu.map((o) => ({ id: String(o.id), label: o.label }))}
+              onChoose={(id) => {
+                setBaselineId(Number(id));
+                setCompareKind('changes');
+                setView('compare');
+                setMenu(null);
+              }}
+              onCancel={() => setMenu(null)}
+            />
+          )}
+        </Box>
+      )}
+      {menu === 'compare-kind' && (
+        <Box position="absolute" marginTop={TAB_LINE_HEIGHT + 1} marginLeft={2}>
+          <ChoiceMenu<CompareKind>
+            title="Show"
+            options={COMPARE_KINDS}
+            onChoose={(k) => {
+              setCompareKind(k);
               setMenu(null);
             }}
             onCancel={() => setMenu(null)}

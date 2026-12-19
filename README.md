@@ -20,6 +20,7 @@ Built with [Crawlee](https://crawlee.dev) (`CheerioCrawler`) for crawling and [I
 - [Headless mode](#headless-mode)
 - [Images](#images)
 - [Custom search and extraction](#custom-search-and-extraction)
+- [Comparing crawls](#comparing-crawls)
 - [XML sitemaps](#xml-sitemaps)
 - [Analysis](#analysis)
 - [Issues](#issues)
@@ -119,7 +120,7 @@ Every crawl is stored in a SQLite database as a session, so crawls survive a qui
  / Search  F Filter  S Sort  1/2/3 View  p Pause  c Console  e Export  E Exports  q Back
 ```
 
-- **Tab line** (top): the current view (`1` Pages, `2` Issues, `3` Images, `4` Custom) and, on the right, the active filters and sort. With a drill-down active it also shows the issue or image.
+- **Tab line** (top): the current view (`1` Pages, `2` Issues, `3` Images, `4` Custom, `5` Compare) and, on the right, the active filters and sort. With a drill-down active it also shows the issue or image.
 
 - **Results table** (left): one row per crawled URL. Columns that don't fit are hidden; scroll sideways with ← and →. Columns, in priority order: URL, Status, Title, Indexable, Redirect To, Canonical, Time (ms), H1, Words, Meta Desc, Content Type, Depth, Inlinks. Redirect To is the target of a redirect or meta refresh row; Inlinks is the number of hyperlinks pointing at the page, filled in by the [analysis](#analysis) (empty until it has run). While you're at the bottom of the table it follows new rows as they arrive.
 - **Statistics sidebar** (right, toggle with `s`): pages crawled, pages in queue, errors, elapsed time (excluding time spent paused; it counts every second during a crawl and, for a stopped or stored session, shows how long its last run took), pages per second, average response time, unique URLs found, indexable and non-indexable counts, and breakdowns by status code class (`2xx`, `3xx`, ...) and content type. Hiding it gives the table the full terminal width, so more columns fit.
@@ -127,6 +128,7 @@ Every crawl is stored in a SQLite database as a session, so crawls survive a qui
 - **Issues view** (press `2`): one row per issue that at least one page has, with its type, priority, category and URL count. See [Issues](#issues).
 - **Images view** (press `3`): one row per image URL, with its status, type, size and the pages that show it. See [Images](#images).
 - **Custom view** (press `4`): each page's custom search and extraction results. See [Custom search and extraction](#custom-search-and-extraction).
+- **Compare view** (press `5`, or `C` to choose the session): what changed since another crawl. See [Comparing crawls](#comparing-crawls).
 - **Page detail**: press Enter on a row to see every field for that page, including its issues, link score, inlink counts and the [redirect chain](#redirects) it belongs to (a chain of more than 3 URLs shows its first and final URL). Tab switches between the Fields, Issues, Inlinks and Outlinks sections; the Inlinks list has a Status column with each linking page's status code. The Screenshot field shows the saved screenshot's path (or `—`), and `v` opens it in the system image viewer. The Issues section lists that page's issues with details. The lists show every edge type in their Type column (hyperlink, canonical, redirect, meta-refresh, javascript-redirect), while the Inlinks field counts hyperlinks only.
 - **Console panel**: press `c` to show crawler log messages and anything written to the console. It keeps the last 100 messages.
 
@@ -166,7 +168,8 @@ Sessions in use by another process show `(in use by <pid>)` and can't be resumed
 | `F` | Quick filter menu: All, 2xx, 3xx, 4xx, 5xx, No response, Indexable, Non-indexable, HTML, Non-HTML. One filter per kind (status, indexability, HTML) stacks with the search; All clears the quick filters |
 | `S` | Sort: each column ascending, then descending, then back to crawl order |
 | `x` | Clear the search, the quick filters and an Issues or Images drill-down (the sort stays). Esc does not clear the drill-down; it only closes the search box |
-| `1` / `2` / `3` / `4` | Pages view / [Issues view](#issues) / [Images view](#images) / [Custom view](#custom-search-and-extraction) |
+| `1` / `2` / `3` / `4` / `5` | Pages view / [Issues view](#issues) / [Images view](#images) / [Custom view](#custom-search-and-extraction) / [Compare view](#comparing-crawls) |
+| `C` | Compare with another session of the database ([Comparing crawls](#comparing-crawls)) |
 | Enter (Issues view) | Drill down: the Pages view, showing only the pages that have the selected issue |
 | ↑ / ↓ (Issues view) | Select an issue; its description and fix show below the list |
 | Enter (Images view) | Drill down: the Pages view, showing only the pages that show the selected image |
@@ -322,6 +325,20 @@ Custom rules answer questions the built-in checks don't: "which pages lack the G
 Search runs on the HTML the page was parsed from (the rendered HTML when [rendering](#javascript-rendering)). Several matches are joined with ` | `: at most 10, at most 1,000 characters. Rules run on every HTML page; a rule that fails on a page records an empty value and logs one warning. The rules are part of the session's options, so they can't change on a resume.
 
 Press `4` for the Custom view: the URL and one column per rule. A `contains` column shows `found (3)` or `missing`, a `!contains` column `ok` or `found (2)`. ←/→ scroll the rule columns when they don't all fit. `F` shows only the pages where one rule hits (a search's condition is true, an extraction found something). Enter opens the page, whose detail lists every value under **Custom**. `e` exports the view's rows as CSV, as does **Custom search and extraction CSV** in the `E` menu and `--export custom`. In `--config`, the rules are the `customSearch` and `customExtraction` lists of strings.
+
+## Comparing crawls
+
+Compare a crawl with an earlier one, for example before and after a migration or a release. In a session, press `C` and choose the other session: the menu lists the database's other sessions, newest first, with the previous crawl of the same site (or list) first and marked `previous`. The Compare view (`5`) opens:
+
+```
+Compared with #12: +34 added · −5 removed · 120 changed · issues +40 new / −12 fixed
+```
+
+- **Added** and **removed** URLs: crawled rows in only one of the two sessions (URLs are matched by their text).
+- **Changed** URLs: in both, with a different status code, fetch status, indexability, title, meta description, H1, canonical or redirect target, or a word count that moved by more than 10% and at least 20 words. The Details column names the changes, for example `status 200→404 · title · words 812→310`.
+- **New** and **fixed issues**: a page's issue present in one session and not the other.
+
+`F` chooses what the view lists (changes, which is added, removed and changed together, is the default). Enter opens the page. `e` exports the comparison as `-compare.csv` (`kind`, `url`, `details`, `issue_id`, `issue`, `priority`: every change, then every issue row). The comparison is computed when shown, so it follows a crawl that is still running. Analysis-scope issues (duplicates, orphans, ...) compare only after both sessions were analysed. In headless mode, `--compare-with` does the same after a crawl (see [Headless mode](#headless-mode)).
 
 ## XML sitemaps
 

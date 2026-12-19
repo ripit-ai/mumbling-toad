@@ -5,6 +5,7 @@ import { CATEGORY_LABELS, compareIssues, ISSUE_BY_ID } from '../analysis/issues/
 import type { IssueCategory, IssueDef } from '../analysis/issues/types.js';
 import type { ImageRow } from '../storage/images.js';
 import type { CustomRow } from '../storage/custom.js';
+import type { CompareRow } from '../storage/compare.js';
 import type { SitemapRecord } from '../storage/sitemaps.js';
 import { EXPORT_BATCH_SIZE } from './csv.js';
 
@@ -55,6 +56,13 @@ export function writeImagesCsv(rows: Iterable<ImageRow>, path: string): void {
 /** One row per page with custom values: its URL, then each rule's raw value (a search's match count). */
 export function writeCustomCsv(rows: Iterable<CustomRow>, names: readonly string[], path: string): void {
   writeCsv(rows, path, ['url', ...names], (r) => [r.url, ...names.map((n) => r.values[n] ?? '')]);
+}
+
+/** One row per comparison row. */
+export function writeCompareCsv(rows: Iterable<CompareRow>, path: string): void {
+  writeCsv(rows, path, ['kind', 'url', 'details', 'issue_id', 'issue', 'priority'], (r) => [
+    r.kind, r.url, r.details, r.issueId ?? '', r.issueTitle ?? '', r.priority ?? '',
+  ]);
 }
 
 /** One row per sitemap read. */

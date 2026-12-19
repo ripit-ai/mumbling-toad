@@ -3,7 +3,7 @@ import { iterateChains } from '../analysis/redirect-chains.js';
 import { exportToCsv, CSV_COLUMNS, EXPORT_BATCH_SIZE } from './csv.js';
 import { exportToJson } from './json.js';
 import {
-  renderIssuesMarkdown, sitemapXml, writeBrokenLinksCsv, writeCustomCsv, writeImagesCsv, writeIssuesCsv, writeRedirectsCsv, writeSitemapsCsv,
+  renderIssuesMarkdown, sitemapXml, writeBrokenLinksCsv, writeCompareCsv, writeCustomCsv, writeImagesCsv, writeIssuesCsv, writeRedirectsCsv, writeSitemapsCsv,
 } from './reports.js';
 import { rebuildStats } from '../storage/stats.js';
 import { customColumns } from '../components/custom-view-model.js';
@@ -170,6 +170,23 @@ export function exportCustom(store: Store, sessionId: number, domain: string, ou
   const session = flushedSession(store, sessionId);
   const path = `${outDir}/${exportBaseName(domain)}-custom.csv`;
   writeCustomCsv(store.custom.iterate(sessionId, EXPORT_BATCH_SIZE), customColumns(session.options).map((c) => c.name), path);
+  return path;
+}
+
+/** A comparison with session `baselineId`, to `<base>-compare.csv`: every change row, then every new and fixed issue row. */
+export function exportCompare(store: Store, sessionId: number, baselineId: number, domain: string, outDir: string = process.cwd()): string {
+  flushedSession(store, sessionId);
+  const path = `${outDir}/${exportBaseName(domain)}-compare.csv`;
+  function* rows() {
+    for (const kind of ['changes', 'new-issues', 'fixed-issues'] as const) {
+      for (let offset = 0; ; offset += EXPORT_BATCH_SIZE) {
+        const batch = store.compare.rows(sessionId, baselineId, kind, offset, EXPORT_BATCH_SIZE);
+        yield* batch;
+        if (batch.length < EXPORT_BATCH_SIZE) break;
+      }
+    }
+  }
+  writeCompareCsv(rows(), path);
   return path;
 }
 

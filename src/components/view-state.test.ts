@@ -57,7 +57,8 @@ describe('view state', () => {
         expect(viewForKey('2')).toBe('issues');
         expect(viewForKey('3')).toBe('images');
         expect(viewForKey('4')).toBe('custom');
-        expect(viewForKey('5')).toBeNull();
+        expect(viewForKey('5')).toBe('compare');
+        expect(viewForKey('6')).toBeNull();
     });
     it('lists the quick filters in spec order and sorts over every column, linkScore included', () => {
         expect(QUICK_FILTERS.map((f) => f.label)).toEqual(

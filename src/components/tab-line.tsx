@@ -9,6 +9,7 @@ const TABS: readonly { view: View; label: string }[] = [
   { view: 'issues', label: '[2] Issues' },
   { view: 'images', label: '[3] Images' },
   { view: 'custom', label: '[4] Custom' },
+  { view: 'compare', label: '[5] Compare' },
 ];
 const TAB_GAP = 2;
 

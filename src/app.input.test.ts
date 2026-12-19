@@ -219,6 +219,52 @@ describe('App Issues view', () => {
         }
     });
 
+    it('C then Enter compares with the previous session in the Compare view, and F chooses what it lists', async () => {
+        const base = makeSession(store);
+        store.pages.upsert(base, makeNewPage('https://e.com/gone'));
+        store.pages.upsert(base, makeNewPage('https://e.com/kept', { title: 'Old title here' }));
+        store.sessions.update(base, { status: 'finished' });
+        const id = makeSession(store);
+        store.pages.upsert(id, makeNewPage('https://e.com/kept', { title: 'New title here' }));
+        store.pages.upsert(id, makeNewPage('https://e.com/fresh'));
+        const { stdout, app, press } = renderApp(id);
+        try {
+            await tick();
+            await press('C');
+            expect(stdout.lastFrame).toContain(`#${base}`);
+            expect(stdout.lastFrame).toContain('previous');
+            await press('\r');
+            const frame = stdout.lastFrame;
+            expect(frame).toContain('[5] Compare');
+            expect(frame).toContain(`Compared with #${base}: +1 added · −1 removed · 1 changed`);
+            expect(frame).toContain('/fresh');
+            expect(frame).toContain('/gone');
+            expect(frame).toContain('title');
+            await press('F');
+            await press('\u001b[B');
+            await press('\r');
+            expect(stdout.lastFrame).not.toContain('/gone');
+        } finally {
+            app.unmount();
+        }
+    });
+
+    it('5 without a baseline opens the session menu', async () => {
+        const base = makeSession(store);
+        store.sessions.update(base, { status: 'finished' });
+        const id = makeSession(store);
+        seedPages(store, id, 2);
+        const { stdout, app, press } = renderApp(id);
+        try {
+            await tick();
+            await press('5');
+            expect(stdout.lastFrame).toContain('Compare with');
+            expect(stdout.lastFrame).toContain(`#${base}`);
+        } finally {
+            app.unmount();
+        }
+    });
+
     it('4 without custom rules says how to add them', async () => {
         const id = makeSession(store);
         seedPages(store, id, 2);
@@ -421,6 +467,7 @@ describe('App terminal resize', () => {
         { name: 'Issues', kind: 'open', keys: ['2'], fills: true, narrowNotice: true },
         { name: 'Images', kind: 'open', keys: ['3'], fills: true, narrowNotice: true },
         { name: 'Custom', kind: 'open', keys: ['4'], fills: true, narrowNotice: true },
+        { name: 'Compare', kind: 'open', keys: ['5'], fills: true, narrowNotice: true },
         { name: 'page detail', kind: 'open', keys: ['\r'], fills: true, narrowNotice: true },
         { name: 'console', kind: 'open', keys: ['c'], fills: true, narrowNotice: true },
         { name: 'filter menu', kind: 'open', keys: ['F'], fills: true, narrowNotice: true },

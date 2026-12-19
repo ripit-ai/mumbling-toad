@@ -2,7 +2,7 @@ import { COLUMN_DEFINITIONS } from '../constants.js';
 import { isDefaultQuery, type PageQuery, type SortKey, type StatusClass } from '../storage/page-query.js';
 
 /** The app's top-level views: `1` Pages, `2` Issues, `3` Images. */
-export type View = 'pages' | 'issues' | 'images' | 'custom';
+export type View = 'pages' | 'issues' | 'images' | 'custom' | 'compare';
 
 export type QuickFilter =
     | 'all' | '2xx' | '3xx' | '4xx' | '5xx' | 'no-response' | 'indexable' | 'non-indexable' | 'html' | 'non-html';
@@ -114,7 +114,7 @@ export function sortLabel(q: PageQuery): string | null {
 
 /** `1` → Pages, `2` → Issues, `3` → Images. */
 export function viewForKey(input: string): View | null {
-    return input === '1' ? 'pages' : input === '2' ? 'issues' : input === '3' ? 'images' : input === '4' ? 'custom' : null;
+    return input === '1' ? 'pages' : input === '2' ? 'issues' : input === '3' ? 'images' : input === '4' ? 'custom' : input === '5' ? 'compare' : null;
 }
 
 /** One keystroke in a one-line text input: backspace/delete drop the last character; control input is ignored. */
