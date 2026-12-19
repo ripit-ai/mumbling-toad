@@ -17,6 +17,7 @@ Built with [Crawlee](https://crawlee.dev) (`CheerioCrawler`) for crawling and [I
 - [Redirects](#redirects)
 - [Links](#links)
 - [List mode](#list-mode)
+- [Headless mode](#headless-mode)
 - [Images](#images)
 - [XML sitemaps](#xml-sitemaps)
 - [Analysis](#analysis)
@@ -88,6 +89,7 @@ The URL is normalized before crawling. `https://` is added if you leave out the 
 | `--restart <id>` | Clear a session's data and crawl it again. |
 | `--open <id>` | Browse a session read-only (and export it). |
 | `--delete-session <id>` | Delete a session (asks y/N unless `--yes`). |
+| `--headless` | Crawl without the interface. See [Headless mode](#headless-mode) for `--config`, `--max-pages`, `--export`, `--output-dir` and `--fail-on`. |
 | `--help` | Show help. |
 
 ### Sessions and databases
@@ -264,6 +266,31 @@ At the URL prompt you can also type the path of a list file instead of a domain.
 - **What is crawled**: every listed URL, in list order, at depth 0, whatever its host. Links and canonical targets are recorded but not followed. Each listed URL's redirect chain (HTTP redirects, meta refresh and JavaScript redirects) is followed to its end, even onto another domain, every hop a row; the Depth column shows the hop. Images on the pages are checked when they are on a listed host. robots.txt is respected per host as usual. Sitemaps aren't read, and include/exclude patterns, crawl scope and Max Depth don't apply. Max Pages does.
 - **Sessions**: the list is stored with the session, so resume and restart work as for any crawl (a restart crawls the same list). `--sessions` shows a list session as `list: <source> (<n> URLs)`.
 - **Analysis**: results that need the link graph are skipped: no link score, and no orphan, single-inlink, unlinked-canonical or sitemap-orphan issues.
+
+## Headless mode
+
+Headless mode runs a crawl with no interface, for cron jobs and CI. It is on with `--headless`, and also when stdout is not a terminal (output piped or redirected) and a crawl or export was asked for.
+
+```bash
+# Nightly audit: exports into ./reports, fail the job on any high-priority issue
+mumbling-toad https://example.com --headless --config crawl.json \
+  --export pages,issues,broken-links --output-dir ./reports --fail-on high
+
+# Check a redirect map from another tool
+cat redirect-map.txt | mumbling-toad --list - --headless --export redirects
+
+# Export a stored session again
+mumbling-toad --open 12 --headless --export issues-summary
+```
+
+- **What it runs**: a new crawl (a URL or `--list`), `--resume <id>`, `--restart <id>`, or, with `--open <id>`, only the exports and summary of a stored session.
+- **Output**: a progress line on stderr every 5 seconds (`pages 812 · queued 4,120 · errors 3 · 14/s`), plus the crawl's warnings and errors. At the end, a summary on stdout: the session and its page count, pages by status class, and issues of type *issue* by priority (counted per page), then one `Exported <path>` line per file.
+- **`--config <file.json>`**: crawl options as a JSON object with any of the Options screen's settings, by their names in the code (`maxPages`, `maxDepth`, `maxConcurrency`, `requestDelayMs`, `respectRobotsTxt`, `respectMetaRobots`, `readSitemaps`, `crawlSitemapUrls`, `renderJs`, `blockAssets`, `renderWaitMs`, `screenshots`, `viewport`, `userAgent`, `robotsUserAgent`, `include`, `exclude`, `crawlScope`). Unknown keys and bad values are refused before anything is written. On `--resume` and `--restart` only `maxPages`, `maxConcurrency` and `requestDelayMs` apply, as in the interface.
+- **`--max-pages <n>`**: Max Pages for this run, over the config file.
+- **`--export <list>`**: comma-separated, from `pages` (CSV and JSON), `issues`, `images`, `sitemaps`, `xml-sitemap`, `broken-links`, `redirects`, `issues-summary`. Written after the analysis, to `--output-dir` (default: the current directory, which must exist). The files are the ones the `E` menu writes.
+- **`--fail-on high|medium|low`**: exit 2 when a page has an issue of type *issue* at that priority or above.
+- **Exit codes**: 0 finished; 1 usage error or failed crawl; 2 `--fail-on` matched; 130 interrupted. Ctrl-C (or SIGTERM) stops the crawl, leaves the session `stopped` and prints how to resume it; no exports are written.
+- The headless-only flags without headless mode are refused, rather than silently ignored by the interface.
 
 ## Images
 
