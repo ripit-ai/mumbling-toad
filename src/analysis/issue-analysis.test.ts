@@ -8,7 +8,7 @@ import { tmpFile } from '../storage/test-helpers.js';
 import { makeNewPage, makeSession } from '../test-support/pages.js';
 import type { AnalysisContext } from './index.js';
 import { inlinkCounts } from './inlink-counts.js';
-import { assertAnalysisScope, issuesAnalysis, writeAnalysisHits } from './issue-analysis.js';
+import { assertAnalysisScope, issuesAnalysis, LIST_MODE_SKIPPED_ISSUES, writeAnalysisHits } from './issue-analysis.js';
 import { runPageChecks } from './issues/registry.js';
 import type { AnalysisHit } from './issues/types.js';
 import { redirectChains } from './redirect-chains.js';
@@ -279,6 +279,20 @@ describe('issues analysis', () => {
         expect(issuesOf('/s')).not.toHaveProperty('arch-orphan');
         expect(issuesOf('/m')).not.toHaveProperty('arch-single-inlink');
         expect(issuesOf('/m')).not.toHaveProperty('arch-orphan');
+    });
+
+    it('skips link-graph issues on a list session, keeping the others', async () => {
+        page('/', { crawlDepth: 0 });
+        page('/o');
+        page('/s');
+        page('/gone', { statusCode: 404, fetchStatus: 'http-error' });
+        store.links.replaceFrom(sid, u('/'), [link(u('/s')), link(u('/gone'), { position: 1 })]);
+        store.sessions.update(sid, { mode: 'list' });
+        await run();
+        const all = Object.keys({ ...issuesOf('/'), ...issuesOf('/o'), ...issuesOf('/s') });
+        for (const id of LIST_MODE_SKIPPED_ISSUES) expect(all).not.toContain(id);
+        expect(issuesOf('/')).toHaveProperty('links-to-broken');
+        expect([...LIST_MODE_SKIPPED_ISSUES].sort()).toEqual(['arch-orphan', 'arch-single-inlink', 'canonical-unlinked', 'sitemap-orphan']);
     });
 
     it('re-runs page checks with current thresholds and keeps page rows', async () => {
