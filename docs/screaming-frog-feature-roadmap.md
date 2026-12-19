@@ -81,19 +81,19 @@ Dependencies matter more than individual scores. The link graph and an issues en
 | ~~F15~~ | ~~Security checks~~ (done) | ~~Security tab~~ | 1 | S | — |
 | ~~F16~~ | ~~Filtering, search and views in the TUI~~ (done, except the Links and Sitemaps views) | ~~Tab filters, search box~~ | 1 | M | — |
 | ~~F17~~ | ~~Better exports~~ (done, except filename patterns and output folder → F33) | ~~Export, Bulk Export, Reports~~ | 1 | S | F4, F6 |
-| F18 | XML sitemap audit | Sitemaps tab, Crawl Analysis | 2 | M | F5 |
-| F19 | List mode | Mode > List | 2 | S | — |
-| F20 | Headless CLI mode | Command-line interface, scheduling | 2 | M | F17 |
-| F21 | ~~Save, reopen~~ and compare crawls (save and reopen done) | Database storage, Compare mode, Auto Compare (v24) | 2 | L | F25 |
-| F22 | Duplicate and thin content | Content tab: exact/near duplicates, low content | 2 | M | F5 |
-| F23 | Image checks | Images tab | 2 | M | F4 |
-| F24 | Custom search and extraction | Custom Search, Custom Extraction | 2 | M | — |
+| ~~F18~~ | ~~XML sitemap audit~~ (done) | ~~Sitemaps tab, Crawl Analysis~~ | 2 | M | F5 |
+| ~~F19~~ | ~~List mode~~ (done) | ~~Mode > List~~ | 2 | S | — |
+| ~~F20~~ | ~~Headless CLI mode~~ (done) | ~~Command-line interface, scheduling~~ | 2 | M | F17 |
+| ~~F21~~ | ~~Save, reopen and compare crawls~~ (done) | ~~Database storage, Compare mode, Auto Compare (v24)~~ | 2 | L | F25 |
+| ~~F22~~ | ~~Duplicate and thin content~~ (done) | ~~Content tab: exact/near duplicates, low content~~ | 2 | M | F5 |
+| ~~F23~~ | ~~Image checks~~ (done, except background images and rendered-size checks) | ~~Images tab~~ | 2 | M | F4 |
+| ~~F24~~ | ~~Custom search and extraction~~ (done, except XPath) | ~~Custom Search, Custom Extraction~~ | 2 | M | — |
 | ~~F25~~ | ~~Disk-backed crawl storage~~ (done) | ~~Database storage mode~~ | 2 | L | — |
 | F26 | Hreflang checks | Hreflang tab | 2 | M | F5 |
 | F27 | Structured data extraction | Structured Data tab | 2 | M | — |
-| F28 | Social meta tags | Social tab (v25) | 2 | S | — |
-| F29 | Uncrawlable links | Find Uncrawlable Links (v24) | 2 | S | F4 |
-| F30 | Auto throttle | Auto Throttle Crawl Rate (v25) | 2 | S | — |
+| ~~F28~~ | ~~Social meta tags~~ (done, except og:image size checks) | ~~Social tab (v25)~~ | 2 | S | — |
+| ~~F29~~ | ~~Uncrawlable links~~ (done) | ~~Find Uncrawlable Links (v24)~~ | 2 | S | F4 |
+| ~~F30~~ | ~~Auto throttle~~ (done) | ~~Auto Throttle Crawl Rate (v25)~~ | 2 | S | — |
 | F31 | Page size and response time issues | Response Times, page size columns | 2 | S | — |
 | F32 | Pagination | Pagination tab | 2 | S | F4 |
 | F33 | JSON configuration file | JSON Config (v25) | 2 | S | — |
