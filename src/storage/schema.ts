@@ -232,6 +232,12 @@ CREATE TABLE list_urls (
     PRIMARY KEY (session_id, position)
 ) WITHOUT ROWID;
 `,
+    // Version 8: duplicate content. The content text's MD5 and MinHash signature, and a lorem ipsum flag.
+    `
+ALTER TABLE pages ADD COLUMN content_hash TEXT;
+ALTER TABLE pages ADD COLUMN content_minhash BLOB;
+ALTER TABLE pages ADD COLUMN lorem_ipsum INTEGER;
+`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

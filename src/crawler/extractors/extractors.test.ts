@@ -375,3 +375,28 @@ describe('audit extraction fixes', () => {
     expect(fields.mixedContent!.urls[0]).toHaveLength(2048);
   });
 });
+
+describe('content extractor', () => {
+  const page = (nav: string, main: string) => `<html><body><nav>${nav}</nav><main>${main}</main><footer>${nav} footer</footer><script>var x = 1;</script></body></html>`;
+  const body = Array.from({ length: 40 }, (_, i) => `word${i}`).join(' ');
+
+  it('ignores nav, footer and scripts', () => {
+    const a = analyze(page('Home About', body)).fields;
+    const b = analyze(page('Shop Contact Blog', body)).fields;
+    expect(a.contentHash).toMatch(/^[0-9a-f]{32}$/);
+    expect(a.contentHash).toBe(b.contentHash);
+    expect(a.contentMinhash).toEqual(b.contentMinhash);
+    expect(analyze(page('Home', `${body} more`)).fields.contentHash).not.toBe(a.contentHash);
+  });
+
+  it('flags lorem ipsum', () => {
+    expect(analyze(page('', 'Lorem Ipsum dolor sit amet')).fields.loremIpsum).toBe(true);
+    expect(analyze(page('', body)).fields.loremIpsum).toBe(false);
+  });
+
+  it('gives null hash and signature for an empty body', () => {
+    const f = analyze('<html><body><nav>menu</nav></body></html>').fields;
+    expect(f.contentHash).toBeNull();
+    expect(f.contentMinhash).toBeNull();
+  });
+});

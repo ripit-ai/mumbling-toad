@@ -211,6 +211,11 @@ export interface AuditFields {
   insecureFormCount: number | null;
   unsafeBlankCount: number | null;
   protocolRelativeCount: number | null;
+  /** MD5 of the page's content text (body without nav, footer and non-text elements); null when empty. */
+  contentHash: string | null;
+  /** MinHash signature of the content text (see crawler/minhash.ts), 256 bytes; null under 3 words. */
+  contentMinhash: Uint8Array | null;
+  loremIpsum: boolean | null;
 }
 
 export const NO_AUDIT_FIELDS: AuditFields = {
@@ -232,6 +237,9 @@ export const NO_AUDIT_FIELDS: AuditFields = {
   insecureFormCount: null,
   unsafeBlankCount: null,
   protocolRelativeCount: null,
+  contentHash: null,
+  contentMinhash: null,
+  loremIpsum: null,
 };
 
 /** A persisted crawled page (SQLite-backed). */

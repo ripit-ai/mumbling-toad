@@ -181,6 +181,18 @@ describe('openDatabase', () => {
         db.close();
     });
 
+    it('upgrades a version 7 database to 8: content columns on pages', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        for (const m of MIGRATIONS.slice(0, 7)) raw.exec(m);
+        raw.exec('PRAGMA user_version = 7');
+        raw.close();
+        const db = openDatabase(p);
+        const cols = db.prepare('PRAGMA table_info(pages)').all().map((r) => r['name']);
+        expect(cols).toEqual(expect.arrayContaining(['content_hash', 'content_minhash', 'lorem_ipsum']));
+        db.close();
+    });
+
     it('upgrades a version 4 database to 5: image tables, and existing queue rows are not resources', () => {
         const p = tmpFile();
         const raw = new DatabaseSync(p);
