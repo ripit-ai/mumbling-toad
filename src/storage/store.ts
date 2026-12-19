@@ -5,6 +5,7 @@ import { ImageRepo } from './images.js';
 import { SitemapRepo } from './sitemaps.js';
 import { ListRepo } from './lists.js';
 import { CustomRepo } from './custom.js';
+import { CompareRepo } from './compare.js';
 import { IssueRepo } from './issues.js';
 import { LinkRepo } from './links.js';
 import { PageRepo } from './pages.js';
@@ -26,6 +27,7 @@ export class Store {
         readonly sitemaps: SitemapRepo,
         readonly lists: ListRepo,
         readonly custom: CustomRepo,
+        readonly compare: CompareRepo,
     ) {}
 
     static open(path: string): Store {
@@ -35,7 +37,7 @@ export class Store {
         const issues = new IssueRepo(db, urls);
         return new Store(
             path, db, new SessionRepo(db), urls, new PageRepo(db, urls, issues), buffer, new LinkRepo(db, urls), issues,
-            new ImageRepo(db, urls), new SitemapRepo(db, urls), new ListRepo(db), new CustomRepo(db),
+            new ImageRepo(db, urls), new SitemapRepo(db, urls), new ListRepo(db), new CustomRepo(db), new CompareRepo(db),
         );
     }
 

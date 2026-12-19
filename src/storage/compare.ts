@@ -1,0 +1,197 @@
+/**
+ * Comparing two sessions of one database: URLs matched by their text. Computed on demand with SQL (nothing
+ * stored), so a comparison follows a session that is still crawling or was re-analysed.
+ */
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import { ISSUE_BY_ID } from '../analysis/issues/registry.js';
+import type { IssuePriority } from '../analysis/issues/types.js';
+import type { SessionRecord } from './sessions.js';
+import type { Store } from './store.js';
+
+export type CompareKind = 'changes' | 'added' | 'removed' | 'changed' | 'new-issues' | 'fixed-issues';
+
+export interface CompareSummary {
+    added: number;
+    removed: number;
+    changed: number;
+    newIssues: number;
+    fixedIssues: number;
+    /** New rows of issues of type `issue`, by priority: what `--fail-on-new` checks. */
+    newIssuesByPriority: Record<IssuePriority, number>;
+}
+
+export interface CompareRow {
+    kind: 'added' | 'removed' | 'changed' | 'new-issue' | 'fixed-issue';
+    url: string;
+    /** A changed row's fields (`status 200→404 · title`), an issue row's detail; '' otherwise. */
+    details: string;
+    issueId: string | null;
+    issueTitle: string | null;
+    priority: IssuePriority | null;
+}
+
+type Params = Record<string, SQLInputValue>;
+
+/** The current session's pages, each with its baseline row (b.* NULL when the URL is new). */
+const MATCHED = `
+FROM pages c
+JOIN urls cu ON cu.session_id = c.session_id AND cu.id = c.url_id
+LEFT JOIN urls bu ON bu.session_id = $base AND bu.url = cu.url
+LEFT JOIN pages b ON b.session_id = bu.session_id AND b.url_id = bu.id
+LEFT JOIN urls cr ON cr.session_id = c.session_id AND cr.id = c.redirect_url_id
+LEFT JOIN urls br ON br.session_id = b.session_id AND br.id = b.redirect_url_id
+WHERE c.session_id = $cur`;
+
+const WORDS_CHANGED = `(ABS(COALESCE(c.word_count, 0) - COALESCE(b.word_count, 0)) >= 20
+    AND ABS(COALESCE(c.word_count, 0) - COALESCE(b.word_count, 0)) > 0.1 * COALESCE(b.word_count, 0))`;
+
+const CHANGED = `b.url_id IS NOT NULL AND (
+    c.status_code IS NOT b.status_code OR c.fetch_status IS NOT b.fetch_status OR c.is_indexable IS NOT b.is_indexable
+    OR c.title IS NOT b.title OR c.meta_description IS NOT b.meta_description OR c.h1 IS NOT b.h1
+    OR c.canonical IS NOT b.canonical OR cr.url IS NOT br.url OR ${WORDS_CHANGED})`;
+
+const REMOVED = `
+FROM pages b
+JOIN urls bu ON bu.session_id = b.session_id AND bu.id = b.url_id
+LEFT JOIN urls cu ON cu.session_id = $cur AND cu.url = bu.url
+LEFT JOIN pages c ON c.session_id = cu.session_id AND c.url_id = cu.id
+WHERE b.session_id = $base AND c.url_id IS NULL`;
+
+/** Issue rows of session `$side` whose (URL, issue) the other session lacks. */
+const issueDiff = (side: '$cur' | '$base', other: '$cur' | '$base') => `
+FROM page_issues i
+JOIN urls iu ON iu.session_id = i.session_id AND iu.id = i.url_id
+WHERE i.session_id = ${side} AND NOT EXISTS (
+    SELECT 1 FROM urls ou JOIN page_issues oi ON oi.session_id = ou.session_id AND oi.url_id = ou.id AND oi.issue_id = i.issue_id
+    WHERE ou.session_id = ${other} AND ou.url = iu.url)`;
+const NEW_ISSUES = issueDiff('$cur', '$base');
+const FIXED_ISSUES = issueDiff('$base', '$cur');
+
+const FROM: Record<Exclude<CompareKind, 'changes'>, string> = {
+    added: `${MATCHED} AND b.url_id IS NULL`,
+    removed: REMOVED,
+    changed: `${MATCHED} AND ${CHANGED}`,
+    'new-issues': NEW_ISSUES,
+    'fixed-issues': FIXED_ISSUES,
+};
+
+const show = (v: unknown) => (v === null || v === undefined ? '—' : String(v));
+const yesNo = (v: unknown) => (v === 1 ? 'yes' : v === 0 ? 'no' : '—');
+
+/** The changed fields of a matched row, in a fixed order. */
+function changedDetails(r: Record<string, unknown>): string {
+    const parts: string[] = [];
+    if (r['c_status'] !== r['b_status']) parts.push(`status ${show(r['b_status'])}→${show(r['c_status'])}`);
+    if (r['c_fetch'] !== r['b_fetch']) parts.push(`fetch ${show(r['b_fetch'])}→${show(r['c_fetch'])}`);
+    if (r['c_indexable'] !== r['b_indexable']) parts.push(`indexable ${yesNo(r['b_indexable'])}→${yesNo(r['c_indexable'])}`);
+    if (r['c_title'] !== r['b_title']) parts.push('title');
+    if (r['c_description'] !== r['b_description']) parts.push('meta description');
+    if (r['c_h1'] !== r['b_h1']) parts.push('H1');
+    if (r['c_canonical'] !== r['b_canonical']) parts.push('canonical');
+    if (r['c_redirect'] !== r['b_redirect']) parts.push('redirect');
+    const cw = (r['c_words'] as number | null) ?? 0;
+    const bw = (r['b_words'] as number | null) ?? 0;
+    if (Math.abs(cw - bw) >= 20 && Math.abs(cw - bw) > 0.1 * bw) parts.push(`words ${bw}→${cw}`);
+    return parts.join(' · ');
+}
+
+const issueRow = (kind: 'new-issue' | 'fixed-issue', r: { url: string; issue_id: string; detail: string | null }): CompareRow => {
+    const def = ISSUE_BY_ID.get(r.issue_id);
+    return { kind, url: r.url, details: r.detail ?? '', issueId: r.issue_id, issueTitle: def?.title ?? r.issue_id, priority: def?.priority ?? null };
+};
+
+export class CompareRepo {
+    constructor(private readonly db: DatabaseSync) {}
+
+    private params(cur: number, base: number, extra: Params = {}): Params {
+        return { $cur: cur, $base: base, ...extra };
+    }
+
+    count(cur: number, base: number, kind: CompareKind): number {
+        if (kind === 'changes') return this.count(cur, base, 'added') + this.count(cur, base, 'removed') + this.count(cur, base, 'changed');
+        return (this.db.prepare(`SELECT COUNT(*) AS n ${FROM[kind]}`).get(this.params(cur, base)) as { n: number }).n;
+    }
+
+    summary(cur: number, base: number): CompareSummary {
+        const newIssuesByPriority: Record<IssuePriority, number> = { high: 0, medium: 0, low: 0 };
+        const byIssue = this.db.prepare(`SELECT i.issue_id, COUNT(*) AS n ${NEW_ISSUES} GROUP BY i.issue_id`).all(this.params(cur, base)) as {
+            issue_id: string;
+            n: number;
+        }[];
+        for (const { issue_id, n } of byIssue) {
+            const def = ISSUE_BY_ID.get(issue_id);
+            if (def?.type === 'issue') newIssuesByPriority[def.priority] += n;
+        }
+        return {
+            added: this.count(cur, base, 'added'),
+            removed: this.count(cur, base, 'removed'),
+            changed: this.count(cur, base, 'changed'),
+            newIssues: byIssue.reduce((sum, r) => sum + r.n, 0),
+            fixedIssues: this.count(cur, base, 'fixed-issues'),
+            newIssuesByPriority,
+        };
+    }
+
+    /** Rows `offset .. offset + limit - 1` of one kind. `changes` is the added, then removed, then changed rows. */
+    rows(cur: number, base: number, kind: CompareKind, offset: number, limit: number): CompareRow[] {
+        if (kind === 'changes') {
+            const out: CompareRow[] = [];
+            let skip = offset;
+            for (const part of ['added', 'removed', 'changed'] as const) {
+                if (out.length >= limit) break;
+                const n = this.count(cur, base, part);
+                if (skip >= n) {
+                    skip -= n;
+                    continue;
+                }
+                out.push(...this.rows(cur, base, part, skip, limit - out.length));
+                skip = 0;
+            }
+            return out;
+        }
+        const page = this.params(cur, base, { $limit: limit, $offset: offset });
+        switch (kind) {
+            case 'added':
+            case 'changed': {
+                const rows = this.db.prepare(
+                    `SELECT cu.url, c.status_code AS c_status, b.status_code AS b_status, c.fetch_status AS c_fetch, b.fetch_status AS b_fetch,
+                        c.is_indexable AS c_indexable, b.is_indexable AS b_indexable, c.title AS c_title, b.title AS b_title,
+                        c.meta_description AS c_description, b.meta_description AS b_description, c.h1 AS c_h1, b.h1 AS b_h1,
+                        c.canonical AS c_canonical, b.canonical AS b_canonical, cr.url AS c_redirect, br.url AS b_redirect,
+                        c.word_count AS c_words, b.word_count AS b_words
+                     ${FROM[kind]} ORDER BY c.seq LIMIT $limit OFFSET $offset`,
+                ).all(page) as Record<string, unknown>[];
+                return rows.map((r) => ({
+                    kind, url: r['url'] as string, details: kind === 'changed' ? changedDetails(r) : '', issueId: null, issueTitle: null, priority: null,
+                }));
+            }
+            case 'removed': {
+                const rows = this.db.prepare(`SELECT bu.url ${REMOVED} ORDER BY b.seq LIMIT $limit OFFSET $offset`).all(page) as { url: string }[];
+                return rows.map((r) => ({ kind: 'removed', url: r.url, details: '', issueId: null, issueTitle: null, priority: null }));
+            }
+            case 'new-issues':
+            case 'fixed-issues': {
+                const rows = this.db.prepare(
+                    `SELECT iu.url, i.issue_id, i.detail ${FROM[kind]} ORDER BY iu.url, i.issue_id LIMIT $limit OFFSET $offset`,
+                ).all(page) as { url: string; issue_id: string; detail: string | null }[];
+                return rows.map((r) => issueRow(kind === 'new-issues' ? 'new-issue' : 'fixed-issue', r));
+            }
+        }
+    }
+}
+
+/**
+ * The session `--compare-with previous` and the `C` menu suggest: the latest one with a lower id that is not
+ * running, of the same mode, with the same start URL (spider) or list source (list). Null when there is none.
+ */
+export function previousSession(store: Store, id: number): SessionRecord | null {
+    const current = store.sessions.get(id);
+    if (!current) return null;
+    let best: SessionRecord | null = null;
+    for (const s of store.sessions.list()) {
+        if (s.id >= id || s.status === 'running' || s.mode !== current.mode) continue;
+        if (current.mode === 'list' ? s.listSource !== current.listSource : s.startUrl !== current.startUrl) continue;
+        if (!best || s.id > best.id) best = s;
+    }
+    return best;
+}
