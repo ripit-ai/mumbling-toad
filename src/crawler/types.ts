@@ -51,6 +51,9 @@ export interface CrawlStats {
 
   /** Total time spent paused in milliseconds (used to freeze elapsed/pages-per-second while paused) */
   pausedDurationMs: number;
+
+  /** While auto throttle has slowed the crawl: its current pace. Null or absent otherwise. */
+  throttle?: { concurrency: number; delayMs: number } | null;
 }
 
 /** Screenshot capture mode for rendered pages. */
@@ -100,6 +103,9 @@ export interface CrawlOptions {
 
   /** Whether to render JavaScript (default: false) */
   renderJs: boolean;
+
+  /** Slow down when the server answers 429/503 or stops answering, and speed back up after (default: true). */
+  autoThrottle: boolean;
 
   /** Block images, fonts and media in the browser (default: false) */
   blockAssets: boolean;
@@ -198,6 +204,25 @@ export interface MixedContent {
 }
 
 /** Fields the audit checks read; null when not extracted (non-HTML rows, rows from older databases). */
+/** Open Graph and X (Twitter) Card tags; '' when a tag is absent. */
+export interface SocialTags {
+  ogTitle: string;
+  ogDescription: string;
+  ogImage: string;
+  ogUrl: string;
+  ogType: string;
+  twitterCard: string;
+  twitterTitle: string;
+  twitterDescription: string;
+  twitterImage: string;
+}
+
+/** Link-like elements a crawler can't follow: how many, and the first few as (cut) outer HTML. */
+export interface UncrawlableLinks {
+  count: number;
+  samples: string[];
+}
+
 export interface AuditFields {
   titleCount: number | null;
   metaDescriptionCount: number | null;
@@ -222,6 +247,8 @@ export interface AuditFields {
   /** MinHash signature of the content text (see crawler/minhash.ts), 256 bytes; null under 3 words. */
   contentMinhash: Uint8Array | null;
   loremIpsum: boolean | null;
+  social: SocialTags | null;
+  uncrawlableLinks: UncrawlableLinks | null;
 }
 
 export const NO_AUDIT_FIELDS: AuditFields = {
@@ -246,6 +273,8 @@ export const NO_AUDIT_FIELDS: AuditFields = {
   contentHash: null,
   contentMinhash: null,
   loremIpsum: null,
+  social: null,
+  uncrawlableLinks: null,
 };
 
 /** A persisted crawled page (SQLite-backed). */

@@ -4,6 +4,7 @@ import { CrawlOptions } from '../crawler/types.js';
 import { cyclePreset } from '../crawler/user-agents.js';
 import { parseViewportSize, stepViewport, viewportLabel } from '../crawler/viewports.js';
 import { PatternListEditor } from './pattern-list-editor.js';
+import { useTerminalSize } from '../hooks/use-terminal-size.js';
 import { MAX_RULES, parseExtractionRule, parseSearchRule } from '../crawler/custom-rules.js';
 import {
   BROWSER_MEMORY_NOTE, OPTIONS_SECTIONS, crawlScopeLabel, displayOptionValue, fieldLocked, nextSection, parseRenderWait,
@@ -39,6 +40,7 @@ const FIELDS: Record<keyof CrawlOptions, FieldConfig> = {
   respectRobotsTxt: { label: 'Respect robots.txt', type: 'boolean' },
   respectMetaRobots: { label: 'Respect meta robots', type: 'boolean' },
   readSitemaps: { label: 'Read XML sitemaps', type: 'boolean' },
+  autoThrottle: { label: 'Auto throttle', type: 'boolean' },
   crawlSitemapUrls: { label: 'Crawl sitemap URLs', type: 'boolean' },
   robotsUserAgent: { label: 'robots.txt User-Agent', type: 'text' },
   renderJs: { label: 'JavaScript rendering', type: 'boolean' },
@@ -80,8 +82,13 @@ const LABEL_WIDTH = 30;
 const SIDEBAR_WIDTH = 16;
 const SIZE_ERROR = 'Size must be WIDTHxHEIGHT, 200–4000 px each';
 
+/** Below this many terminal rows the fields are listed without blank lines between them. */
+const COMPACT_BELOW_ROWS = 26;
+
 export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mode = 'edit', note }) => {
   const [currentOptions, setCurrentOptions] = useState<CrawlOptions>({ ...options });
+  // A short terminal drops the blank lines between fields, so a five-field section still fits in 20 rows.
+  const compact = (useTerminalSize().rows || 24) < COMPACT_BELOW_ROWS;
   const [section, setSection] = useState<OptionsSection>('crawl');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [isEditing, setIsEditing] = useState(false);
@@ -283,7 +290,7 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
           ))}
         </Box>
 
-        <Box flexDirection="column" gap={1} marginLeft={1}>
+        <Box flexDirection="column" gap={compact ? 0 : 1} marginLeft={1}>
           {sectionKeys.map((key, index) => {
             const isSelected = index === selectedIndex;
             const isFieldEditing = isSelected && isEditing;

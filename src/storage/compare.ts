@@ -2,6 +2,7 @@
  * Comparing two sessions of one database: URLs matched by their text. Computed on demand with SQL (nothing
  * stored), so a comparison follows a session that is still crawling or was re-analysed.
  */
+import { SOCIAL_ISSUES } from '../analysis/issues/social.js';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { ISSUE_BY_ID } from '../analysis/issues/registry.js';
 import type { IssuePriority } from '../analysis/issues/types.js';
@@ -84,9 +85,15 @@ WHERE i.session_id = ${side} AND NOT EXISTS (
  * have: they are not "new" against it.
  */
 const CONTENT_SIGNAL_ISSUES = "('content-exact-duplicate', 'content-near-duplicate', 'content-lorem-ipsum')";
+/** Likewise for social tags and uncrawlable links (migration 10: `social_json` / `uncrawlable_json` NULL on every row). */
+const SOCIAL_ISSUES_SQL = `(SELECT id FROM (${SOCIAL_ISSUES.map((d) => `SELECT '${d.id}' AS id`).join(' UNION ALL ')}))`;
 const NEW_ISSUES = `${issueDiff('$cur', '$base')}
     AND NOT (i.issue_id IN ${CONTENT_SIGNAL_ISSUES}
-        AND NOT EXISTS (SELECT 1 FROM pages bp WHERE bp.session_id = $base AND bp.lorem_ipsum IS NOT NULL))`;
+        AND NOT EXISTS (SELECT 1 FROM pages bp WHERE bp.session_id = $base AND bp.lorem_ipsum IS NOT NULL))
+    AND NOT (i.issue_id IN ${SOCIAL_ISSUES_SQL}
+        AND NOT EXISTS (SELECT 1 FROM pages bp WHERE bp.session_id = $base AND bp.social_json IS NOT NULL))
+    AND NOT (i.issue_id = 'links-uncrawlable'
+        AND NOT EXISTS (SELECT 1 FROM pages bp WHERE bp.session_id = $base AND bp.uncrawlable_json IS NOT NULL))`;
 const FIXED_ISSUES = issueDiff('$base', '$cur');
 
 const FROM: Record<Exclude<CompareKind, 'changes'>, string> = {

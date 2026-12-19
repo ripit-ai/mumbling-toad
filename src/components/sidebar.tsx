@@ -56,6 +56,14 @@ export function buildStatRows(stats: CrawlStats, now: number): StatRow[] {
     { type: 'pair', label: 'Pages in Queue:', value: String(stats.pagesInQueue), valueColor: 'yellow', valueBold: true },
     { type: 'pair', label: 'Errors:', value: String(stats.errors), valueColor: stats.errors > 0 ? 'red' : 'green', valueBold: true },
     { type: 'pair', label: 'Blocked (robots.txt):', value: String(stats.blockedByRobots), valueColor: stats.blockedByRobots > 0 ? 'yellow' : undefined },
+    ...(stats.throttle
+      ? [{
+          type: 'pair' as const,
+          label: 'Throttled:',
+          value: `${stats.throttle.concurrency} worker${stats.throttle.concurrency === 1 ? '' : 's'} · ${(stats.throttle.delayMs / 1000).toFixed(1)} s delay`,
+          valueColor: 'yellow' as const,
+        }]
+      : []),
     { type: 'separator' },
     { type: 'pair', label: 'Elapsed Time:', value: formatDuration(elapsed) },
     { type: 'pair', label: 'Pages/Second:', value: pagesPerSecond },

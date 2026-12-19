@@ -242,6 +242,11 @@ ALTER TABLE pages ADD COLUMN lorem_ipsum INTEGER;
     `
 ALTER TABLE pages ADD COLUMN custom_json TEXT;
 `,
+    // Version 10: Open Graph / X Card tags and uncrawlable links.
+    `
+ALTER TABLE pages ADD COLUMN social_json TEXT;
+ALTER TABLE pages ADD COLUMN uncrawlable_json TEXT;
+`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

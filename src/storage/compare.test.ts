@@ -127,6 +127,18 @@ describe('compare', () => {
         expect(store.compare.summary(cur, base).newIssues).toBe(store.compare.count(cur, base, 'new-issues'));
     });
 
+    it('leaves out social and uncrawlable-link issues when the baseline was crawled before those checks', () => {
+        const empty = { ogTitle: '', ogDescription: '', ogImage: '', ogUrl: '', ogType: '', twitterCard: '', twitterTitle: '', twitterDescription: '', twitterImage: '' };
+        put(base, '/a', { social: null, uncrawlableLinks: null });
+        put(cur, '/a', { social: empty, uncrawlableLinks: { count: 2, samples: [] } });
+        const before = store.compare.rows(cur, base, 'new-issues', 0, 50).map((r) => r.issueId);
+        expect(before).not.toContain('social-og-image-missing');
+        expect(before).not.toContain('links-uncrawlable');
+        put(base, '/a', { social: { ...empty, ogImage: 'https://e.com/i.png' }, uncrawlableLinks: { count: 0, samples: [] } });
+        const after = store.compare.rows(cur, base, 'new-issues', 0, 50).map((r) => r.issueId);
+        expect(after).toEqual(expect.arrayContaining(['social-og-image-missing', 'links-uncrawlable']));
+    });
+
     it('previousSession picks the latest earlier session with the same start URL and mode, skipping running ones', () => {
         // Sessions are created running; these two have finished.
         store.sessions.update(base, { status: 'finished' });

@@ -13,6 +13,13 @@ const STATS: CrawlStats = {
 const value = (stats: CrawlStats, label: string, now: number) => buildStatRows(stats, now).find((r) => r.label === label)?.value;
 
 describe('buildStatRows', () => {
+    it('shows the auto throttle pace only while throttled', () => {
+        expect(value({ ...STATS, throttle: { concurrency: 2, delayMs: 1000 } }, 'Throttled:', 0)).toBe('2 workers · 1.0 s delay');
+        expect(value({ ...STATS, throttle: { concurrency: 1, delayMs: 500 } }, 'Throttled:', 0)).toBe('1 worker · 0.5 s delay');
+        expect(value({ ...STATS, throttle: null }, 'Throttled:', 0)).toBeUndefined();
+        expect(value(STATS, 'Throttled:', 0)).toBeUndefined();
+    });
+
     it('shows the robots.txt blocked count', () => {
         expect(value(STATS, 'Blocked (robots.txt):', 0)).toBe('2');
     });
