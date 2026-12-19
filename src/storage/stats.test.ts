@@ -29,6 +29,7 @@ function page(url: string, over: Partial<NewPage> = {}): NewPage {
         outlinksCount: 0,
         crawledAt: 1,
         screenshotPath: null,
+        custom: null,
         ...NO_AUDIT_FIELDS,
         ...over,
     };

@@ -19,6 +19,8 @@ import {
   type RedirectType,
 } from './types.js';
 import { runExtractors } from './extractors/index.js';
+import { compileRules, type CompiledRules } from './custom-rules.js';
+import { runCustomRules } from './custom-extract.js';
 import { extractLinks } from './extractors/links.js';
 import { extractImages } from './extractors/images.js';
 import { deriveIndexability } from './indexability.js';
@@ -150,6 +152,10 @@ export class CrawlEngine {
   private readonly blockedThisRun = new Set<string>();
   private stats: CrawlStats = emptyStats();
   private readonly options: CrawlOptions;
+  /** The session's custom search and extraction rules; null when it has none. */
+  private readonly customRules: CompiledRules | null;
+  /** Rules that failed on some page, warned about once each. */
+  private readonly failedRules = new Set<string>();
   private readonly startUrl: string;
   /** Aborted when the run ends (stop, abort, lost lock): ends sitemap discovery. */
   private readonly discoveryAbort = new AbortController();
@@ -182,6 +188,13 @@ export class CrawlEngine {
     this.options = session.options;
     this.startUrl = session.startUrl;
     this.listMode = session.mode === 'list';
+    let rules: CompiledRules | null = null;
+    try {
+      rules = compileRules(session.options);
+    } catch (err) {
+      this.callbacks.onLogMessage?.('WARNING', `custom rules ignored: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    this.customRules = rules && rules.search.length + rules.extraction.length > 0 ? rules : null;
     this.scope = createScope(session.startUrl, session.options, session.scopeHost,
       (message) => this.callbacks.onLogMessage?.('WARNING', message),
       this.listMode ? listHosts(store, sessionId) : []);
@@ -474,6 +487,7 @@ export class CrawlEngine {
           isIndexable: false,
           indexabilityReasons: reasons,
           screenshotPath: null,
+          custom: null,
           ...NO_AUDIT_FIELDS,
         });
         if (this.isRunning) this.callbacks.onCrawlError(error, request.url);
@@ -795,6 +809,13 @@ export class CrawlEngine {
           isIndexable,
           indexabilityReasons: reasons,
           screenshotPath,
+          custom: this.customRules
+            ? runCustomRules(this.customRules, page$, rendered ? rendered.html : String(context.body ?? ''), (name, err) => {
+              if (this.failedRules.has(name)) return;
+              this.failedRules.add(name);
+              this.callbacks.onLogMessage?.('WARNING', `custom rule "${name}" failed on ${url}: ${err instanceof Error ? err.message : String(err)}`);
+            })
+            : null,
         }, edges, images);
         if (follow) await this.queueRedirect(context, redirect!.url);
         await this.queueImages(request, images);
@@ -1127,6 +1148,7 @@ export class CrawlEngine {
       isIndexable: reasons.length === 0,
       indexabilityReasons: reasons,
       screenshotPath: null,
+      custom: null,
       ...NO_AUDIT_FIELDS,
       ...(headers ? { directives: parseDirectives({ metaRobots: '', xRobotsTag, token }) } : {}),
     };
@@ -1154,6 +1176,7 @@ export class CrawlEngine {
       isIndexable: false,
       indexabilityReasons: ['blocked by robots.txt'],
       screenshotPath: null,
+      custom: null,
       redirectUrl: null,
       redirectType: null,
       outlinksCount: null,

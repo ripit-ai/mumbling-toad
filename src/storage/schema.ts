@@ -238,6 +238,10 @@ ALTER TABLE pages ADD COLUMN content_hash TEXT;
 ALTER TABLE pages ADD COLUMN content_minhash BLOB;
 ALTER TABLE pages ADD COLUMN lorem_ipsum INTEGER;
 `,
+    // Version 9: custom search and extraction values, by rule name.
+    `
+ALTER TABLE pages ADD COLUMN custom_json TEXT;
+`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

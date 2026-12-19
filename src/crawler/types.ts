@@ -280,6 +280,8 @@ export interface PageData extends AuditFields {
   linkScore: number | null;
   /** Sitemaps that list the page (0: none, or no sitemap read). */
   inSitemap: number;
+  /** Custom search counts and extraction values by rule name; null without rules or for non-HTML rows. */
+  custom: Record<string, string | number> | null;
 }
 
 export type NewPage = Omit<PageData, 'seq' | 'inlinksCount' | 'uniqueInlinksCount' | 'linkScore' | 'inSitemap'>;

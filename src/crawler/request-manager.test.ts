@@ -43,6 +43,7 @@ function page(url: string): NewPage {
         outlinksCount: 0,
         crawledAt: Date.now(),
         screenshotPath: null,
+        custom: null,
         ...NO_AUDIT_FIELDS,
     };
 }

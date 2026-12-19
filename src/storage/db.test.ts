@@ -193,6 +193,17 @@ describe('openDatabase', () => {
         db.close();
     });
 
+    it('upgrades a version 8 database to 9: custom values on pages', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        for (const m of MIGRATIONS.slice(0, 8)) raw.exec(m);
+        raw.exec('PRAGMA user_version = 8');
+        raw.close();
+        const db = openDatabase(p);
+        expect(db.prepare('PRAGMA table_info(pages)').all().map((r) => r['name'])).toContain('custom_json');
+        db.close();
+    });
+
     it('upgrades a version 4 database to 5: image tables, and existing queue rows are not resources', () => {
         const p = tmpFile();
         const raw = new DatabaseSync(p);
