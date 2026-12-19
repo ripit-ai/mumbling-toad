@@ -400,3 +400,34 @@ describe('content extractor', () => {
     expect(f.contentMinhash).toBeNull();
   });
 });
+
+describe('social extractor', () => {
+  const head = (tags: string) => `<html><head>${tags}</head><body>x</body></html>`;
+
+  it('reads Open Graph and X tags, first of each, trimmed, URLs resolved', () => {
+    const f = analyze(head(
+      '<meta property="og:title" content=" Shared title "><meta property="og:title" content="second">' +
+      '<meta property="og:description" content="Desc"><meta property="og:image" content="/img/a.png">' +
+      '<meta property="og:url" content="//example.com/page#top"><meta property="og:type" content="article">' +
+      '<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="TT">' +
+      '<meta name="twitter:description" content="TD"><meta name="twitter:image" content="https://cdn.example.com/t.png">',
+    ), { url: 'https://example.com/dir/page' }).fields;
+    expect(f.social).toEqual({
+      ogTitle: 'Shared title', ogDescription: 'Desc', ogImage: 'https://example.com/img/a.png', ogUrl: 'https://example.com/page#top',
+      ogType: 'article', twitterCard: 'summary_large_image', twitterTitle: 'TT', twitterDescription: 'TD',
+      twitterImage: 'https://cdn.example.com/t.png',
+    });
+  });
+
+  it('accepts og: tags written with name= and twitter: tags written with property=', () => {
+    const f = analyze(head('<meta name="og:title" content="A"><meta property="twitter:card" content="summary">')).fields;
+    expect(f.social).toMatchObject({ ogTitle: 'A', twitterCard: 'summary' });
+  });
+
+  it('gives empty strings for missing tags and caps long values at 500 characters', () => {
+    const f = analyze(head(`<meta property="og:description" content="${'d'.repeat(900)}">`)).fields;
+    expect(f.social!.ogTitle).toBe('');
+    expect(f.social!.ogImage).toBe('');
+    expect(f.social!.ogDescription).toHaveLength(500);
+  });
+});

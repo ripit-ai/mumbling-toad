@@ -222,3 +222,36 @@ describe('content checks', () => {
         expect(hit(id, p({ wordCount: 500, ...o }))).toBe(expected);
     });
 });
+
+describe('social checks', () => {
+    const FULL = {
+        ogTitle: 'T', ogDescription: 'D', ogImage: 'https://e.com/i.png', ogUrl: 'https://e.com/a', ogType: 'website',
+        twitterCard: 'summary', twitterTitle: '', twitterDescription: '', twitterImage: '',
+    };
+    const social = (o: Partial<typeof FULL> = {}) => ({ social: { ...FULL, ...o } });
+
+    it.each<Row>([
+        ['social-og-title-missing', social({ ogTitle: '' }), null],
+        ['social-og-description-missing', social({ ogDescription: '' }), null],
+        ['social-og-image-missing', social({ ogImage: '' }), null],
+        ['social-og-url-missing', social({ ogUrl: '' }), null],
+        ['social-twitter-card-missing', social({ twitterCard: '' }), null],
+        ['social-twitter-card-invalid', social({ twitterCard: 'large' }), 'large'],
+        ['social-twitter-card-invalid', social({ twitterCard: 'summary_large_image' }), false],
+        ['social-og-url-mismatch', social({ ogUrl: 'https://e.com/other' }), 'https://e.com/other'],
+        ['social-og-url-mismatch', social({ ogUrl: 'https://e.com/a#top' }), false],
+        ['social-og-url-mismatch', { ...social({ ogUrl: 'https://e.com/canon' }), canonical: 'https://e.com/canon' }, false],
+        ['social-og-url-mismatch', { ...social(), canonical: 'https://e.com/canon' }, 'https://e.com/a'],
+        ['social-og-title-missing', social(), false],
+        ['social-og-title-missing', { ...social({ ogTitle: '' }), isIndexable: false }, false],
+        ['social-og-title-missing', { ...social({ ogTitle: '' }), fetchStatus: 'http-error', statusCode: 404 }, false],
+        ['social-og-title-missing', { social: null }, false],
+    ])('%s on %j → %j', (id, page, expected) => {
+        expect(hit(id, p(page))).toBe(expected);
+    });
+
+    it('files them under Social', () => {
+        expect(ISSUE_BY_ID.get('social-og-image-missing')).toMatchObject({ category: 'social', type: 'opportunity', priority: 'medium' });
+        expect(ISSUE_BY_ID.get('social-og-url-mismatch')).toMatchObject({ type: 'warning', priority: 'low' });
+    });
+});

@@ -41,3 +41,27 @@ describe('custom values in the page detail', () => {
         expect(buildFields(makePage('https://e.com/')).some((f) => f.label === 'Custom')).toBe(false);
     });
 });
+
+describe('social tags in the page detail', () => {
+    it('lists the tags that are set under a Social heading', () => {
+        const social = {
+            ogTitle: 'T', ogDescription: '', ogImage: 'https://e.com/i.png', ogUrl: '', ogType: '',
+            twitterCard: 'summary', twitterTitle: '', twitterDescription: '', twitterImage: '',
+        };
+        const fields = buildFields(makePage('https://e.com/', { social }));
+        const at = fields.findIndex((f) => f.label === 'Social');
+        expect(fields.slice(at, at + 4)).toEqual([
+            { label: 'Social', value: '' },
+            { label: '  og:title', value: 'T' },
+            { label: '  og:image', value: 'https://e.com/i.png' },
+            { label: '  twitter:card', value: 'summary' },
+        ]);
+    });
+
+    it('says (none) when the page has no social tags, and has no heading for non-HTML rows', () => {
+        const empty = { ogTitle: '', ogDescription: '', ogImage: '', ogUrl: '', ogType: '', twitterCard: '', twitterTitle: '', twitterDescription: '', twitterImage: '' };
+        const fields = buildFields(makePage('https://e.com/', { social: empty }));
+        expect(fields[fields.findIndex((f) => f.label === 'Social')]).toEqual({ label: 'Social', value: '(none)' });
+        expect(buildFields(makePage('https://e.com/')).some((f) => f.label === 'Social')).toBe(false);
+    });
+});

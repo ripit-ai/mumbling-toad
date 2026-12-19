@@ -13,7 +13,8 @@ export type IssueCategory =
     | 'urls'
     | 'security'
     | 'architecture'
-    | 'content';
+    | 'content'
+    | 'social';
 export type IssueType = 'issue' | 'warning' | 'opportunity' | 'info';
 export type IssuePriority = 'high' | 'medium' | 'low';
 
