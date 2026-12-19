@@ -129,5 +129,6 @@ describe('runHeadless', () => {
 describe('formatProgress', () => {
     it('formats counts with thousands separators', () => {
         expect(formatProgress({ pages: 1812, queued: 4120, errors: 3, perSecond: 14.4 })).toBe('pages 1,812 · queued 4,120 · errors 3 · 14/s');
+        expect(formatProgress({ pages: 1, queued: 0, errors: 0, perSecond: 1, throttled: true })).toBe('pages 1 · queued 0 · errors 0 · 1/s · throttled');
     });
 });

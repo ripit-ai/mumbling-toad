@@ -8,8 +8,9 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import {
-  CheerioCrawler, Configuration, RequestThrottledError, SessionPool, log, type CheerioCrawlingContext,
+  CheerioCrawler, ConcurrencySystem, Configuration, RequestThrottledError, SessionPool, log, type CheerioCrawlingContext,
 } from 'crawlee';
+import { Throttle, type ThrottleChange } from './throttle.js';
 // The slim build, as crawlee's own parser uses: htmlparser2 only, none of the full build's fetch/encoding deps.
 import { load as loadHtml } from 'cheerio/slim';
 import { createTuiLogger, debugLevelToCrawlee } from './tui-logger.js';
@@ -151,6 +152,8 @@ export class CrawlEngine {
   /** URLs already recorded as robots-blocked in this run: every link to one is skipped again. */
   private readonly blockedThisRun = new Set<string>();
   private stats: CrawlStats = emptyStats();
+  /** Auto throttle state for the current run; null when the option is off. */
+  private throttle: Throttle | null = null;
   private readonly options: CrawlOptions;
   /** The session's custom search and extraction rules; null when it has none. */
   private readonly customRules: CompiledRules | null;
@@ -387,6 +390,8 @@ export class CrawlEngine {
     const renderSecs = this.options.renderJs
       ? RENDER_BUDGET_SECS + this.options.renderWaitMs / 1000
       : 0;
+    this.throttle = this.options.autoThrottle ? new Throttle(this.options.maxConcurrency) : null;
+    this.stats.throttle = null;
     this.crawler = new CheerioCrawler({
       requestManager: rm,
       maxConcurrency: this.options.maxConcurrency,
@@ -434,8 +439,10 @@ export class CrawlEngine {
 
       preNavigationHooks: [
         async ({ request }) => {
-          if (this.options.requestDelayMs > 0) {
-            await new Promise(resolve => setTimeout(resolve, this.options.requestDelayMs));
+          // Auto throttle's added delay comes on top of Request Delay.
+          const delayMs = this.options.requestDelayMs + (this.throttle?.state.delayMs ?? 0);
+          if (delayMs > 0) {
+            await new Promise(resolve => setTimeout(resolve, delayMs));
           }
           // Start the clock after the delay so response times don't include it.
           request.userData.startTime = Date.now();
@@ -443,6 +450,13 @@ export class CrawlEngine {
       ],
 
       requestHandler: (context) => this.handleResponse(context),
+
+      // Called before each retry. A request that got no response (connection error, timeout) is strain for the
+      // auto throttle; the handler reports responses itself (its "retry NNN" errors and cut-short waits are not).
+      errorHandler: (context, error) => {
+        if (!this.throttle || error instanceof RequestThrottledError || /^retry \d+$/.test(error.message)) return;
+        if ((context as { response?: unknown }).response === undefined) this.noteThrottle(this.throttle.strain('no response', Date.now()));
+      },
 
       failedRequestHandler: async ({ request }, error) => {
         const errorMessage = error.message;
@@ -527,6 +541,7 @@ export class CrawlEngine {
       this.pausedAt = 0;
     }
     this.stats.endTime = Date.now();
+    this.stats.throttle = null;
 
     const { store, sessionId } = this;
     this.safeFlush();
@@ -630,6 +645,8 @@ export class CrawlEngine {
     }
 
     const { store, sessionId } = this;
+    // The throttle belongs to the run: the stored and final stats don't show a stale "throttled".
+    this.stats.throttle = null;
     this.safeFlush();
     store.buffer.stop();
     try {
@@ -683,6 +700,20 @@ export class CrawlEngine {
     }
   }
 
+  /** Apply an auto throttle change: the crawler's concurrency limit, the stats, one log line. */
+  private noteThrottle(change: ThrottleChange | null): void {
+    if (!change) return;
+    const { concurrency, delayMs } = change.state;
+    // The crawler's own concurrency system is a ConcurrencySystem (typed read-only); its limit can change mid-run.
+    const system = this.crawler?.concurrencySystem;
+    if (system instanceof ConcurrencySystem) system.maxConcurrency = concurrency;
+    this.stats.throttle = change.kind === 'normal' ? null : { concurrency, delayMs };
+    const pace = `${concurrency} worker${concurrency === 1 ? '' : 's'}, ${(delayMs / 1000).toFixed(1)} s delay`;
+    if (change.kind === 'slower') this.callbacks.onLogMessage?.('WARNING', `Server is struggling (${change.reason}): slowing to ${pace}`);
+    else if (change.kind === 'faster') this.callbacks.onLogMessage?.('INFO', `Server recovering: ${pace}`);
+    else this.callbacks.onLogMessage?.('INFO', 'Back to full speed');
+  }
+
   /** Effective retries after the first attempt (tests may lower it). */
   private get maxRetries(): number {
     return this.tuning.maxRequestRetries ?? MAX_REQUEST_RETRIES;
@@ -698,6 +729,10 @@ export class CrawlEngine {
       retryCount: request.retryCount,
       maxRetries: this.maxRetries,
     });
+    if (this.throttle) {
+      const strained = decision.kind === 'retry' && (response.status === 429 || response.status === 503);
+      this.noteThrottle(strained ? this.throttle.strain(String(response.status), Date.now()) : this.throttle.success(Date.now()));
+    }
     if (decision.kind === 'retry') {
       if (decision.waitMs > 0 && !(await this.wait(decision.waitMs))) {
         // Paused or stopping: put the request back without using a retry; it is fetched again later.
