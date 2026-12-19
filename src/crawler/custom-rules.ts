@@ -5,7 +5,7 @@
  *   <Name>: contains <text | /regex/flags>      <Name>: !contains <text | /regex/flags>
  *   <Name>: text <css>   html <css>   attr <css> @<attribute>   count <css>   regex /regex/flags
  */
-import { load } from 'cheerio';
+import { load } from 'cheerio/slim';
 import type { CrawlOptions } from './types.js';
 
 export const MAX_RULES = 20;

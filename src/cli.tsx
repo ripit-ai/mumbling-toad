@@ -50,10 +50,14 @@ const cli = meow(`
 	  --max-pages <n>        Max Pages for this run
 	  --export <list>        Exports after the crawl, comma-separated: pages,
 	                         issues, images, sitemaps, xml-sitemap, broken-links,
-	                         redirects, issues-summary
+	                         redirects, issues-summary, custom, compare
 	  --output-dir <dir>     Where exports go (default: the current directory)
 	  --fail-on <priority>   Exit 2 if a page has an issue at this priority or
 	                         above: high, medium or low
+	  --compare-with <id>    Compare with session <id>, or "previous" (the last
+	                         crawl of the same site); with --export compare
+	  --fail-on-new <prio>   Exit 2 if the comparison has new issues at this
+	                         priority or above: high, medium or low
 	  --debug, -d [level]    Enable debug logging to ./mumbling-toad-debug.log
 	                         Levels: debug, info, warning (default), error
 	  --help                 Show help
@@ -86,6 +90,8 @@ const cli = meow(`
 		export: { type: 'string' },
 		outputDir: { type: 'string' },
 		failOn: { type: 'string' },
+		compareWith: { type: 'string' },
+		failOnNew: { type: 'string' },
 	},
 	importMeta: import.meta,
 });
@@ -288,6 +294,19 @@ async function runHeadlessCli(): Promise<number> {
 	const err = (line: string) => process.stderr.write(`${sanitizeForTerminal(line)}\n`);
 	let sessionId: number;
 	let mode: HeadlessJob['mode'];
+	const baseline = headless.compareWith;
+	if (typeof baseline === 'number') {
+		if (!store.sessions.get(baseline)) {
+			err(`--compare-with: ${notFound(baseline)}`);
+			closeStore();
+			return 1;
+		}
+		if ((plan.kind === 'resume' || plan.kind === 'restart' || plan.kind === 'open') && plan.id === baseline) {
+			err('--compare-with names the session itself');
+			closeStore();
+			return 1;
+		}
+	}
 	try {
 		if (plan.kind === 'new') {
 			if (loadedList) {
@@ -325,7 +344,7 @@ async function runHeadlessCli(): Promise<number> {
 	try {
 		return await runHeadless({
 			store, sessionId, mode, exports: headless.exports, outputDir: headless.outputDir, failOn: headless.failOn,
-			stdout: out, stderr: err, signal: stop.signal,
+			stdout: out, stderr: err, signal: stop.signal, compareWith: headless.compareWith, failOnNew: headless.failOnNew,
 		});
 	} finally {
 		closeStore();

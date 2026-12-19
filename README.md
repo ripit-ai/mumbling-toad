@@ -91,7 +91,7 @@ The URL is normalized before crawling. `https://` is added if you leave out the 
 | `--restart <id>` | Clear a session's data and crawl it again. |
 | `--open <id>` | Browse a session read-only (and export it). |
 | `--delete-session <id>` | Delete a session (asks y/N unless `--yes`). |
-| `--headless` | Crawl without the interface. See [Headless mode](#headless-mode) for `--config`, `--max-pages`, `--export`, `--output-dir` and `--fail-on`. |
+| `--headless` | Crawl without the interface. See [Headless mode](#headless-mode) for `--config`, `--max-pages`, `--export`, `--output-dir`, `--fail-on`, `--compare-with` and `--fail-on-new`. |
 | `--help` | Show help. |
 
 ### Sessions and databases
@@ -286,15 +286,20 @@ cat redirect-map.txt | mumbling-toad --list - --headless --export redirects
 
 # Export a stored session again
 mumbling-toad --open 12 --headless --export issues-summary
+
+# Regression check: fail the job when this crawl has new high-priority issues (new 404s, say) since the last one
+mumbling-toad https://example.com --headless --compare-with previous --fail-on-new high --export compare
 ```
 
 - **What it runs**: a new crawl (a URL or `--list`), `--resume <id>`, `--restart <id>`, or, with `--open <id>`, only the exports and summary of a stored session.
 - **Output**: a progress line on stderr every 5 seconds (`pages 812 · queued 4,120 · errors 3 · 14/s`), plus the crawl's warnings and errors. At the end, a summary on stdout: the session and its page count, pages by status class, and issues of type *issue* by priority (counted per page), then one `Exported <path>` line per file.
 - **`--config <file.json>`**: crawl options as a JSON object with any of the Options screen's settings, by their names in the code (`maxPages`, `maxDepth`, `maxConcurrency`, `requestDelayMs`, `respectRobotsTxt`, `respectMetaRobots`, `readSitemaps`, `crawlSitemapUrls`, `renderJs`, `blockAssets`, `renderWaitMs`, `screenshots`, `viewport`, `userAgent`, `robotsUserAgent`, `include`, `exclude`, `crawlScope`, `customSearch`, `customExtraction`). Unknown keys and bad values are refused before anything is written. On `--resume` and `--restart` only `maxPages`, `maxConcurrency` and `requestDelayMs` apply, as in the interface.
 - **`--max-pages <n>`**: Max Pages for this run, over the config file.
-- **`--export <list>`**: comma-separated, from `pages` (CSV and JSON), `issues`, `images`, `sitemaps`, `xml-sitemap`, `broken-links`, `redirects`, `issues-summary`, `custom`. Written after the analysis, to `--output-dir` (default: the current directory, which must exist). The files are the ones the `E` menu writes.
+- **`--export <list>`**: comma-separated, from `pages` (CSV and JSON), `issues`, `images`, `sitemaps`, `xml-sitemap`, `broken-links`, `redirects`, `issues-summary`, `custom`, `compare` (needs `--compare-with`). Written after the analysis, to `--output-dir` (default: the current directory, which must exist). The files are the ones the `E` menu writes.
 - **`--fail-on high|medium|low`**: exit 2 when a page has an issue of type *issue* at that priority or above.
-- **Exit codes**: 0 finished; 1 usage error or failed crawl; 2 `--fail-on` matched; 130 interrupted. Ctrl-C (or SIGTERM) stops the crawl, leaves the session `stopped` and prints how to resume it; no exports are written.
+- **`--compare-with <id>|previous`**: after the summary, [compare](#comparing-crawls) the session with session `<id>`, or with `previous`, the latest earlier session of the same start URL (or list) that isn't running. Prints `Compared with session 12: 34 added · 5 removed · 120 changed · 40 new issues · 12 fixed`. With `previous` and no earlier session it says so on stderr and carries on. `--export compare` writes the comparison as `-compare.csv`.
+- **`--fail-on-new high|medium|low`** (with `--compare-with`): exit 2 when the comparison has new issues of type *issue* at that priority or above. With `--fail-on` too, either one is enough.
+- **Exit codes**: 0 finished; 1 usage error or failed crawl; 2 `--fail-on` or `--fail-on-new` matched; 130 interrupted. Ctrl-C (or SIGTERM) stops the crawl, leaves the session `stopped` and prints how to resume it; no exports are written.
 - The headless-only flags without headless mode are refused, rather than silently ignored by the interface.
 
 ## Images

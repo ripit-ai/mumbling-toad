@@ -5,7 +5,9 @@
 import { ISSUE_BY_ID } from '../analysis/issues/registry.js';
 import { CrawlEngine, type EngineTuning } from '../crawler/engine.js';
 import type { CrawlStats } from '../crawler/types.js';
-import { exportChoice, type ExportChoice } from '../export/index.js';
+import { exportChoice, exportCompare } from '../export/index.js';
+import { previousSession } from '../storage/compare.js';
+import type { HeadlessExport } from './flags.js';
 import type { Store } from '../storage/store.js';
 
 export type FailOn = 'high' | 'medium' | 'low';
@@ -20,7 +22,7 @@ export interface HeadlessJob {
     sessionId: number;
     /** `new`: crawl from the seeds; `resume`: continue the queue (also a prepared restart); `export-only`: no crawl. */
     mode: 'new' | 'resume' | 'export-only';
-    exports: readonly ExportChoice[];
+    exports: readonly HeadlessExport[];
     outputDir: string;
     failOn: FailOn | null;
     stderr: (line: string) => void;
@@ -29,6 +31,10 @@ export interface HeadlessJob {
     signal: AbortSignal;
     progressIntervalMs?: number;
     engineTuning?: EngineTuning;
+    /** Compare with this session after the crawl; `previous`: the latest earlier session of the same site or list. */
+    compareWith?: number | 'previous' | null;
+    /** Exit 2 when the comparison has new issues of type `issue` at this priority or above. */
+    failOnNew?: FailOn | null;
 }
 
 const RANK: Record<FailOn, number> = { low: 1, medium: 2, high: 3 };
@@ -94,17 +100,33 @@ export async function runHeadless(job: HeadlessJob): Promise<number> {
         const code = await crawl(job);
         if (code !== EXIT_OK) return code;
     }
+    let newIssuesMatched = false;
     try {
         for (const line of summaryLines(store, sessionId)) job.stdout(line);
+        const baselineId = job.compareWith === 'previous' ? (previousSession(store, sessionId)?.id ?? null) : (job.compareWith ?? null);
+        if (job.compareWith === 'previous' && baselineId === null) job.stderr('No earlier session to compare with');
+        if (baselineId !== null) {
+            const s = store.compare.summary(sessionId, baselineId);
+            const n = (v: number) => v.toLocaleString('en-US');
+            job.stdout(`Compared with session ${baselineId}: ${n(s.added)} added · ${n(s.removed)} removed · ${n(s.changed)} changed · ` +
+                `${n(s.newIssues)} new issues · ${n(s.fixedIssues)} fixed`);
+            const failOnNew = job.failOnNew ?? null;
+            newIssuesMatched = failOnNew !== null &&
+                (Object.keys(s.newIssuesByPriority) as FailOn[]).some((p) => RANK[p] >= RANK[failOnNew] && s.newIssuesByPriority[p] > 0);
+        }
         for (const choice of job.exports) {
-            for (const path of exportChoice(store, sessionId, choice, exportDomain(store, sessionId), job.outputDir)) {
-                job.stdout(`Exported ${path}`);
+            const domain = exportDomain(store, sessionId);
+            if (choice === 'compare') {
+                if (baselineId !== null) job.stdout(`Exported ${exportCompare(store, sessionId, baselineId, domain, job.outputDir)}`);
+                continue;
             }
+            for (const path of exportChoice(store, sessionId, choice, domain, job.outputDir)) job.stdout(`Exported ${path}`);
         }
     } catch (err) {
         job.stderr(`error: ${err instanceof Error ? err.message : String(err)}`);
         return EXIT_ERROR;
     }
+    if (newIssuesMatched) return EXIT_FAIL_ON;
     return job.failOn !== null && failOnMatched(store, sessionId, job.failOn) ? EXIT_FAIL_ON : EXIT_OK;
 }
 

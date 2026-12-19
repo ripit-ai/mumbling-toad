@@ -6,6 +6,7 @@ import { createSession } from '../sessions/lifecycle.js';
 import { Store } from '../storage/store.js';
 import { tmpDir, tmpFile } from '../storage/test-helpers.js';
 import { startFixtureSite, type FixtureRoute, type FixtureSite } from '../test-support/fixture-site.js';
+import { makeNewPage, makeSession } from '../test-support/pages.js';
 import { failOnMatched, formatProgress, runHeadless, type HeadlessJob } from './run.js';
 
 const html = (body: string): FixtureRoute => ({ body: `<html><head><title>A reasonable title for this page</title></head><body>${body}</body></html>` });
@@ -21,9 +22,10 @@ describe('runHeadless', () => {
         site = undefined;
     });
 
-    async function setup(routes: Record<string, FixtureRoute>) {
+    async function setup(routes: Record<string, FixtureRoute>, before?: (store: Store, startUrl: string) => void) {
         site = await startFixtureSite(routes);
         store = Store.open(tmpFile());
+        before?.(store, `${site.url}/`);
         const session = createSession(store, `${site.url}/`, OPTIONS);
         const out: string[] = [];
         const err: string[] = [];
@@ -54,6 +56,33 @@ describe('runHeadless', () => {
         store!.sessions.update(id, { options: { ...OPTIONS, maxPages: 1 } });
         expect(await runHeadless(job())).toBe(0);
         expect(out).toContain(`Not crawled: 2 queued URLs (Max Pages reached; continue with --resume ${id} --max-pages <more>)`);
+    }, 30_000);
+
+    /** An earlier finished session of the same site with one page, /, that has no issue of type issue. */
+    const baseline = (st: Store, startUrl: string) => {
+        const id = makeSession(st, startUrl, OPTIONS);
+        st.pages.upsert(id, makeNewPage(startUrl, { title: 'A reasonable title for this page', wordCount: 500 }));
+        st.pages.upsert(id, makeNewPage(`${startUrl}old`, { title: 'A reasonable title for this page', wordCount: 500 }));
+        st.sessions.update(id, { status: 'finished' });
+    };
+
+    it('compares with the previous session, and --fail-on-new high exits 2 on a new 404', async () => {
+        const { out, dir, job } = await setup({ '/': html('<a href="/gone">gone</a>') }, baseline);
+        expect(await runHeadless(job({ compareWith: 'previous', failOnNew: 'high', exports: ['compare'] }))).toBe(2);
+        expect(out).toContainEqual(expect.stringMatching(/^Compared with session 1: 1 added · 1 removed · \d+ changed · \d+ new issues · \d+ fixed$/));
+        expect(readdirSync(dir).filter((f) => f.endsWith('-compare.csv'))).toHaveLength(1);
+    }, 30_000);
+
+    it('exits 0 with --fail-on-new when nothing new reaches the priority', async () => {
+        const { job } = await setup({ '/': html('<a href="/old">old</a>'), '/old': html('old') }, baseline);
+        expect(await runHeadless(job({ compareWith: 'previous', failOnNew: 'high' }))).toBe(0);
+    }, 30_000);
+
+    it('warns and carries on when there is no earlier session to compare with', async () => {
+        const { out, err, job } = await setup({ '/': html('x') });
+        expect(await runHeadless(job({ compareWith: 'previous', failOnNew: 'low', exports: ['compare'] }))).toBe(0);
+        expect(err).toContain('No earlier session to compare with');
+        expect(out.some((l) => l.startsWith('Compared with'))).toBe(false);
     }, 30_000);
 
     it('exits 2 when --fail-on finds an issue at or above its priority', async () => {
