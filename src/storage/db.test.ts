@@ -166,6 +166,21 @@ describe('openDatabase', () => {
         db.close();
     });
 
+    it('upgrades a version 6 database to 7: existing sessions are spider sessions with no list', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        for (const m of MIGRATIONS.slice(0, 6)) raw.exec(m);
+        raw.exec('PRAGMA user_version = 6');
+        raw.exec(`INSERT INTO sessions (id, start_url, options_json, status, created_at, updated_at)
+                  VALUES (1, 'https://a.test/', '{}', 'stopped', 0, 0)`);
+        raw.close();
+        const db = openDatabase(p);
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: MIGRATIONS.length });
+        expect(db.prepare('SELECT mode, list_source FROM sessions').get()).toEqual({ mode: 'spider', list_source: null });
+        expect(db.prepare('SELECT COUNT(*) AS n FROM list_urls').get()).toEqual({ n: 0 });
+        db.close();
+    });
+
     it('upgrades a version 4 database to 5: image tables, and existing queue rows are not resources', () => {
         const p = tmpFile();
         const raw = new DatabaseSync(p);
@@ -193,7 +208,7 @@ describe('openDatabase', () => {
                   VALUES (1, 'https://a.test/', '{}', 'stopped', 0, 0)`);
         raw.close();
         const db = openDatabase(p);
-        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 });
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: MIGRATIONS.length });
         expect(db.prepare('SELECT sitemaps_read_at FROM sessions').get()).toEqual({ sitemaps_read_at: null });
         expect(db.prepare('SELECT COUNT(*) AS n FROM sitemaps').get()).toEqual({ n: 0 });
         expect(db.prepare('SELECT COUNT(*) AS n FROM sitemap_urls').get()).toEqual({ n: 0 });

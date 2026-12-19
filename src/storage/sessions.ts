@@ -24,7 +24,13 @@ export interface SessionRecord {
     analysisCompletedAt: number | null;
     /** When sitemap discovery completed for this session; null until then (a restart clears it). */
     sitemapsReadAt: number | null;
+    /** `list`: crawls its stored URL list without following links; `spider`: crawls from its start URL. */
+    mode: SessionMode;
+    /** Where a list session's URLs came from (file name, `stdin` or a sitemap URL); null for spider sessions. */
+    listSource: string | null;
 }
+
+export type SessionMode = 'spider' | 'list';
 
 export const HEARTBEAT_INTERVAL_MS = 5_000;
 export const STALE_HEARTBEAT_MS = 30_000;
@@ -72,6 +78,8 @@ function rowToSession(r: Row): SessionRecord {
         analysisStatus: r['analysis_status'] as string | null,
         analysisCompletedAt: r['analysis_completed_at'] as number | null,
         sitemapsReadAt: (r['sitemaps_read_at'] as number | null) ?? null,
+        mode: r['mode'] === 'list' ? 'list' : 'spider',
+        listSource: (r['list_source'] as string | null) ?? null,
     };
 }
 
@@ -91,6 +99,8 @@ const COLUMNS: Record<string, string> = {
     analysisStatus: 'analysis_status',
     analysisCompletedAt: 'analysis_completed_at',
     sitemapsReadAt: 'sitemaps_read_at',
+    mode: 'mode',
+    listSource: 'list_source',
 };
 
 export class SessionRepo {

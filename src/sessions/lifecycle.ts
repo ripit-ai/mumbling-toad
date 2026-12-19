@@ -51,6 +51,29 @@ export function createSession(store: Store, startUrl: string, options: CrawlOpti
     return store.sessions.create({ startUrl, options, appVersion: APP_VERSION, crawleeVersion: CRAWLEE_VERSION });
 }
 
+/** URLs written per statement batch when a list session is created. */
+const LIST_WRITE_BATCH = 5_000;
+
+/**
+ * Create a new `running` list-mode session: its start URL is the list's first URL, and the list is stored
+ * (in one transaction) so a restart crawls the same URLs. Throws on an empty list.
+ */
+export function createListSession(store: Store, urls: readonly string[], source: string, options: CrawlOptions): SessionRecord {
+    if (urls.length === 0) throw new Error(`The list ${source} has no URLs to crawl`);
+    const { db } = store;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+        const session = createSession(store, urls[0]!, options);
+        store.sessions.update(session.id, { mode: 'list', listSource: source });
+        for (let i = 0; i < urls.length; i += LIST_WRITE_BATCH) store.lists.add(session.id, urls.slice(i, i + LIST_WRITE_BATCH), i);
+        db.exec('COMMIT');
+        return store.sessions.get(session.id)!;
+    } catch (err) {
+        if (db.isTransaction) db.exec('ROLLBACK');
+        throw err;
+    }
+}
+
 /**
  * Take the lock on a session to continue it: apply the runtime overrides (only max pages, concurrency
  * and request delay; anything else is ignored), put in-progress queue rows back to pending and mark it

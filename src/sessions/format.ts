@@ -20,15 +20,22 @@ const RIGHT = new Set([0, 5, 6]);
  * Plain-text, column-aligned session list for `--sessions`: a header plus one line per session.
  * Stored strings are sanitized: the database may come from someone else.
  */
+/** How a list session is named in place of its start URL: `list: urls.txt (1,234 URLs)`. */
+function listLabel(source: string | null, size: number): string {
+    return `list: ${source ?? '?'} (${size.toLocaleString('en-US')} URL${size === 1 ? '' : 's'})`;
+}
+
 export function formatSessionList(
     sessions: SessionRecord[],
     pageCounts: Map<number, number>,
     queued: Map<number, number>,
+    /** URLs in each list session's list. */
+    listSizes: Map<number, number> = new Map(),
 ): string {
     const rows = sessions.map((s) => [
         String(s.id),
         sanitizeForTerminal(String(s.status)),
-        sanitizeForTerminal(String(s.startUrl)),
+        sanitizeForTerminal(s.mode === 'list' ? listLabel(s.listSource, listSizes.get(s.id) ?? 0) : String(s.startUrl)),
         formatTimestamp(s.startedAt),
         formatTimestamp(s.endedAt),
         String(pageCounts.get(s.id) ?? 0),

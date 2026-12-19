@@ -3,6 +3,7 @@ import { openDatabase } from './db.js';
 import { removeSessionScreenshots } from './paths.js';
 import { ImageRepo } from './images.js';
 import { SitemapRepo } from './sitemaps.js';
+import { ListRepo } from './lists.js';
 import { IssueRepo } from './issues.js';
 import { LinkRepo } from './links.js';
 import { PageRepo } from './pages.js';
@@ -22,6 +23,7 @@ export class Store {
         readonly issues: IssueRepo,
         readonly images: ImageRepo,
         readonly sitemaps: SitemapRepo,
+        readonly lists: ListRepo,
     ) {}
 
     static open(path: string): Store {
@@ -31,7 +33,7 @@ export class Store {
         const issues = new IssueRepo(db, urls);
         return new Store(
             path, db, new SessionRepo(db), urls, new PageRepo(db, urls, issues), buffer, new LinkRepo(db, urls), issues,
-            new ImageRepo(db, urls), new SitemapRepo(db, urls),
+            new ImageRepo(db, urls), new SitemapRepo(db, urls), new ListRepo(db),
         );
     }
 
