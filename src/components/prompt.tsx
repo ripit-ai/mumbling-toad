@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs';
 import React, { useEffect, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { useTerminalSize } from '../hooks/use-terminal-size.js';
@@ -44,6 +45,8 @@ const Splash: React.FC<{ animate: boolean }> = ({ animate }) => {
 
 interface PromptProps {
   onSubmit: (url: string) => void;
+  /** The path of an existing file was entered: start a list crawl of it. Resolves with an error to show, or null. */
+  onSubmitFile?: (path: string) => Promise<string | null>;
   onOpenOptions: () => void;
   onOpenSessions?: () => void;
   onQuit: () => void;
@@ -53,7 +56,16 @@ interface PromptProps {
 }
 
 
-export const Prompt: React.FC<PromptProps> = ({ onSubmit, onOpenOptions, onOpenSessions, onQuit, initialValue = '', isActive = true, onValueChange }) => {
+/** True when `path` names an existing regular file. */
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+export const Prompt: React.FC<PromptProps> = ({ onSubmit, onSubmitFile, onOpenOptions, onOpenSessions, onQuit, initialValue = '', isActive = true, onValueChange }) => {
   const [value, setValue] = useState(initialValue);
   const [error, setError] = useState<string | null>(null);
   const terminal = useTerminalSize();
@@ -86,6 +98,12 @@ export const Prompt: React.FC<PromptProps> = ({ onSubmit, onOpenOptions, onOpenS
         return;
       }
       
+      const path = value.trim();
+      if (onSubmitFile && isFile(path)) {
+        void onSubmitFile(path).then((message) => setError(message));
+        return;
+      }
+
       const validation = validateUrl(value);
       if (!validation.valid) {
         setError(validation.error || 'Invalid URL');
@@ -134,7 +152,7 @@ export const Prompt: React.FC<PromptProps> = ({ onSubmit, onOpenOptions, onOpenS
           </Box>
         )}
         <Box marginTop={1}>
-          <Text color="gray" dimColor>Type domain and press Enter (e.g., example.com)</Text>
+          <Text color="gray" dimColor>Type domain and press Enter (e.g., example.com), or the path of a URL list file</Text>
         </Box>
         <Box marginTop={1}>
           <Text color="gray" dimColor>Ctrl+O Settings | Ctrl+S Sessions | Esc Quit</Text>

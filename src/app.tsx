@@ -36,9 +36,11 @@ import { CrawlEngine } from './crawler/engine.js';
 import type { CrawlStats, PageData, CrawlOptions, OnStatsUpdate, OnCrawlComplete, OnCrawlError } from './crawler/types.js';
 import { DEFAULT_CRAWL_OPTIONS } from './constants.js';
 import type { Store } from './storage/store.js';
+import type { SessionRecord } from './storage/sessions.js';
 import { rebuildStats } from './storage/stats.js';
 import type { LaunchPlan } from './sessions/launch.js';
-import { countPending, createSession, prepareResume, prepareRestart, recoverFailedStart } from './sessions/lifecycle.js';
+import { countPending, createListSession, createSession, prepareResume, prepareRestart, recoverFailedStart } from './sessions/lifecycle.js';
+import { describeUrlList, fetchSitemapUrls, loadUrlList, type LoadedList } from './sessions/url-list.js';
 import { normalizeUrl } from './utils.js';
 import {
   exportBrokenLinks,
@@ -66,6 +68,8 @@ interface AppProps {
    * `prepareResume` / `prepareRestart` with the edited values, and the engine takes over the lock.
    */
   launch: LaunchPlan;
+  /** A list loaded by the command line (`--list`): crawled in list mode at start-up. */
+  list?: LoadedList;
   debugLevel?: DebugLevel;
 }
 
@@ -115,9 +119,9 @@ function maxPagesNote(store: Store, id: number, kind: 'resume' | 'restart'): str
 }
 
 /** Start-up state for a launch plan; an existing session is read once from the store. */
-function initialFromLaunch(store: Store, launch: LaunchPlan) {
+function initialFromLaunch(store: Store, launch: LaunchPlan, list?: LoadedList) {
   if (launch.kind === 'new' || launch.kind === 'list' || launch.kind === 'delete') {
-    const initialUrl = launch.kind === 'new' ? launch.url : undefined;
+    const initialUrl = launch.kind === 'new' ? (list?.urls[0] ?? launch.url) : undefined;
     return {
       state: (initialUrl ? 'crawling' : 'prompting') as AppState,
       sessionId: undefined,
@@ -144,16 +148,18 @@ function initialFromLaunch(store: Store, launch: LaunchPlan) {
   };
 }
 
-export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
+export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => {
   const { exit } = useApp();
   const terminal = useTerminalSize();
-  const [initial] = useState(() => initialFromLaunch(store, launch));
+  const [initial] = useState(() => initialFromLaunch(store, launch, list));
+  // The list of a list crawl about to start (from the command line or a file given at the prompt).
+  const [targetList, setTargetList] = useState<LoadedList | undefined>(list);
   // Sessions created in the app are crawled from their start URL; launched sessions continue.
   const [startMode, setStartMode] = useState<'new' | 'resume'>(launch.kind === 'new' ? 'new' : 'resume');
   const [pending, setPending] = useState<PendingStart | null>(initial.pending);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [sessionsMessage, setSessionsMessage] = useState('');
-  const initialUrl = launch.kind === 'new' ? launch.url : undefined;
+  const initialUrl = launch.kind === 'new' ? (list?.urls[0] ?? launch.url) : undefined;
   const [state, setState] = useState<AppState>(initial.state);
   const [stats, setStats] = useState<CrawlStats>(initial.stats);
   const [sessionId, setSessionId] = useState<number | undefined>(initial.sessionId);
@@ -239,6 +245,22 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     if (sessionId === undefined) {
       // A new session is created when its crawl starts (not when the app opens); setting its id
       // re-runs this effect, which then starts the engine.
+      if (targetList) {
+        let session: SessionRecord;
+        try {
+          session = createListSession(store, targetList.urls, targetList.source, options);
+        } catch (err) {
+          onCrawlError(err instanceof Error ? err : new Error(String(err)));
+          setState('prompting');
+          return;
+        }
+        setConsoleMessages(prev => [...prev, {
+          timestamp: Date.now(), level: 'log', message: `${describeUrlList(targetList)} from ${targetList.source}`,
+        } as ConsoleMessage].slice(-100));
+        setPageCount(0);
+        setSessionId(session.id);
+        return;
+      }
       if (!targetUrl) return;
       let startUrl: string;
       try {
@@ -764,6 +786,25 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     }
   };
 
+  /** A list file entered at the prompt: load it and start a list crawl, or say why not. */
+  const handleFileSubmit = async (path: string): Promise<string | null> => {
+    let loaded: LoadedList;
+    try {
+      loaded = await loadUrlList(path, {
+        readStdin: () => Promise.reject(new Error('stdin is not available here')),
+        fetchSitemapUrls: (url) => fetchSitemapUrls(url, options.userAgent),
+      });
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+    if (loaded.urls.length === 0) return `No URLs in ${loaded.source}`;
+    setTargetList(loaded);
+    setTargetUrl(loaded.urls[0]);
+    setStats(prev => ({ ...prev, startTime: Date.now(), endTime: 0 }));
+    setState('crawling');
+    return null;
+  };
+
   const handleUrlSubmit = (url: string) => {
     setTargetUrl(url);
     setStats(prev => ({ ...prev, startTime: Date.now(), endTime: 0 }));
@@ -824,6 +865,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
       <Box width="100%" height="100%" alignItems="center" justifyContent="center">
         <Prompt
           onSubmit={handleUrlSubmit}
+          onSubmitFile={handleFileSubmit}
           onOpenOptions={() => setPromptOptionsOpen(true)}
           onOpenSessions={() => setSessionsOpen(true)}
           onQuit={() => exit()}

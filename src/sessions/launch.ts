@@ -1,7 +1,7 @@
 /** Pure resolution of the CLI's positional input and session flags into one launch plan. */
 
 export type LaunchPlan =
-    | { kind: 'new'; url?: string }
+    | { kind: 'new'; url?: string; list?: string }
     | { kind: 'resume'; id: number }
     | { kind: 'restart'; id: number }
     | { kind: 'open'; id: number }
@@ -9,6 +9,8 @@ export type LaunchPlan =
     | { kind: 'delete'; id: number; yes: boolean };
 
 export interface LaunchFlags {
+    /** `--list <file | - | sitemap URL>`: a list-mode crawl. */
+    list?: string;
     sessions?: boolean;
     resume?: number;
     restart?: number;
@@ -41,6 +43,7 @@ function checkId(name: string, value: number): number {
 
 export function resolveLaunch(input: string[], flags: LaunchFlags): LaunchPlan {
     const given: string[] = [];
+    if (flags.list !== undefined) given.push('--list');
     if (flags.sessions) given.push('--sessions');
     for (const [key, name] of ID_FLAGS) {
         if (flags[key] !== undefined) given.push(name);
@@ -54,6 +57,7 @@ export function resolveLaunch(input: string[], flags: LaunchFlags): LaunchPlan {
         throw new UsageError(`A URL can't be combined with ${given[0]}`);
     }
 
+    if (flags.list !== undefined) return { kind: 'new', list: flags.list };
     if (flags.sessions) return { kind: 'list' };
     if (flags.resume !== undefined) return { kind: 'resume', id: checkId('--resume', flags.resume) };
     if (flags.restart !== undefined) return { kind: 'restart', id: checkId('--restart', flags.restart) };

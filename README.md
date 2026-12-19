@@ -16,6 +16,7 @@ Built with [Crawlee](https://crawlee.dev) (`CheerioCrawler`) for crawling and [I
 - [Indexability rules](#indexability-rules)
 - [Redirects](#redirects)
 - [Links](#links)
+- [List mode](#list-mode)
 - [Images](#images)
 - [XML sitemaps](#xml-sitemaps)
 - [Analysis](#analysis)
@@ -81,6 +82,7 @@ The URL is normalized before crawling. `https://` is added if you leave out the 
 | `[domain]` | Site to crawl. If omitted, the app asks for it. |
 | `--debug`, `-d [level]` | Write a debug log to `./mumbling-toad-debug.log`. Levels: `debug`, `info`, `warning` (the default when no level is given), `error`. |
 | `--db <path>` | Crawl database to use. See [Sessions and databases](#sessions-and-databases). |
+| `--list <source>` | Crawl only the URLs of a list, following no links: a file, `-` (stdin, with headless mode) or the URL of an XML sitemap. See [List mode](#list-mode). |
 | `--sessions` | Print the sessions in the database and exit. |
 | `--resume <id>` | Continue a session. |
 | `--restart <id>` | Clear a session's data and crawl it again. |
@@ -245,6 +247,23 @@ After the crawl, the [analysis](#analysis) joins the hops into **redirect chains
 ## Links
 
 Every fetched page's links are stored as a link graph: hyperlinks (with anchor text, `rel`, nofollow and whether the target is internal), the canonical link, and the redirect or meta refresh edge. The page detail's Inlinks and Outlinks sections list them a page at a time, so a page with thousands of links stays quick to open. Nofollow links are still followed. Only internal links that pass the include/exclude patterns are crawled; external hosts are never contacted as pages. With [JavaScript rendering](#javascript-rendering) on, the browser's own asset requests (scripts, styles, API calls, images) may go to any host; scope governs only the pages the crawl queues and fetches.
+
+## List mode
+
+List mode crawls exactly the URLs you give it, without following their links: a migration redirect map, a client's URL list, or URLs exported from Search Console.
+
+```bash
+pnpm start --list redirect-map.txt
+pnpm start --list https://example.com/sitemap.xml
+```
+
+At the URL prompt you can also type the path of a list file instead of a domain.
+
+- **Sources**: a text file with one URL per line; `-` to read the list from stdin (headless mode only, since the interface reads keys from stdin); or the URL of an XML sitemap, whose URLs (and those of the sitemaps an index lists) become the list.
+- **Reading the list**: blank lines and lines starting with `#` are skipped and surrounding spaces trimmed. Only `http` and `https` URLs are kept (a line without a scheme counts as invalid), each once. At most 1,000,000 URLs are read. The console says how many URLs were read and how many lines were skipped.
+- **What is crawled**: every listed URL, in list order, at depth 0, whatever its host. Links and canonical targets are recorded but not followed. Each listed URL's redirect chain (HTTP redirects, meta refresh and JavaScript redirects) is followed to its end, even onto another domain, every hop a row; the Depth column shows the hop. Images on the pages are checked when they are on a listed host. robots.txt is respected per host as usual. Sitemaps aren't read, and include/exclude patterns, crawl scope and Max Depth don't apply. Max Pages does.
+- **Sessions**: the list is stored with the session, so resume and restart work as for any crawl (a restart crawls the same list). `--sessions` shows a list session as `list: <source> (<n> URLs)`.
+- **Analysis**: results that need the link graph are skipped: no link score, and no orphan, single-inlink, unlinked-canonical or sitemap-orphan issues.
 
 ## Images
 

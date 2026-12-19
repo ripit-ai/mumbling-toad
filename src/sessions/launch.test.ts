@@ -6,6 +6,12 @@ describe('resolveLaunch', () => {
         expect(resolveLaunch(['https://x'], {})).toEqual({ kind: 'new', url: 'https://x' });
     });
 
+    it('starts a list crawl with --list, alone', () => {
+        expect(resolveLaunch([], { list: 'urls.txt' })).toEqual({ kind: 'new', list: 'urls.txt' });
+        expect(() => resolveLaunch(['https://x'], { list: 'urls.txt' })).toThrow(UsageError);
+        expect(() => resolveLaunch([], { list: 'urls.txt', resume: 3 })).toThrow('Use only one of --list, --resume');
+    });
+
     it('starts a new session with no URL when nothing is given', () => {
         expect(resolveLaunch([], {})).toEqual({ kind: 'new' });
     });

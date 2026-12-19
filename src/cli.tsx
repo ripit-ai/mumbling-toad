@@ -16,6 +16,8 @@ import {
 	sessionCounts,
 } from './sessions/lifecycle.js';
 import { formatSessionList } from './sessions/format.js';
+import { describeUrlList, fetchSitemapUrls, loadUrlList, type LoadedList } from './sessions/url-list.js';
+import { DEFAULT_CRAWL_OPTIONS } from './constants.js';
 
 const cli = meow(`
 	Usage
@@ -23,6 +25,9 @@ const cli = meow(`
 
 	Options
 	  --db <path>            Crawl database file (default: ${defaultDbPath()})
+	  --list <source>        Crawl only the URLs of a list, following no links: a file
+	                         (one URL per line), - (stdin, with --headless) or the URL
+	                         of an XML sitemap
 	  --sessions             List the sessions in the database and exit
 	  --resume <id>          Continue a stopped or interrupted session
 	  --restart <id>         Clear a session's data and crawl it again
@@ -38,6 +43,7 @@ const cli = meow(`
 	  $ mumbling-toad https://example.com
 	  $ mumbling-toad --db ./client.db --sessions
 	  $ mumbling-toad --db ./client.db --resume 3
+	  $ mumbling-toad --list redirect-map.txt
 `, {
 	flags: {
 		debug: {
@@ -45,6 +51,7 @@ const cli = meow(`
 			shortFlag: 'd',
 		},
 		db: { type: 'string' },
+		list: { type: 'string' },
 		sessions: { type: 'boolean' },
 		// Ids are parsed as strings so a bare or non-numeric value is reported, not silently dropped.
 		resume: { type: 'string' },
@@ -81,9 +88,16 @@ if (cli.flags.debug !== undefined) {
 	resolvedDebugLevel = parsed;
 }
 
+// meow reads `--list -` as an empty flag and a positional `-`: put the `-` back as the list.
+const stdinList = cli.flags.list === '' && cli.input[0] === '-';
+const listFlag = stdinList ? '-' : cli.flags.list;
+const positional = stdinList ? cli.input.slice(1) : cli.input;
+if (listFlag === '') fail('--list expects a file, - (stdin) or a sitemap URL');
+
 let plan: LaunchPlan;
 try {
-	plan = resolveLaunch(cli.input, {
+	plan = resolveLaunch(positional, {
+		list: listFlag,
 		sessions: cli.flags.sessions,
 		resume: parseId(cli.flags.resume),
 		restart: parseId(cli.flags.restart),
@@ -99,6 +113,20 @@ try {
 if (plan.kind === 'new' && plan.url !== undefined) {
 	const validation = validateUrl(plan.url);
 	if (!validation.valid) fail(validation.error ?? 'Invalid URL');
+}
+
+let loadedList: LoadedList | undefined;
+if (plan.kind === 'new' && plan.list !== undefined) {
+	if (plan.list === '-') fail('--list - (stdin) needs --headless');
+	try {
+		loadedList = await loadUrlList(plan.list, {
+			readStdin: () => Promise.reject(new Error('stdin is not available here')),
+			fetchSitemapUrls: (url) => fetchSitemapUrls(url, DEFAULT_CRAWL_OPTIONS.userAgent),
+		});
+	} catch (err) {
+		fail(err instanceof Error ? err.message : String(err));
+	}
+	if (loadedList.urls.length === 0) fail(`No URLs in ${loadedList.source} (${describeUrlList(loadedList)})`);
 }
 
 const dbPath = cli.flags.db ?? defaultDbPath();
@@ -156,7 +184,8 @@ try {
 		const sessions = store.sessions.list();
 		if (sessions.length === 0) exitWith(0, `No sessions in ${dbPath}`);
 		const { pages, queued } = sessionCounts(store);
-		exitWith(0, formatSessionList(sessions, pages, queued));
+		const listSizes = new Map(sessions.filter((s) => s.mode === 'list').map((s) => [s.id, store.lists.count(s.id)]));
+		exitWith(0, formatSessionList(sessions, pages, queued, listSizes));
 	} else if (plan.kind === 'delete') {
 		const session = store.sessions.get(plan.id);
 		if (!session) exitWith(1, notFound(plan.id));
@@ -195,7 +224,7 @@ try {
 }
 
 process.stdout.write('\x1B[2J\x1B[3J\x1B[H');
-const app = render(<App store={store} launch={plan} debugLevel={resolvedDebugLevel} />);
+const app = render(<App store={store} launch={plan} list={loadedList} debugLevel={resolvedDebugLevel} />);
 
 app.waitUntilExit().then(() => {
 	closeStore();

@@ -1,12 +1,13 @@
 import { EventEmitter } from 'node:events';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import React from 'react';
 import { render } from 'ink';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './app.js';
 import { Store } from './storage/store.js';
-import { tmpDir } from './storage/test-helpers.js';
+import { tmpDir, tmpFile } from './storage/test-helpers.js';
+import { startFixtureSite } from './test-support/fixture-site.js';
 import { makeNewPage, makeSession, seedPages } from './test-support/pages.js';
 
 /** A TTY-like stdout that keeps the last frame Ink wrote. */
@@ -454,5 +455,74 @@ describe('App terminal resize', () => {
         } finally {
             app.unmount();
         }
+    });
+});
+
+describe('App list mode', () => {
+    let store: Store;
+    beforeEach(() => {
+        vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+        store = Store.open(':memory:');
+    });
+    afterEach(() => {
+        vi.restoreAllMocks();
+        store.close();
+    });
+
+    const renderApp = (props: Partial<React.ComponentProps<typeof App>> = {}) => {
+        const stdout = new FakeStdout();
+        const stdin = new FakeStdin();
+        const app = render(React.createElement(App, { store, launch: { kind: 'new' }, ...props }), {
+            stdout: stdout as unknown as NodeJS.WriteStream,
+            stdin: stdin as unknown as NodeJS.ReadStream,
+            debug: true,
+            exitOnCtrlC: false,
+            patchConsole: false,
+        });
+        return { stdout, stdin, app };
+    };
+
+    const until = async (cond: () => boolean) => {
+        for (let i = 0; i < 100 && !cond(); i++) await tick();
+        expect(cond()).toBe(true);
+    };
+
+    it('starts a list crawl when the prompt is given the path of a list file', async () => {
+        const site = await startFixtureSite({ '/a': { body: '<title>a</title>' }, '/b': { body: '<title>b</title>' } });
+        const path = tmpFile();
+        writeFileSync(path, `${site.url}/a\n# note\n${site.url}/b\n`);
+        const { stdin, app } = renderApp();
+        await tick();
+        stdin.write(path);
+        await tick();
+        stdin.write('\r');
+        await until(() => store.sessions.list().length === 1);
+        const session = store.sessions.list()[0]!;
+        expect(session).toMatchObject({ mode: 'list', listSource: path.split('/').pop() });
+        expect(store.lists.count(session.id)).toBe(2);
+        app.unmount();
+        await site.close();
+    });
+
+    it('says so at the prompt when the list file has no URLs', async () => {
+        const path = tmpFile();
+        writeFileSync(path, '# nothing here\n');
+        const { stdin, stdout, app } = renderApp();
+        await tick();
+        stdin.write(path);
+        await tick();
+        stdin.write('\r');
+        await until(() => stdout.lastFrame.includes('No URLs in'));
+        expect(store.sessions.list()).toEqual([]);
+        app.unmount();
+    });
+
+    it('crawls a list loaded by the command line', async () => {
+        const site = await startFixtureSite({ '/a': { body: '<title>a</title>' } });
+        const { app } = renderApp({ list: { urls: [`${site.url}/a`], invalid: 0, duplicates: 0, overLimit: 0, source: 'urls.txt' } });
+        await until(() => store.sessions.list().length === 1);
+        expect(store.sessions.list()[0]).toMatchObject({ mode: 'list', listSource: 'urls.txt', startUrl: `${site.url}/a` });
+        app.unmount();
+        await site.close();
     });
 });
