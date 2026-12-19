@@ -103,6 +103,15 @@ type RenderOutcome = { result: RenderResult } | { failure: string };
 type RowBase = Pick<NewPage, 'url' | 'finalUrl' | 'statusCode' | 'errorMessage' | 'responseTimeMs' | 'crawlDepth' |
   'redirectUrl' | 'redirectType' | 'outlinksCount' | 'crawledAt' | 'contentType'>;
 
+/** A URL's host (with port), or '' when it doesn't parse. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return '';
+  }
+}
+
 function emptyStats(): CrawlStats {
   return {
     pagesCrawled: 0,
@@ -154,6 +163,8 @@ export class CrawlEngine {
   private stats: CrawlStats = emptyStats();
   /** Auto throttle state for the current run; null when the option is off. */
   private throttle: Throttle | null = null;
+  /** Hosts that answered in this run: only their failures without a response are strain (a dead host isn't). */
+  private readonly answeredHosts = new Set<string>();
   private readonly options: CrawlOptions;
   /** The session's custom search and extraction rules; null when it has none. */
   private readonly customRules: CompiledRules | null;
@@ -438,10 +449,12 @@ export class CrawlEngine {
       },
 
       preNavigationHooks: [
-        async ({ request }) => {
-          // Auto throttle's added delay comes on top of Request Delay.
+        async ({ request, extendTimeout }) => {
+          // Auto throttle's added delay comes on top of Request Delay. The hooks share the navigation timeout's
+          // window, so the wait extends it (and the request's own timeout): it must not time the request out.
           const delayMs = this.options.requestDelayMs + (this.throttle?.state.delayMs ?? 0);
           if (delayMs > 0) {
+            extendTimeout(delayMs / 1000);
             await new Promise(resolve => setTimeout(resolve, delayMs));
           }
           // Start the clock after the delay so response times don't include it.
@@ -455,7 +468,8 @@ export class CrawlEngine {
       // auto throttle; the handler reports responses itself (its "retry NNN" errors and cut-short waits are not).
       errorHandler: (context, error) => {
         if (!this.throttle || error instanceof RequestThrottledError || /^retry \d+$/.test(error.message)) return;
-        if ((context as { response?: unknown }).response === undefined) this.noteThrottle(this.throttle.strain('no response', Date.now()));
+        if ((context as { response?: unknown }).response !== undefined || !this.answeredHosts.has(hostOf(context.request.url))) return;
+        this.noteThrottle(this.throttle.strain('no response', Date.now()));
       },
 
       failedRequestHandler: async ({ request }, error) => {
@@ -730,6 +744,7 @@ export class CrawlEngine {
       maxRetries: this.maxRetries,
     });
     if (this.throttle) {
+      this.answeredHosts.add(hostOf(request.url));
       const strained = decision.kind === 'retry' && (response.status === 429 || response.status === 503);
       this.noteThrottle(strained ? this.throttle.strain(String(response.status), Date.now()) : this.throttle.success(Date.now()));
     }

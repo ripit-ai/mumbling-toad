@@ -1,4 +1,5 @@
 import type { SocialTags } from '../../crawler/types.js';
+import { canonicalTarget } from './canonicals.js';
 import { isHtmlOk, type CheckPage, type IssueDef } from './types.js';
 
 const TWITTER_CARDS = new Set(['summary', 'summary_large_image', 'app', 'player']);
@@ -78,7 +79,8 @@ export const SOCIAL_ISSUES: IssueDef[] = [
         check: (p) => {
             const t = tags(p);
             if (!t || !t.ogUrl) return false;
-            const target = withoutFragment(p.canonical || p.url);
+            // The canonical as declared may be relative: resolved against the page, as the canonical checks do.
+            const target = withoutFragment(canonicalTarget(p) ?? p.url);
             return target !== null && withoutFragment(t.ogUrl) !== target && t.ogUrl;
         },
     },
