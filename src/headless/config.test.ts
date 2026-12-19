@@ -12,6 +12,8 @@ describe('parseConfig', () => {
             viewport: { preset: 'custom', width: 800, height: 600 }, userAgent: 'Bot/1.0',
         });
         expect(parseConfig('{}')).toEqual({});
+        expect(parseConfig('{"customSearch": ["GTM: contains gtm.js"], "customExtraction": ["Price: text .price"]}'))
+            .toEqual({ customSearch: ['GTM: contains gtm.js'], customExtraction: ['Price: text .price'] });
     });
 
     it.each([
@@ -28,6 +30,9 @@ describe('parseConfig', () => {
         ['{"exclude": ["("]}', /"exclude" pattern "\(":/],
         ['{"viewport": {"preset": "custom", "width": 0, "height": 600}}', /"viewport"/],
         ['{"userAgent": ""}', /"userAgent" must be a non-empty string/],
+        ['{"customSearch": ["GTM contains x"]}', /"customSearch" entry 1: Start with a name/],
+        ['{"customExtraction": ["P: text .p", "Q: grab x"]}', /"customExtraction" entry 2: Use text, html, attr, count or regex/],
+        ['{"customSearch": ["P: contains x"], "customExtraction": ["P: text .p"]}', /Two custom rules are named "P"/],
     ])('refuses %s', (json, message) => {
         expect(() => parseConfig(json)).toThrow(UsageError);
         expect(() => parseConfig(json)).toThrow(message);

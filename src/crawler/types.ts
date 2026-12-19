@@ -133,6 +133,12 @@ export interface CrawlOptions {
    * 'domain': every host under the start host's registered domain (the start host alone when it has none).
    */
   crawlScope: CrawlScope;
+
+  /** Custom search rules, one line each (see crawler/custom-rules.ts); at most 20 */
+  customSearch: string[];
+
+  /** Custom extraction rules, one line each (see crawler/custom-rules.ts); at most 20 */
+  customExtraction: string[];
 }
 
 /** The crawl boundary: see CrawlOptions.crawlScope. */

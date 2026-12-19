@@ -3,6 +3,7 @@ import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
 import { validatePattern } from '../crawler/scope.js';
 import type { CrawlOptions } from '../crawler/types.js';
 import { UsageError } from '../sessions/launch.js';
+import { duplicateNameError, MAX_RULES, parseExtractionRule, parseSearchRule } from '../crawler/custom-rules.js';
 
 type Check = (key: string, value: unknown) => void;
 
@@ -31,6 +32,15 @@ const patterns: Check = (key, value) => {
         const error = validatePattern(src);
         if (error) fail(`"${key}" pattern ${JSON.stringify(src)}: ${error}`);
     }
+};
+const rules = (parser: (line: string) => object | string): Check => (key, value) => {
+    if (!Array.isArray(value) || value.some((v) => typeof v !== 'string')) fail(`"${key}" must be a list of strings`);
+    const lines = value as string[];
+    if (lines.length > MAX_RULES) fail(`"${key}" has more than ${MAX_RULES} rules`);
+    lines.forEach((line, i) => {
+        const r = parser(line);
+        if (typeof r === 'string') fail(`"${key}" entry ${i + 1}: ${r}`);
+    });
 };
 const viewport: Check = (key, value) => {
     const v = value as Record<string, unknown> | null;
@@ -61,6 +71,8 @@ const CHECKS: Record<keyof CrawlOptions, Check> = {
     include: patterns,
     exclude: patterns,
     crawlScope: oneOf('subdomain', 'domain'),
+    customSearch: rules(parseSearchRule),
+    customExtraction: rules(parseExtractionRule),
 };
 
 /** The options a config file sets (a subset of CrawlOptions); throws a UsageError naming the first bad key. */
@@ -79,5 +91,9 @@ export function parseConfig(json: string): Partial<CrawlOptions> {
         check!(key, value);
         out[key] = value;
     }
+    const names = [...((out['customSearch'] as string[] | undefined) ?? []), ...((out['customExtraction'] as string[] | undefined) ?? [])]
+        .map((line) => line.slice(0, line.indexOf(':')).trim());
+    const dup = duplicateNameError(names);
+    if (dup) fail(dup);
     return out as Partial<CrawlOptions>;
 }

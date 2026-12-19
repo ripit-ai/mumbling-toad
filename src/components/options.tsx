@@ -4,6 +4,7 @@ import { CrawlOptions } from '../crawler/types.js';
 import { cyclePreset } from '../crawler/user-agents.js';
 import { parseViewportSize, stepViewport, viewportLabel } from '../crawler/viewports.js';
 import { PatternListEditor } from './pattern-list-editor.js';
+import { MAX_RULES, parseExtractionRule, parseSearchRule } from '../crawler/custom-rules.js';
 import {
   BROWSER_MEMORY_NOTE, OPTIONS_SECTIONS, crawlScopeLabel, displayOptionValue, fieldLocked, nextSection, parseRenderWait,
   renderJsLabel, screenshotLabel, stepScreenshots, toggleCrawlScope, userAgentLabel, type OptionsMode, type OptionsSection,
@@ -45,7 +46,35 @@ const FIELDS: Record<keyof CrawlOptions, FieldConfig> = {
   renderWaitMs: { label: 'Wait for network idle (ms)', type: 'number' },
   screenshots: { label: 'Screenshots', type: 'screenshots' },
   viewport: { label: 'Window size', type: 'viewport' },
+  customSearch: { label: 'Custom search', type: 'list' },
+  customExtraction: { label: 'Custom extraction', type: 'list' },
 };
+
+type ListField = 'include' | 'exclude' | 'customSearch' | 'customExtraction';
+
+/** The rule name of a custom rule line (before its first colon). */
+const ruleName = (line: string) => line.slice(0, Math.max(0, line.indexOf(':'))).trim().toLowerCase();
+
+/** The list editor's settings for each list field: the custom rules use their parsers and unique names. */
+function listEditorProps(field: ListField, options: CrawlOptions): Pick<React.ComponentProps<typeof PatternListEditor>, 'validate' | 'hint' | 'noun' | 'max'> {
+  if (field === 'include' || field === 'exclude') return {};
+  const parser = field === 'customSearch' ? parseSearchRule : parseExtractionRule;
+  const otherList = field === 'customSearch' ? options.customExtraction : options.customSearch;
+  return {
+    noun: 'rules',
+    max: MAX_RULES,
+    hint: field === 'customSearch'
+      ? 'Name: contains text   Name: !contains /regex/i   (counts matches in the HTML)'
+      : 'Name: text .css   html .css   attr .css @attribute   count .css   regex /re/i',
+    validate: (value, others) => {
+      const parsed = parser(value);
+      if (typeof parsed === 'string') return parsed;
+      const name = parsed.name.toLowerCase();
+      if ([...others, ...otherList].some((line) => ruleName(line) === name)) return `Another custom rule is named "${parsed.name}"`;
+      return null;
+    },
+  };
+}
 
 const LABEL_WIDTH = 30;
 const SIDEBAR_WIDTH = 16;
@@ -57,7 +86,7 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [isEditing, setIsEditing] = useState(false);
   const [editBuffer, setEditBuffer] = useState('');
-  const [listField, setListField] = useState<'include' | 'exclude' | null>(null);
+  const [listField, setListField] = useState<ListField | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const sectionKeys = OPTIONS_SECTIONS.find((s) => s.id === section)!.fields;
@@ -159,7 +188,7 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
       if (!fieldKey || locked(fieldKey)) return;
       const type = FIELDS[fieldKey].type;
       if (type === 'list') {
-        setListField(fieldKey as 'include' | 'exclude');
+        setListField(fieldKey as ListField);
       } else if (type === 'scope' || type === 'boolean') {
         stepField(fieldKey, 1);
       } else if (type === 'viewport') {
@@ -179,6 +208,7 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
         title={FIELDS[listField].label}
         patterns={currentOptions[listField]}
         isActive={isActive}
+        {...listEditorProps(listField, currentOptions)}
         onClose={(patterns) => {
           setCurrentOptions((prev) => ({ ...prev, [listField]: patterns }));
           setListField(null);
@@ -196,6 +226,8 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
       case 'crawlScope': return crawlScopeLabel(o.crawlScope);
       case 'include':
       case 'exclude': return `${o[key].length} pattern${o[key].length === 1 ? '' : 's'}`;
+      case 'customSearch':
+      case 'customExtraction': return `${o[key].length} rule${o[key].length === 1 ? '' : 's'}`;
       default:
         return FIELDS[key].type === 'boolean' ? (o[key] ? 'Yes' : 'No') : displayOptionValue(o[key]);
     }

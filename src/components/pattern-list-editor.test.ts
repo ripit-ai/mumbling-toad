@@ -42,3 +42,16 @@ describe('typedText (C1)', () => {
     expect(typedText('x', { meta: true })).toBe('');
   });
 });
+
+describe('applyPatternEdit with a validator', () => {
+  const validate = (value: string, others: readonly string[]) =>
+    value.startsWith('bad') ? 'nope' : others.includes(value) ? 'taken' : null;
+
+  it('uses the validator instead of the regex check, with the other entries', () => {
+    expect(applyPatternEdit(['a'], 1, '(', validate)).toEqual({ list: ['a', '('], error: null });
+    expect(applyPatternEdit(['a'], 1, 'bad x', validate)).toEqual({ list: ['a'], error: 'nope' });
+    expect(applyPatternEdit(['a', 'b'], 1, 'a', validate)).toEqual({ list: ['a', 'b'], error: 'taken' });
+    expect(applyPatternEdit(['a', 'b'], 0, 'a', validate)).toEqual({ list: ['a', 'b'], error: null });
+    expect(applyPatternEdit(['a', 'b'], 2, 'c', validate, 2)).toEqual({ list: ['a', 'b'], error: 'At most 2 entries are allowed' });
+  });
+});
