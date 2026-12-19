@@ -9,12 +9,12 @@
  * `store.sessions.releaseLock(id)` (a lock left by an exited process is reconciled as stale anyway).
  */
 import { SqliteRequestManager } from '../crawler/request-manager.js';
+import { seedBatches } from '../crawler/seeds.js';
 import type { CrawlOptions } from '../crawler/types.js';
 import { APP_VERSION } from '../constants.js';
 import { removeSessionScreenshots } from '../storage/paths.js';
 import type { SessionRecord } from '../storage/sessions.js';
 import type { Store } from '../storage/store.js';
-import { canonicalizeUrl, normalizeUrl } from '../utils.js';
 
 /** crawlee version recorded on new sessions. */
 export const CRAWLEE_VERSION = '4.0.0';
@@ -135,10 +135,7 @@ export function prepareRestart(
         try {
             store.pages.clearSessionInTransaction(id);
             // Seeded as CrawlEngine.start('new') seeds it: the restart runs in 'resume' mode.
-            const url = normalizeUrl(session.startUrl);
-            rm.addRequestsInTransaction([
-                { url, uniqueKey: canonicalizeUrl(url), crawlDepth: 0, userData: { startChain: true } },
-            ]);
+            for (const batch of seedBatches(store, session)) rm.addRequestsInTransaction(batch);
             store.sessions.update(id, {
                 options: applyOverrides(session.options, overrides),
                 status: 'running',

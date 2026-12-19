@@ -27,6 +27,7 @@ import { SqliteRequestManager } from './request-manager.js';
 import { DEFAULT_SITEMAP_LIMITS, discoverSitemaps } from './sitemaps.js';
 import { ImpitHttpClient } from '@crawlee/impit-client';
 import { createScope, isInternal, passesPatterns, redirectFollow, type Scope } from './scope.js';
+import { listHosts, seedBatches } from './seeds.js';
 import {
   fetchCapped, ManualRedirectHttpClient, ORIGINAL_CONTENT_TYPE_HEADER, originalContentType, type IHttpClient,
 } from './http-client.js';
@@ -164,6 +165,11 @@ export class CrawlEngine {
   private ending: Promise<void> | null = null;
   /** Hosts and include/exclude patterns for this run; a start URL redirect adds its target host here. */
   readonly scope: Scope;
+  /**
+   * List mode: crawl the session's list (each URL's redirect chain followed wherever it goes) and queue no
+   * links; the scope's hosts are the listed hosts (for images); patterns, Max Depth and sitemaps don't apply.
+   */
+  private readonly listMode: boolean;
 
   constructor(
     private readonly store: Store,
@@ -175,8 +181,10 @@ export class CrawlEngine {
     if (!session) throw new Error(`Session ${sessionId} not found`);
     this.options = session.options;
     this.startUrl = session.startUrl;
+    this.listMode = session.mode === 'list';
     this.scope = createScope(session.startUrl, session.options, session.scopeHost,
-      (message) => this.callbacks.onLogMessage?.('WARNING', message));
+      (message) => this.callbacks.onLogMessage?.('WARNING', message),
+      this.listMode ? listHosts(store, sessionId) : []);
 
     if (this.callbacks.debugLevel) {
       const crawleeLevel = debugLevelToCrawlee(this.callbacks.debugLevel);
@@ -352,8 +360,8 @@ export class CrawlEngine {
     store.buffer.start();
 
     if (mode === 'new') {
-      const url = normalizeUrl(this.startUrl);
-      await rm.addRequest({ url, uniqueKey: canonicalizeUrl(url), crawlDepth: 0, userData: { startChain: true } });
+      const session = store.sessions.get(this.sessionId)!;
+      for (const batch of seedBatches(store, session)) await rm.addRequestsBatched(batch);
     }
 
     const timeoutSecs = this.tuning.requestHandlerTimeoutSecs ?? 30;
@@ -388,12 +396,13 @@ export class CrawlEngine {
       // Crawlee v4 verifies TLS by default; an SEO crawler should still report
       // pages on sites with broken certificates, as v3 did.
       ignoreTlsErrors: true,
-      maxCrawlDepth: this.options.maxDepth,
+      // List mode queues no links; its redirect hops are one level deeper each and must not be dropped.
+      maxCrawlDepth: this.listMode ? undefined : this.options.maxDepth,
       respectRobotsTxtFile: this.options.respectRobotsTxt ? { userAgent: this.options.robotsUserAgent } : false,
       onSkippedRequest: ({ request, reason }) => {
         if (reason !== 'robotsTxt') return;
         // Only internal URLs are ever queued; anything else is not ours to record or release.
-        if (!isInternal(request.url, this.scope)) return;
+        if (!this.listMode && !isInternal(request.url, this.scope)) return;
         // A queued request skipped before its fetch (the start URL) gives its fetch-budget slot back.
         if (request.id) this.requestManager?.releaseFetch(request.id);
         if (isImageRequest(request)) {
@@ -788,7 +797,7 @@ export class CrawlEngine {
         // still recorded as edges above); redirects, meta refreshes and script redirects are followed anyway.
         // Canonical targets (HTML and Link header) are queued whatever Respect meta robots says.
         const canonicalTargets = edges.filter((e) => e.type === 'canonical' && e.toUrl !== url).map((e) => e.toUrl);
-        const urls = [...new Set(
+        const urls = this.listMode ? [] : [...new Set(
           [...this.followableLinks(hyperlinks, fields, request).map((l) => l.url), ...canonicalTargets].filter((u) => this.inScope(u)),
         )];
         if (urls.length > 0) {
@@ -882,7 +891,7 @@ export class CrawlEngine {
    */
   private startSitemapDiscovery(): void {
     const { store, sessionId, options } = this;
-    if (!options.readSitemaps || store.sessions.get(sessionId)?.sitemapsReadAt || !this.requestManager) return;
+    if (this.listMode || !options.readSitemaps || store.sessions.get(sessionId)?.sitemapsReadAt || !this.requestManager) return;
     const rm = this.requestManager;
     const release = rm.holdOpen();
     const signal = this.discoveryAbort.signal;
@@ -931,6 +940,7 @@ export class CrawlEngine {
   }
 
   private inScope(url: string): boolean {
+    if (this.listMode) return isInternal(url, this.scope);
     return isInternal(url, this.scope) && passesPatterns(url, this.scope);
   }
 
@@ -939,6 +949,8 @@ export class CrawlEngine {
    * Other targets stay on the row (and its edge) only; the crawl never moves to another host.
    */
   private admitRedirect(context: Context, target: string): boolean {
+    // A listed URL's chain is followed to its end, whatever the host or the patterns.
+    if (context.request.userData.listChain === true) return true;
     const startChain = context.request.userData.startChain === true;
     return redirectFollow(target, this.scope, { startChain }) === 'follow';
   }
@@ -955,10 +967,16 @@ export class CrawlEngine {
   private async queueRedirect(context: Context, target: string, image = false): Promise<void> {
     const { request } = context;
     const startChain = request.userData.startChain === true;
+    const listChain = request.userData.listChain === true;
     await context.addRequests([{
       url: target,
       uniqueKey: target,
-      userData: { redirectedFrom: request.url, ...(startChain ? { startChain: true } : {}), ...(image ? { image: true } : {}) },
+      userData: {
+        redirectedFrom: request.url,
+        ...(startChain ? { startChain: true } : {}),
+        ...(listChain ? { listChain: true } : {}),
+        ...(image ? { image: true } : {}),
+      },
     }]);
   }
 
