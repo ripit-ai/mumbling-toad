@@ -297,3 +297,25 @@ describe('hreflang page checks', () => {
         expect(ISSUE_BY_ID.get('hreflang-invalid-code')).toMatchObject({ category: 'hreflang', type: 'issue', priority: 'high', scope: 'page' });
     });
 });
+
+describe('structured data checks', () => {
+    const sd = (o: Partial<{ types: string[]; jsonLdBlocks: number; errors: string[]; microdata: number }> = {}) =>
+        ({ structured: { types: [], jsonLdBlocks: 0, errors: [], microdata: 0, ...o } });
+    it.each<Row>([
+        ['structured-parse-error', sd({ jsonLdBlocks: 2, errors: ['block 1: Unexpected token }', 'block 2: no @type'] }), 'block 1: Unexpected token }'],
+        ['structured-parse-error', sd({ jsonLdBlocks: 1, errors: ['block 1: no @type'] }), false],
+        ['structured-parse-error', sd({ jsonLdBlocks: 1, errors: ['block 1: over 1 MB'] }), false],
+        ['structured-missing-type', sd({ jsonLdBlocks: 1, errors: ['block 1: no @type'] }), 'block 1: no @type'],
+        ['structured-none', sd(), null],
+        ['structured-none', sd({ microdata: 1, types: ['Recipe'] }), false],
+        ['structured-none', { ...sd(), isIndexable: false }, false],
+        ['structured-none', { structured: null }, false],
+        ['structured-parse-error', { ...sd({ errors: ['block 1: x'] }), fetchStatus: 'http-error', statusCode: 500 }, false],
+    ])('%s on %j → %j', (id, page, expected) => {
+        expect(hit(id, p(page))).toBe(expected);
+    });
+
+    it('files them under Structured data', () => {
+        expect(ISSUE_BY_ID.get('structured-parse-error')).toMatchObject({ category: 'structured', type: 'issue', priority: 'medium' });
+    });
+});

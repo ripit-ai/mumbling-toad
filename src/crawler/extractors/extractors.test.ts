@@ -496,3 +496,42 @@ describe('validHreflangCode', () => {
     expect(validHreflangCode(code)).toBe(valid);
   });
 });
+
+describe('structured data extractor', () => {
+  const ld = (json: string, type = 'application/ld+json') => `<script type="${type}">${json}</script>`;
+  const sd = (head: string, body = '') => analyze(`<html><head>${head}</head><body>${body}</body></html>`).fields.structured;
+
+  it('collects @type from top-level objects, arrays, @graph and type arrays, then Microdata itemtypes', () => {
+    const s = sd(
+      ld('{"@context":"https://schema.org","@type":"Article","author":{"@type":"Person"}}') +
+      ld('[{"@type":"BreadcrumbList"},{"@type":["Product","Thing"]}]', 'Application/LD+JSON; charset=utf-8') +
+      ld('{"@context":"https://schema.org","@graph":[{"@type":"WebSite"},{"@type":"Article"}]}'),
+      '<div itemscope itemtype="https://schema.org/Recipe"><span itemscope itemtype="http://schema.org/NutritionInformation"></span></div>',
+    );
+    expect(s).toEqual({
+      types: ['Article', 'BreadcrumbList', 'Product', 'Thing', 'WebSite', 'Recipe', 'NutritionInformation'],
+      jsonLdBlocks: 3, errors: [], microdata: 2,
+    });
+  });
+
+  it('reports blocks that fail to parse or have no @type, numbered from 1', () => {
+    const s = sd(ld('{"@type":"Article",}') + ld('{"name":"x"}') + ld('{"@type":"Event"}'));
+    expect(s!.types).toEqual(['Event']);
+    expect(s!.jsonLdBlocks).toBe(3);
+    expect(s!.errors).toHaveLength(2);
+    expect(s!.errors[0]).toMatch(/^block 1: /);
+    expect(s!.errors[1]).toBe('block 2: no @type');
+  });
+
+  it('skips blocks over 1 MB, and caps errors at 5 and types at 50', () => {
+    expect(sd(ld(`{"@type":"Big","x":"${'a'.repeat(1_100_000)}"}`))!.errors).toEqual(['block 1: over 1 MB']);
+    const broken = Array.from({ length: 8 }, () => ld('{')).join('');
+    expect(sd(broken)!.errors).toHaveLength(5);
+    const many = ld(`[${Array.from({ length: 60 }, (_, i) => `{"@type":"T${i}"}`).join(',')}]`);
+    expect(sd(many)!.types).toHaveLength(50);
+  });
+
+  it('gives empty results for a page without structured data', () => {
+    expect(sd('')).toEqual({ types: [], jsonLdBlocks: 0, errors: [], microdata: 0 });
+  });
+});
