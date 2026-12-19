@@ -43,13 +43,9 @@ import { countPending, createListSession, createSession, prepareResume, prepareR
 import { describeUrlList, fetchSitemapUrls, loadUrlList, type LoadedList } from './sessions/url-list.js';
 import { normalizeUrl } from './utils.js';
 import {
-  exportBrokenLinks,
+  exportChoice,
   exportImages,
-  exportSitemaps,
-  exportXmlSitemap,
   exportIssues,
-  exportIssuesSummary,
-  exportRedirects,
   exportResults,
 } from './export/index.js';
 import { runAnalyses, type AnalysisProgress } from './analysis/index.js';
@@ -556,15 +552,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => 
   /** An `E` menu choice: a whole-session export. */
   const runMenuExport = (choice: ExportChoice) => {
     exportWith((id, domain) => {
-      const path =
-        choice === 'pages' ? exportResults(store, id, domain, undefined, {}).csvPath
-        : choice === 'issues' ? exportIssues(store, id, domain)
-        : choice === 'images' ? exportImages(store, id, domain)
-        : choice === 'sitemaps' ? exportSitemaps(store, id, domain)
-        : choice === 'xml-sitemap' ? exportXmlSitemap(store, id, store.sessions.get(id)!.startUrl, domain)
-        : choice === 'broken-links' ? exportBrokenLinks(store, id, domain)
-        : choice === 'redirects' ? exportRedirects(store, id, domain)
-        : exportIssuesSummary(store, id, domain);
+      const path = exportChoice(store, id, choice, domain)[0]!;
       return { path, message: (name) => `Exported to ${name}` };
     });
   };

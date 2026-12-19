@@ -21,8 +21,8 @@ export const QUICK_FILTERS: readonly { id: QuickFilter; label: string }[] = [
     { id: 'non-html', label: 'Non-HTML' },
 ];
 
-export type ExportChoice =
-    | 'pages' | 'issues' | 'images' | 'sitemaps' | 'xml-sitemap' | 'broken-links' | 'redirects' | 'issues-summary';
+import type { ExportChoice } from '../export/index.js';
+export type { ExportChoice };
 
 /** The `E` menu. */
 export const EXPORT_CHOICES: readonly { id: ExportChoice; label: string }[] = [

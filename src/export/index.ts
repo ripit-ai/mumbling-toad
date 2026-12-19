@@ -171,3 +171,34 @@ export function exportIssuesSummary(store: Store, sessionId: number, domain: str
   fs.writeFileSync(path, renderIssuesMarkdown(store.issues.counts(sessionId), { startUrl: session.startUrl, sessionId }));
   return path;
 }
+
+/** A whole-session export: the `E` menu's choices and headless mode's `--export` ids. */
+export type ExportChoice =
+  | 'pages' | 'issues' | 'images' | 'sitemaps' | 'xml-sitemap' | 'broken-links' | 'redirects' | 'issues-summary';
+
+export const EXPORT_CHOICE_IDS: readonly ExportChoice[] = [
+  'pages', 'issues', 'images', 'sitemaps', 'xml-sitemap', 'broken-links', 'redirects', 'issues-summary',
+];
+
+/** Write one whole-session export to `outDir`; the paths written (pages writes a CSV and a JSON file). */
+export function exportChoice(
+  store: Store,
+  sessionId: number,
+  choice: ExportChoice,
+  domain: string,
+  outDir: string = process.cwd(),
+): string[] {
+  switch (choice) {
+    case 'pages': {
+      const { csvPath, jsonPath } = exportResults(store, sessionId, domain, outDir, {});
+      return [csvPath, jsonPath];
+    }
+    case 'issues': return [exportIssues(store, sessionId, domain, outDir)];
+    case 'images': return [exportImages(store, sessionId, domain, outDir)];
+    case 'sitemaps': return [exportSitemaps(store, sessionId, domain, outDir)];
+    case 'xml-sitemap': return [exportXmlSitemap(store, sessionId, store.sessions.get(sessionId)!.startUrl, domain, outDir)];
+    case 'broken-links': return [exportBrokenLinks(store, sessionId, domain, outDir)];
+    case 'redirects': return [exportRedirects(store, sessionId, domain, outDir)];
+    case 'issues-summary': return [exportIssuesSummary(store, sessionId, domain, outDir)];
+  }
+}
