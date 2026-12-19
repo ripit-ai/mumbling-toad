@@ -70,6 +70,19 @@ describe('CrawlEngine list mode', () => {
         expect(paths(b)).toEqual(['/moved', '/gone']);
     }, 20_000);
 
+    it('finishes each listed URL’s redirect chain before the next listed URL, so Max Pages cuts the end of the list', async () => {
+        const { a } = await twoSites((au) => [
+            { '/old': { status: 301, headers: { location: `${au}/new` } }, '/new': html('n'), '/x': html('x'), '/y': html('y') },
+            {},
+        ]);
+        const logs: string[] = [];
+        store = Store.open(tmpFile());
+        const session = createListSession(store, [`${a.url}/old`, `${a.url}/x`, `${a.url}/y`], 'urls.txt', { ...FAST, maxPages: 2 });
+        await new CrawlEngine(store, session.id, { ...cb(), onLogMessage: (l, m) => logs.push(`${l} ${m}`) }).start('new');
+        expect(paths(a)).toEqual(['/old', '/new']);
+        expect(logs.some((l) => l.startsWith('WARNING The list has 3 URLs but Max Pages is 2'))).toBe(true);
+    }, 20_000);
+
     it('checks the images of listed pages on listed hosts only', async () => {
         const { a, b } = await twoSites((_a, bu) => [
             { '/p': html(`<img src="/i.png" alt="x"><img src="${bu}/far.png" alt="y">`), '/i.png': { headers: { 'content-type': 'image/png' }, body: 'png' } },
@@ -88,6 +101,20 @@ describe('CrawlEngine list mode', () => {
         const { byUrl } = await crawlList([`${a.url}/p`, `${b.url}/private/x`], { respectRobotsTxt: true });
         expect(byUrl.get(`${b.url}/private/x`)!.fetchStatus).toBe('blocked-robots');
         expect(paths(b)).toEqual(['/robots.txt']);
+    }, 20_000);
+
+    it('follows robots.txt redirects on a host a list chain reaches, and obeys the rules found', async () => {
+        const { a, b } = await twoSites((_a, bu) => [
+            { '/old': { status: 301, headers: { location: `${bu}/private/x` } } },
+            {
+                '/robots.txt': { status: 301, headers: { location: `${bu}/robots-real.txt` } },
+                '/robots-real.txt': { headers: { 'content-type': 'text/plain' }, body: 'User-agent: *\nDisallow: /private' },
+                '/private/x': html('no'),
+            },
+        ]);
+        const { byUrl } = await crawlList([`${a.url}/old`], { respectRobotsTxt: true });
+        expect(byUrl.get(`${b.url}/private/x`)!.fetchStatus).toBe('blocked-robots');
+        expect(paths(b)).not.toContain('/private/x');
     }, 20_000);
 
     it('ignores include and exclude patterns for listed URLs', async () => {

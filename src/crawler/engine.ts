@@ -362,6 +362,12 @@ export class CrawlEngine {
     if (mode === 'new') {
       const session = store.sessions.get(this.sessionId)!;
       for (const batch of seedBatches(store, session)) await rm.addRequestsBatched(batch);
+      const listed = this.listMode ? store.lists.count(this.sessionId) : 0;
+      if (listed > this.options.maxPages) {
+        this.callbacks.onLogMessage?.('WARNING',
+          `The list has ${listed.toLocaleString('en-US')} URLs but Max Pages is ${this.options.maxPages.toLocaleString('en-US')}: ` +
+          'the URLs past it (and their redirects) are not crawled. Raise Max Pages and resume to crawl them.');
+      }
     }
 
     const timeoutSecs = this.tuning.requestHandlerTimeoutSecs ?? 30;
@@ -381,8 +387,9 @@ export class CrawlEngine {
       // Redirects are not followed: every hop becomes a row. Non-HTML and error bodies are not downloaded.
       httpClient: new ManualRedirectHttpClient(this.tuning.innerHttpClient, {
         userAgent: this.options.userAgent,
-        // robots.txt redirects stay inside the crawl scope, like every other request.
-        allowRedirect: (url) => isInternal(url, this.scope),
+        // robots.txt redirects stay inside the crawl scope, like every other request. A list crawl requests
+        // pages on any host its chains reach, so their robots.txt redirects are followed wherever they go.
+        allowRedirect: (url) => this.listMode || isInternal(url, this.scope),
       }),
       // One session, so cookies set by a 3xx reach the redirect target. Never add 429 throttling here
       // (sameDomainDelaySecs, a throttling request manager): the handler retries 429s itself.
@@ -977,7 +984,11 @@ export class CrawlEngine {
         ...(listChain ? { listChain: true } : {}),
         ...(image ? { image: true } : {}),
       },
-    }]);
+    }], {
+      // A list chain is finished before the next listed URL: Max Pages then cuts whole URLs off the end of
+      // the list, never the redirect targets of URLs already crawled.
+      forefront: listChain,
+    });
   }
 
   /**

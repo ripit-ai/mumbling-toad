@@ -68,10 +68,17 @@ function summaryLines(store: Store, sessionId: number): string[] {
         .get(sessionId) as Record<string, number>;
     const issues = issueCountsByPriority(store, sessionId);
     const n = (v: number | undefined) => (v ?? 0).toLocaleString('en-US');
+    // Page requests a finished crawl left queued: Max Pages stopped it (images never count against it).
+    const { left } = store.db
+        .prepare("SELECT COUNT(*) AS left FROM queue WHERE session_id = ? AND state != 'handled' AND is_resource = 0")
+        .get(sessionId) as { left: number };
     return [
         `Session ${sessionId} ${session.status}: ${n(row['pages'])} page${row['pages'] === 1 ? '' : 's'}`,
         `Status: 2xx ${n(row['s2'])} · 3xx ${n(row['s3'])} · 4xx ${n(row['s4'])} · 5xx ${n(row['s5'])} · no response ${n(row['none'])}`,
         `Issues: high ${n(issues.high)} · medium ${n(issues.medium)} · low ${n(issues.low)}`,
+        ...(session.status === 'finished' && left > 0
+            ? [`Not crawled: ${n(left)} queued URL${left === 1 ? '' : 's'} (Max Pages reached; continue with --resume ${sessionId} --max-pages <more>)`]
+            : []),
     ];
 }
 

@@ -49,6 +49,13 @@ describe('runHeadless', () => {
         expect(store!.sessions.get(id)!.status).toBe('finished');
     }, 30_000);
 
+    it('says how many URLs Max Pages left uncrawled', async () => {
+        const { id, out, job } = await setup({ '/': html('<a href="/a">a</a><a href="/b">b</a>'), '/a': html('a'), '/b': html('b') });
+        store!.sessions.update(id, { options: { ...OPTIONS, maxPages: 1 } });
+        expect(await runHeadless(job())).toBe(0);
+        expect(out).toContain(`Not crawled: 2 queued URLs (Max Pages reached; continue with --resume ${id} --max-pages <more>)`);
+    }, 30_000);
+
     it('exits 2 when --fail-on finds an issue at or above its priority', async () => {
         const { job, id } = await setup({ '/': html('<a href="/gone">gone</a>') });
         expect(await runHeadless(job({ failOn: 'high' }))).toBe(2);

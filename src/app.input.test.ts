@@ -517,6 +517,23 @@ describe('App list mode', () => {
         app.unmount();
     });
 
+    it('forgets the list once back at the prompt: the next URL is a normal crawl', async () => {
+        const site = await startFixtureSite({ '/': { body: '<title>home</title>' }, '/a': { body: '<title>a</title>' } });
+        const { stdin, app } = renderApp({ list: { urls: [`${site.url}/a`], invalid: 0, duplicates: 0, overLimit: 0, source: 'urls.txt' } });
+        await until(() => store.sessions.list().length === 1);
+        await tick();
+        stdin.write('q');
+        await tick();
+        stdin.write(`${site.url}/`);
+        await tick();
+        stdin.write('\r');
+        await until(() => store.sessions.list().length === 2);
+        const newest = store.sessions.list().find((s) => s.mode === 'spider');
+        expect(newest).toMatchObject({ mode: 'spider', startUrl: `${site.url}/` });
+        app.unmount();
+        await site.close();
+    });
+
     it('crawls a list loaded by the command line', async () => {
         const site = await startFixtureSite({ '/a': { body: '<title>a</title>' } });
         const { app } = renderApp({ list: { urls: [`${site.url}/a`], invalid: 0, duplicates: 0, overLimit: 0, source: 'urls.txt' } });

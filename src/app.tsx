@@ -246,10 +246,13 @@ export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => 
         try {
           session = createListSession(store, targetList.urls, targetList.source, options);
         } catch (err) {
+          setTargetList(undefined);
           onCrawlError(err instanceof Error ? err : new Error(String(err)));
           setState('prompting');
           return;
         }
+        // Used up: the list is in the database now, and the next crawl from the prompt is not this list.
+        setTargetList(undefined);
         setConsoleMessages(prev => [...prev, {
           timestamp: Date.now(), level: 'log', message: `${describeUrlList(targetList)} from ${targetList.source}`,
         } as ConsoleMessage].slice(-100));
@@ -380,6 +383,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => 
     setMenu(null);
     setSessionId(undefined);
     setTargetUrl(undefined);
+    setTargetList(undefined);
     setStats(INITIAL_STATS);
     setPageCount(0);
     setDataVersion(v => v + 1);
