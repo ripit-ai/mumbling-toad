@@ -384,7 +384,7 @@ Page issues (a title that is too long, a missing canonical, a URL with uppercase
 | Architecture | 3 | crawl depth, orphan pages, single inlink |
 | Content | 5 | exact and near duplicate content (90% similar or more), low content (under 200 words), lorem ipsum placeholder text, soft 404 (a 200 page titled or headed "not found") |
 | Social | 7 | Open Graph title, description, image or URL missing, `og:url` not the canonical, X (Twitter) card missing or of an unknown type (indexable pages only; the page detail lists the tags under **Social**) |
-| Hreflang | 4 | invalid codes (not ISO 639-1 / 3166-1 or `x-default`), missing self-reference, missing `x-default`, one code with several URLs (from `<link rel="alternate" hreflang>` and the `Link` header; internal alternates are crawled, and the page detail's Outlinks lists them as `hreflang`) |
+| Hreflang | 8 | alternates that redirect, error or are noindex or canonicalised, missing return links (each judged only when the alternate was crawled; not in list mode), invalid codes (not ISO 639-1 / 3166-1 or `x-default`), missing self-reference, missing `x-default`, one code with several URLs (from `<link rel="alternate" hreflang>` and the `Link` header; internal alternates are crawled, and the page detail's Outlinks lists them as `hreflang`) |
 
 Duplicate content compares a page's **content text**: the body text without `nav`, `footer`, scripts and styles, so a shared menu and footer don't make pages look alike. Exact duplicates share an MD5 hash of that text. Near duplicates are found with MinHash signatures of 3-word shingles (computed while crawling, so sessions crawled before this version have none). Both look only at indexable pages fetched OK.
 

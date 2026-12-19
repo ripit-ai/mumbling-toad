@@ -281,6 +281,37 @@ describe('issues analysis', () => {
         }
     });
 
+    it('flags hreflang alternates that are not OK, give no return link, are noindex or canonicalised', async () => {
+        for (const path of ['/en', '/fr', '/de', '/es', '/it', '/canon']) page(path);
+        hop('/moved', '/fr');
+        page('/gone', { statusCode: 404, fetchStatus: 'http-error' });
+        page('/noindex', { isIndexable: false, indexabilityReasons: ['noindex'] });
+        const alt = (to: string, code: string, position: number) => link(u(to), { type: 'hreflang', anchor: code, rel: 'html', position });
+        // /en lists itself, /fr (returns), /de (no return), /moved (redirect), /gone (404), /noindex, /es (canonicalised), and an uncrawled URL.
+        store.links.replaceFrom(sid, u('/en'), [
+            alt('/en', 'en', 0), alt('/fr', 'fr', 1), alt('/de', 'de', 2), alt('/moved', 'pt', 3), alt('/gone', 'nl', 4),
+            alt('/noindex', 'sv', 5), alt('/es', 'es', 6), link('https://e.com/never-crawled', { type: 'hreflang', anchor: 'da', position: 7 }),
+        ]);
+        store.links.replaceFrom(sid, u('/fr'), [alt('/fr', 'fr', 0), alt('/en', 'en', 1)]);
+        store.links.replaceFrom(sid, u('/de'), [alt('/de', 'de', 0)]);
+        store.links.replaceFrom(sid, u('/noindex'), [alt('/en', 'en', 0)]);
+        store.links.replaceFrom(sid, u('/es'), [alt('/en', 'en', 0), link(u('/canon'), { type: 'canonical' })]);
+        await run();
+        const en = issuesOf('/en');
+        expect(en['hreflang-target-not-ok']).toBe('2 alternates');
+        expect(en['hreflang-missing-return']).toBe('1 alternate');
+        expect(en['hreflang-target-noindex']).toBe('1 alternate');
+        expect(en['hreflang-target-canonicalised']).toBe('1 alternate');
+        expect(issuesOf('/fr')).not.toHaveProperty('hreflang-missing-return');
+        expect(issuesOf('/de')['hreflang-missing-return']).toBeUndefined();
+    });
+
+    it('leaves hreflang analysis out of list sessions', () => {
+        for (const id of ['hreflang-target-not-ok', 'hreflang-missing-return', 'hreflang-target-noindex', 'hreflang-target-canonicalised']) {
+            expect(LIST_MODE_SKIPPED_ISSUES.has(id)).toBe(true);
+        }
+    });
+
     it('flags orphan and single-inlink pages', async () => {
         page('/', { crawlDepth: 0 });
         page('/o');
@@ -313,7 +344,10 @@ describe('issues analysis', () => {
         const all = Object.keys({ ...issuesOf('/'), ...issuesOf('/o'), ...issuesOf('/s') });
         for (const id of LIST_MODE_SKIPPED_ISSUES) expect(all).not.toContain(id);
         expect(issuesOf('/')).toHaveProperty('links-to-broken');
-        expect([...LIST_MODE_SKIPPED_ISSUES].sort()).toEqual(['arch-orphan', 'arch-single-inlink', 'canonical-unlinked', 'sitemap-orphan']);
+        expect([...LIST_MODE_SKIPPED_ISSUES].sort()).toEqual([
+            'arch-orphan', 'arch-single-inlink', 'canonical-unlinked', 'hreflang-missing-return', 'hreflang-target-canonicalised',
+            'hreflang-target-noindex', 'hreflang-target-not-ok', 'sitemap-orphan',
+        ]);
     });
 
     it('re-runs page checks with current thresholds and keeps page rows', async () => {
