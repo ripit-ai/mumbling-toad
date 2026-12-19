@@ -371,7 +371,7 @@ Page issues (a title that is too long, a missing canonical, a URL with uppercase
 | Category | Issues | Examples |
 | --- | --- | --- |
 | Response codes | 8 | 4xx, 5xx, no response, redirect chains and loops |
-| Links | 2 | internal links to broken pages or redirects |
+| Links | 3 | internal links to broken pages or redirects; uncrawlable links (`<a>` without `href`, `javascript:` links, `onclick` navigation; the page detail shows up to 5) |
 | Sitemaps | 6 | in a sitemap but not linked, non-200 or non-indexable URLs in a sitemap, indexable pages in no sitemap, URLs in several sitemaps, sitemaps over 50,000 URLs or 50 MB (shown on the start page) |
 | Images | 6 | broken, missing or empty alt text, alt text over 100 characters, missing width/height, over 100 KB |
 | Page titles | 9 | missing, duplicate, too long or short (characters and pixels) |

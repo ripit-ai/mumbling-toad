@@ -102,6 +102,12 @@ export function buildFields(page: PageData, chain?: RedirectChain, sitemaps?: re
     { label: 'Response Time', value: `${page.responseTimeMs}ms` },
     { label: 'Content Type', value: page.contentType || '(none)' },
     { label: 'Screenshot', value: page.screenshotPath ?? '—' },
+    ...(page.uncrawlableLinks && page.uncrawlableLinks.count > 0
+      ? [
+        { label: 'Uncrawlable Links', value: String(page.uncrawlableLinks.count), color: 'yellow' as const },
+        ...page.uncrawlableLinks.samples.map((value) => ({ label: '', value })),
+      ]
+      : []),
     ...socialLines(page.social),
     ...(page.custom
       ? [
