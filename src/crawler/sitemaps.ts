@@ -112,6 +112,8 @@ export async function discoverSitemaps(input: {
   onUrls: (sitemapUrl: string, urls: string[]) => void | Promise<void>;
   signal: AbortSignal;
   limits?: Partial<SitemapLimits>;
+  /** Read these sitemaps (and the sitemaps they list) instead of looking in robots.txt and /sitemap.xml. */
+  roots?: readonly string[];
 }): Promise<{ sitemaps: number; urls: number }> {
   const limits = { ...DEFAULT_SITEMAP_LIMITS, ...input.limits };
   const { signal } = input;
@@ -120,10 +122,15 @@ export async function discoverSitemaps(input: {
   let urls = 0;
   if (signal.aborted) return { sitemaps, urls };
 
-  const robots = await input.fetch(`${origin}/robots.txt`);
-  const listed = robots.status !== null && robots.status >= 200 && robots.status < 300 ? robotsSitemaps(robots.body) : [];
+  let listed: string[];
+  if (input.roots) {
+    listed = [...input.roots];
+  } else {
+    const robots = await input.fetch(`${origin}/robots.txt`);
+    listed = robots.status !== null && robots.status >= 200 && robots.status < 300 ? robotsSitemaps(robots.body) : [];
+  }
   // Only a guess when robots.txt names none: a missing /sitemap.xml is no finding.
-  const guessed = listed.length === 0;
+  const guessed = listed.length === 0 && !input.roots;
   const queue: { url: string; parent: string | null }[] = (guessed ? [`${origin}/sitemap.xml`] : listed).map((url) => ({ url, parent: null }));
   const seen = new Set(queue.map((q) => canonicalizeUrl(q.url)));
 
