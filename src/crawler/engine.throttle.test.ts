@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
-import { createSession } from '../sessions/lifecycle.js';
+import { createListSession, createSession } from '../sessions/lifecycle.js';
 import { Store } from '../storage/store.js';
 import { tmpFile } from '../storage/test-helpers.js';
 import { startFixtureSite, type FixtureRoute, type FixtureSite } from '../test-support/fixture-site.js';
@@ -46,6 +46,33 @@ describe('CrawlEngine auto throttle', () => {
         expect(slow).toEqual(['WARNING Server is struggling (429): slowing to 2 workers, 0.5 s delay']);
         expect(final.throttle ?? null).toBeNull();
         expect(final.pagesCrawled).toBe(3);
+    }, 30_000);
+
+    it('waits out a delay longer than the request timeout instead of timing the request out', async () => {
+        site = await startFixtureSite({ '/': { body: '<html><body>home</body></html>' } });
+        store = Store.open(tmpFile());
+        let final: CrawlStats | undefined;
+        const callbacks: EngineCallbacks = {
+            onPagesWritten: vi.fn(), onStatsUpdate: vi.fn(), onCrawlComplete: (s) => { final = s; }, onCrawlError: vi.fn(), onLogMessage: vi.fn(),
+        };
+        const session = createSession(store, `${site.url}/`, { ...FAST, requestDelayMs: 1500 });
+        await new CrawlEngine(store, session.id, callbacks, { requestHandlerTimeoutSecs: 1, maxRequestRetries: 0 }).start('new');
+        expect(final!.errors).toBe(0);
+        expect(store.pages.getByUrl(session.id, `${site.url}/`)!.statusCode).toBe(200);
+    }, 30_000);
+
+    it('does not slow down for a host that never answered (a dead URL in a list)', async () => {
+        site = await startFixtureSite({ '/a': { body: '<html><body>a</body></html>' }, '/b': { body: '<html><body>b</body></html>' } });
+        store = Store.open(tmpFile());
+        const logs: string[] = [];
+        const callbacks: EngineCallbacks = {
+            onPagesWritten: vi.fn(), onStatsUpdate: vi.fn(), onCrawlComplete: vi.fn(), onCrawlError: vi.fn(),
+            onLogMessage: (level, message) => logs.push(`${level} ${message}`),
+        };
+        // Port 1 refuses connections: a host that never answers.
+        const session = createListSession(store, [`${site.url}/a`, 'http://127.0.0.1:1/gone', `${site.url}/b`], 'urls.txt', FAST);
+        await new CrawlEngine(store, session.id, callbacks, { maxRequestRetries: 1 }).start('new');
+        expect(logs.filter((l) => l.includes('Server is struggling'))).toEqual([]);
     }, 30_000);
 
     it('does nothing with auto throttle off', async () => {
