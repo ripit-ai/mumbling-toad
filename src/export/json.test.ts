@@ -75,7 +75,7 @@ describe('exportToJson', () => {
     expect(out.pages[1]!['screenshot']).toBe(screenshotFile('/d/crawls.db', 7, 'https://example.com/b').absolute);
   });
 
-  it('keeps every page field, including the new ones', () => {
+  it('keeps every page field but the binary content signature, including the new ones', () => {
     const page = makePage('https://example.com/x', {
       statusCode: null,
       fetchStatus: 'network-error',
@@ -84,7 +84,9 @@ describe('exportToJson', () => {
       crawlDepth: 3,
     });
     const [p] = exportAndParse([page]).pages;
-    expect(p).toEqual({ ...JSON.parse(JSON.stringify(page)), screenshot: null });
+    const fields: Partial<typeof page> = { ...page };
+    delete fields.contentMinhash;
+    expect(p).toEqual({ ...JSON.parse(JSON.stringify(fields)), screenshot: null });
   });
 
   it('writes an empty pages array when there are no pages', () => {
@@ -98,5 +100,14 @@ describe('exportToJson', () => {
     const out = exportAndParse(gen());
     expect(out.pages).toHaveLength(12_000);
     expect(out.pages[11_999]!['url']).toBe('https://example.com/p11999');
+  });
+});
+
+describe('exportToJson: content signature', () => {
+  it('leaves the binary MinHash signature out of each page', () => {
+    const page = { ...makePage('https://e.com/'), contentHash: 'abc', contentMinhash: new Uint8Array(256) };
+    const out = exportAndParse([page]);
+    expect(out.pages[0]).not.toHaveProperty('contentMinhash');
+    expect(out.pages[0]).toHaveProperty('contentHash', 'abc');
   });
 });

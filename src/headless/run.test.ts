@@ -73,6 +73,12 @@ describe('runHeadless', () => {
         expect(readdirSync(dir).filter((f) => f.endsWith('-compare.csv'))).toHaveLength(1);
     }, 30_000);
 
+    it('warns when the baseline is not a finished, analysed crawl', async () => {
+        const { err, job } = await setup({ '/': html('x') }, baseline);
+        await runHeadless(job({ compareWith: 'previous' }));
+        expect(err).toContain('warning: session 1 is not a finished, analysed crawl: issues it lacks count as new');
+    }, 30_000);
+
     it('exits 0 with --fail-on-new when nothing new reaches the priority', async () => {
         const { job } = await setup({ '/': html('<a href="/old">old</a>'), '/old': html('old') }, baseline);
         expect(await runHeadless(job({ compareWith: 'previous', failOnNew: 'high' }))).toBe(0);

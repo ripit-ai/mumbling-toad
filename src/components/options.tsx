@@ -65,7 +65,7 @@ function listEditorProps(field: ListField, options: CrawlOptions): Pick<React.Co
     max: MAX_RULES,
     hint: field === 'customSearch'
       ? 'Name: contains text   Name: !contains /regex/i   (counts matches in the HTML)'
-      : 'Name: text .css   html .css   attr .css @attribute   count .css   regex /re/i',
+      : 'Name: text .css   html .css   attr .css @attribute   count .css   regex /re/s',
     validate: (value, others) => {
       const parsed = parser(value);
       if (typeof parsed === 'string') return parsed;

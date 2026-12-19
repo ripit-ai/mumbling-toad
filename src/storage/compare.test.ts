@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { NewPage } from '../crawler/types.js';
 import { makeNewPage, makeSession } from '../test-support/pages.js';
-import { previousSession } from './compare.js';
+import { kindCount, previousSession } from './compare.js';
 import { Store } from './store.js';
 import { tmpFile } from './test-helpers.js';
 
@@ -76,9 +76,55 @@ describe('compare', () => {
         expect(store.compare.count(cur, base, 'new-issues')).toBe(s.newIssues);
     });
 
+    it('iterates every row of a kind in the same order as rows(), in one pass', () => {
+        put(base, '/gone');
+        put(base, '/edit', { title: 'Old title' });
+        put(cur, '/edit', { title: 'New title' });
+        put(cur, '/new', { statusCode: 404, fetchStatus: 'http-error' });
+        for (const kind of ['changes', 'added', 'removed', 'changed', 'new-issues', 'fixed-issues'] as const) {
+            expect([...store.compare.iterate(cur, base, kind)]).toEqual(store.compare.rows(cur, base, kind, 0, 1000));
+        }
+    });
+
+    it('reads a changes window from given part counts, and counts each kind from a summary', () => {
+        put(base, '/gone');
+        put(cur, '/new');
+        const s = store.compare.summary(cur, base);
+        expect(kindCount(s, 'changes')).toBe(2);
+        expect(kindCount(s, 'removed')).toBe(1);
+        expect(kindCount(s, 'new-issues')).toBe(s.newIssues);
+        // With counts saying there are no added rows, the window starts at the removed ones (nothing re-counted).
+        expect(store.compare.rows(cur, base, 'changes', 0, 10, { added: 0, removed: 1, changed: 0 }).map((r) => r.kind)).toEqual(['removed']);
+    });
+
     it('works against a baseline with no pages or issues', () => {
         put(cur, '/a');
         expect(store.compare.summary(cur, base)).toMatchObject({ added: 1, removed: 0, changed: 0, fixedIssues: 0 });
+    });
+
+    it('previousSession prefers a finished, analysed session over a later stopped or unanalysed one', () => {
+        store.sessions.update(base, { status: 'finished', analysisStatus: 'done' });
+        store.sessions.update(cur, { status: 'stopped' });
+        const latest = makeSession(store);
+        expect(previousSession(store, latest)?.id).toBe(base);
+        store.sessions.update(base, { analysisStatus: null });
+        // No complete session: the latest usable one, still.
+        expect(previousSession(store, latest)?.id).toBe(cur);
+    });
+
+    it('leaves out duplicate-content issues when the baseline has no content hashes (crawled before they existed)', () => {
+        put(base, '/a', { contentHash: null });
+        put(cur, '/a', { contentHash: 'h' });
+        put(cur, '/b', { contentHash: 'h' });
+        const urlId = (p: string) => store.urls.idOf(cur, u(p))!;
+        store.db.exec('BEGIN');
+        store.issues.insertAnalysis(cur, [
+            { urlId: urlId('/a'), issueId: 'content-exact-duplicate', detail: '2 pages' },
+            { urlId: urlId('/b'), issueId: 'content-exact-duplicate', detail: '2 pages' },
+        ]);
+        store.db.exec('COMMIT');
+        expect(store.compare.rows(cur, base, 'new-issues', 0, 50).map((r) => r.issueId)).not.toContain('content-exact-duplicate');
+        expect(store.compare.summary(cur, base).newIssues).toBe(store.compare.count(cur, base, 'new-issues'));
     });
 
     it('previousSession picks the latest earlier session with the same start URL and mode, skipping running ones', () => {

@@ -319,7 +319,7 @@ Custom rules answer questions the built-in checks don't: "which pages lack the G
 | Rule | Value per page |
 | --- | --- |
 | `GTM: contains googletagmanager.com/gtm.js` | how many times the text occurs in the page's HTML (case-insensitive) |
-| `Analytics: contains /gtag\(['"]config/i` | the same with a regex, written `/pattern/flags` (flags `i`, `m`, `s`, `u`) |
+| `Analytics: contains /gtag\(['"]config/` | the same with a regex, written `/pattern/flags` (flags `m`, `s`; case-sensitive, so write `[Gg]` for either case) |
 | `No canonical: !contains rel="canonical"` | the same count; the rule *hits* when it is 0 |
 | `Price: text .product-price` | the text of each element the CSS selector matches |
 | `Body: html main` | the inner HTML of each match |
@@ -327,7 +327,7 @@ Custom rules answer questions the built-in checks don't: "which pages lack the G
 | `Images: count img` | the number of matches |
 | `SKU: regex /"sku":"([^"]+)"/` | each regex match in the HTML (its first group when it has one) |
 
-Search runs on the HTML the page was parsed from (the rendered HTML when [rendering](#javascript-rendering)). Several matches are joined with ` | `: at most 10, at most 1,000 characters. Rules run on every HTML page; a rule that fails on a page records an empty value and logs one warning. The rules are part of the session's options, so they can't change on a resume.
+Regexes can't use backreferences or lookarounds, nor the `i` and `u` flags: without them a pattern that would backtrack forever (`(a+)+$`) falls back to a linear-time engine, so one bad rule can't stall the crawl. Search runs on the HTML the page was parsed from (the rendered HTML when [rendering](#javascript-rendering)). Several matches are joined with ` | `: at most 10, at most 1,000 characters. Rules run on every HTML page; a rule that fails on a page records an empty value and logs one warning. The rules are part of the session's options, so they can't change on a resume.
 
 Press `4` for the Custom view: the URL and one column per rule. A `contains` column shows `found (3)` or `missing`, a `!contains` column `ok` or `found (2)`. ←/→ scroll the rule columns when they don't all fit. `F` shows only the pages where one rule hits (a search's condition is true, an extraction found something). Enter opens the page, whose detail lists every value under **Custom**. `e` exports the view's rows as CSV, as does **Custom search and extraction CSV** in the `E` menu and `--export custom`. In `--config`, the rules are the `customSearch` and `customExtraction` lists of strings.
 

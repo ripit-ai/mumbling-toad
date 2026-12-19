@@ -28,7 +28,9 @@ describe('parseSearchRule', () => {
         ['N: has x', 'Use contains or !contains'],
         ['N: contains', 'Nothing to search for'],
         ['N: contains /(/', 'Invalid regex'],
-        ['N: contains /x/g', 'Flags may only be i, m, s and u'],
+        ['N: contains /x/g', 'Flags may only be m and s (write [Aa] for either case)'],
+        ['N: contains /x/i', 'Flags may only be m and s (write [Aa] for either case)'],
+        ['N: contains /x/u', 'Flags may only be m and s (write [Aa] for either case)'],
     ])('%j → %s', (line, error) => {
         expect(parseSearchRule(line)).toEqual(expect.stringContaining(error));
     });
@@ -45,10 +47,10 @@ describe('parseExtractionRule', () => {
     });
 
     it('parses a regex rule', () => {
-        const r = parseExtractionRule('SKU: regex /"sku":"([^"]+)"/i');
+        const r = parseExtractionRule('SKU: regex /"sku":"([^"]+)"/s');
         if (typeof r === 'string') throw new Error(r);
         expect(r).toMatchObject({ name: 'SKU', kind: 'regex' });
-        expect(r.regex!.flags).toBe('gi');
+        expect(r.regex!.flags).toBe('gs');
     });
 
     it.each([
@@ -80,5 +82,18 @@ describe('compileRules', () => {
 
     it('defaults to no rules', () => {
         expect(compileRules(DEFAULT_CRAWL_OPTIONS)).toEqual({ search: [], extraction: [] });
+    });
+});
+
+describe('regexes that could backtrack without limit', () => {
+    it.each(['Dup: contains /(a)\\1/', 'Named: contains /(?<x>a)\\k<x>/', 'Ahead: contains /a(?=b)/', 'Not: contains /a(?!b)/', 'Behind: contains /(?<=a)b/', 'NotBehind: contains /(?<!a)b/'])(
+        'refuses %s', (line) => {
+            expect(parseSearchRule(line)).toBe("Backreferences and lookarounds aren't supported");
+        });
+
+    it('refuses them in regex extraction too, and allows escaped look-alikes', () => {
+        expect(parseExtractionRule('X: regex /(a)\\1/')).toBe("Backreferences and lookarounds aren't supported");
+        expect(parseSearchRule('Lit: contains /\\\\1 \\(?=x\\)/')).toMatchObject({ name: 'Lit' });
+        expect(parseSearchRule('Plain: contains (?=x)')).toMatchObject({ name: 'Plain' });
     });
 });

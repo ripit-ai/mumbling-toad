@@ -6,7 +6,7 @@ import { ISSUE_BY_ID } from '../analysis/issues/registry.js';
 import { CrawlEngine, type EngineTuning } from '../crawler/engine.js';
 import type { CrawlStats } from '../crawler/types.js';
 import { exportChoice, exportCompare } from '../export/index.js';
-import { previousSession } from '../storage/compare.js';
+import { isCompleteBaseline, previousSession } from '../storage/compare.js';
 import type { HeadlessExport } from './flags.js';
 import type { Store } from '../storage/store.js';
 
@@ -106,6 +106,10 @@ export async function runHeadless(job: HeadlessJob): Promise<number> {
         const baselineId = job.compareWith === 'previous' ? (previousSession(store, sessionId)?.id ?? null) : (job.compareWith ?? null);
         if (job.compareWith === 'previous' && baselineId === null) job.stderr('No earlier session to compare with');
         if (baselineId !== null) {
+            const baselineSession = store.sessions.get(baselineId);
+            if (baselineSession && !isCompleteBaseline(baselineSession)) {
+                job.stderr(`warning: session ${baselineId} is not a finished, analysed crawl: issues it lacks count as new`);
+            }
             const s = store.compare.summary(sessionId, baselineId);
             const n = (v: number) => v.toLocaleString('en-US');
             job.stdout(`Compared with session ${baselineId}: ${n(s.added)} added · ${n(s.removed)} removed · ${n(s.changed)} changed · ` +

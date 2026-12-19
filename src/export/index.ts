@@ -178,13 +178,7 @@ export function exportCompare(store: Store, sessionId: number, baselineId: numbe
   flushedSession(store, sessionId);
   const path = `${outDir}/${exportBaseName(domain)}-compare.csv`;
   function* rows() {
-    for (const kind of ['changes', 'new-issues', 'fixed-issues'] as const) {
-      for (let offset = 0; ; offset += EXPORT_BATCH_SIZE) {
-        const batch = store.compare.rows(sessionId, baselineId, kind, offset, EXPORT_BATCH_SIZE);
-        yield* batch;
-        if (batch.length < EXPORT_BATCH_SIZE) break;
-      }
-    }
+    for (const kind of ['changes', 'new-issues', 'fixed-issues'] as const) yield* store.compare.iterate(sessionId, baselineId, kind);
   }
   writeCompareCsv(rows(), path);
   return path;

@@ -18,7 +18,10 @@ import { ImagesView } from './components/images-view.js';
 import { CustomView } from './components/custom-view.js';
 import { CompareView } from './components/compare-view.js';
 import { baselineOptions, compareHeader, COMPARE_KINDS } from './components/compare-view-model.js';
-import type { CompareKind } from './storage/compare.js';
+import { kindCount, type CompareKind } from './storage/compare.js';
+
+/** While crawling, the Compare view's whole-session comparison is re-run at most this often. */
+const COMPARE_REFRESH_INTERVAL_MS = 10_000;
 import { customColumns, customFilterFor, type CustomColumn } from './components/custom-view-model.js';
 import { IssuesView } from './components/issues-view.js';
 import { issueRows } from './components/issues-view-model.js';
@@ -667,19 +670,20 @@ export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => 
     (offset: number, limit: number) => (sessionId === undefined ? [] : store.custom.window(sessionId, offset, limit, customQuery)),
     [store, sessionId, customQuery],
   );
-  // The Compare view: the summary (header), the chosen kind's row count and its window reader.
+  // The Compare view: the summary (header and every count, one set of whole-session joins per refresh, at
+  // most every COMPARE_REFRESH_INTERVAL_MS while crawling) and the chosen kind's window reader.
+  const compareVersion = useRefreshVersion(dataVersion, state === 'crawling', COMPARE_REFRESH_INTERVAL_MS);
   const compareSummary = useMemo(
     () => (view === 'compare' && sessionId !== undefined && baselineId !== null ? store.compare.summary(sessionId, baselineId) : null),
-    [store, sessionId, baselineId, refreshVersion, view],
+    [store, sessionId, baselineId, compareVersion, view],
   );
-  const compareTotal = useMemo(
-    () => (view === 'compare' && sessionId !== undefined && baselineId !== null ? store.compare.count(sessionId, baselineId, compareKind) : 0),
-    [store, sessionId, baselineId, compareKind, refreshVersion, view],
-  );
+  const compareTotal = compareSummary ? kindCount(compareSummary, compareKind) : 0;
   const getCompareRows = useCallback(
     (offset: number, limit: number) =>
-      (sessionId === undefined || baselineId === null ? [] : store.compare.rows(sessionId, baselineId, compareKind, offset, limit)),
-    [store, sessionId, baselineId, compareKind],
+      (sessionId === undefined || baselineId === null || !compareSummary
+        ? []
+        : store.compare.rows(sessionId, baselineId, compareKind, offset, limit, compareSummary)),
+    [store, sessionId, baselineId, compareKind, compareSummary],
   );
   const baselineMenu = useMemo(
     () => (menu === 'baseline' && sessionId !== undefined ? baselineOptions(store, sessionId) : []),
@@ -1052,7 +1056,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => 
             kindLabel={COMPARE_KINDS.find((k) => k.id === compareKind)!.label}
             total={compareTotal}
             getRows={getCompareRows}
-            dataVersion={refreshVersion}
+            dataVersion={compareVersion}
             isFocused={!optionsOpen && !textInputOpen && focusedPanel === 'table'}
             width={tableWidth}
             height={tableAvailableHeight}

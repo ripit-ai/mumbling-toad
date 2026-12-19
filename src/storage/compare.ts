@@ -32,6 +32,21 @@ export interface CompareRow {
 
 type Params = Record<string, SQLInputValue>;
 
+/** The part counts a `changes` window is read from. */
+export type ChangeCounts = Pick<CompareSummary, 'added' | 'removed' | 'changed'>;
+
+/** A kind's row count, from a summary (no query). */
+export function kindCount(s: CompareSummary, kind: CompareKind): number {
+    switch (kind) {
+        case 'changes': return s.added + s.removed + s.changed;
+        case 'added': return s.added;
+        case 'removed': return s.removed;
+        case 'changed': return s.changed;
+        case 'new-issues': return s.newIssues;
+        case 'fixed-issues': return s.fixedIssues;
+    }
+}
+
 /** The current session's pages, each with its baseline row (b.* NULL when the URL is new). */
 const MATCHED = `
 FROM pages c
@@ -64,7 +79,14 @@ JOIN urls iu ON iu.session_id = i.session_id AND iu.id = i.url_id
 WHERE i.session_id = ${side} AND NOT EXISTS (
     SELECT 1 FROM urls ou JOIN page_issues oi ON oi.session_id = ou.session_id AND oi.url_id = ou.id AND oi.issue_id = i.issue_id
     WHERE ou.session_id = ${other} AND ou.url = iu.url)`;
-const NEW_ISSUES = issueDiff('$cur', '$base');
+/**
+ * Issues a baseline crawled before content signals existed (migration 8: `lorem_ipsum` NULL on every row) can't
+ * have: they are not "new" against it.
+ */
+const CONTENT_SIGNAL_ISSUES = "('content-exact-duplicate', 'content-near-duplicate', 'content-lorem-ipsum')";
+const NEW_ISSUES = `${issueDiff('$cur', '$base')}
+    AND NOT (i.issue_id IN ${CONTENT_SIGNAL_ISSUES}
+        AND NOT EXISTS (SELECT 1 FROM pages bp WHERE bp.session_id = $base AND bp.lorem_ipsum IS NOT NULL))`;
 const FIXED_ISSUES = issueDiff('$base', '$cur');
 
 const FROM: Record<Exclude<CompareKind, 'changes'>, string> = {
@@ -132,14 +154,17 @@ export class CompareRepo {
         };
     }
 
-    /** Rows `offset .. offset + limit - 1` of one kind. `changes` is the added, then removed, then changed rows. */
-    rows(cur: number, base: number, kind: CompareKind, offset: number, limit: number): CompareRow[] {
+    /**
+     * Rows `offset .. offset + limit - 1` of one kind. `changes` is the added, then removed, then changed rows,
+     * windowed by `counts` when given (a summary's), else by counting each part.
+     */
+    rows(cur: number, base: number, kind: CompareKind, offset: number, limit: number, counts?: ChangeCounts): CompareRow[] {
         if (kind === 'changes') {
             const out: CompareRow[] = [];
             let skip = offset;
             for (const part of ['added', 'removed', 'changed'] as const) {
                 if (out.length >= limit) break;
-                const n = this.count(cur, base, part);
+                const n = counts ? counts[part] : this.count(cur, base, part);
                 if (skip >= n) {
                     skip -= n;
                     continue;
@@ -149,49 +174,70 @@ export class CompareRepo {
             }
             return out;
         }
-        const page = this.params(cur, base, { $limit: limit, $offset: offset });
+        const { sql, map } = this.query(kind);
+        const rows = this.db.prepare(`${sql} LIMIT $limit OFFSET $offset`).all(this.params(cur, base, { $limit: limit, $offset: offset }));
+        return (rows as Record<string, unknown>[]).map(map);
+    }
+
+    /** Every row of one kind, streamed by one statement per part (exports: no OFFSET paging, no re-counting). */
+    *iterate(cur: number, base: number, kind: CompareKind): Generator<CompareRow> {
+        if (kind === 'changes') {
+            for (const part of ['added', 'removed', 'changed'] as const) yield* this.iterate(cur, base, part);
+            return;
+        }
+        const { sql, map } = this.query(kind);
+        for (const r of this.db.prepare(sql).iterate(this.params(cur, base))) yield map(r as Record<string, unknown>);
+    }
+
+    /** One kind's ordered SELECT (without LIMIT) and its row mapping. */
+    private query(kind: Exclude<CompareKind, 'changes'>): { sql: string; map: (r: Record<string, unknown>) => CompareRow } {
         switch (kind) {
             case 'added':
-            case 'changed': {
-                const rows = this.db.prepare(
-                    `SELECT cu.url, c.status_code AS c_status, b.status_code AS b_status, c.fetch_status AS c_fetch, b.fetch_status AS b_fetch,
+            case 'changed':
+                return {
+                    sql: `SELECT cu.url, c.status_code AS c_status, b.status_code AS b_status, c.fetch_status AS c_fetch, b.fetch_status AS b_fetch,
                         c.is_indexable AS c_indexable, b.is_indexable AS b_indexable, c.title AS c_title, b.title AS b_title,
                         c.meta_description AS c_description, b.meta_description AS b_description, c.h1 AS c_h1, b.h1 AS b_h1,
                         c.canonical AS c_canonical, b.canonical AS b_canonical, cr.url AS c_redirect, br.url AS b_redirect,
                         c.word_count AS c_words, b.word_count AS b_words
-                     ${FROM[kind]} ORDER BY c.seq LIMIT $limit OFFSET $offset`,
-                ).all(page) as Record<string, unknown>[];
-                return rows.map((r) => ({
-                    kind, url: r['url'] as string, details: kind === 'changed' ? changedDetails(r) : '', issueId: null, issueTitle: null, priority: null,
-                }));
-            }
-            case 'removed': {
-                const rows = this.db.prepare(`SELECT bu.url ${REMOVED} ORDER BY b.seq LIMIT $limit OFFSET $offset`).all(page) as { url: string }[];
-                return rows.map((r) => ({ kind: 'removed', url: r.url, details: '', issueId: null, issueTitle: null, priority: null }));
-            }
+                     ${FROM[kind]} ORDER BY c.seq`,
+                    map: (r) => ({
+                        kind, url: r['url'] as string, details: kind === 'changed' ? changedDetails(r) : '', issueId: null, issueTitle: null, priority: null,
+                    }),
+                };
+            case 'removed':
+                return {
+                    sql: `SELECT bu.url ${REMOVED} ORDER BY b.seq`,
+                    map: (r) => ({ kind: 'removed', url: r['url'] as string, details: '', issueId: null, issueTitle: null, priority: null }),
+                };
             case 'new-issues':
-            case 'fixed-issues': {
-                const rows = this.db.prepare(
-                    `SELECT iu.url, i.issue_id, i.detail ${FROM[kind]} ORDER BY iu.url, i.issue_id LIMIT $limit OFFSET $offset`,
-                ).all(page) as { url: string; issue_id: string; detail: string | null }[];
-                return rows.map((r) => issueRow(kind === 'new-issues' ? 'new-issue' : 'fixed-issue', r));
-            }
+            case 'fixed-issues':
+                return {
+                    sql: `SELECT iu.url, i.issue_id, i.detail ${FROM[kind]} ORDER BY iu.url, i.issue_id`,
+                    map: (r) => issueRow(kind === 'new-issues' ? 'new-issue' : 'fixed-issue', r as { url: string; issue_id: string; detail: string | null }),
+                };
         }
     }
 }
 
+/** A finished crawl whose analysis completed: its issue rows are the whole set, so a comparison is fair. */
+export const isCompleteBaseline = (s: SessionRecord): boolean => s.status === 'finished' && s.analysisStatus === 'done';
+
 /**
- * The session `--compare-with previous` and the `C` menu suggest: the latest one with a lower id that is not
- * running, of the same mode, with the same start URL (spider) or list source (list). Null when there is none.
+ * The session `--compare-with previous` and the `C` menu suggest: among the sessions with a lower id that are
+ * not running, of the same mode, with the same start URL (spider) or list source (list), the latest complete
+ * one (isCompleteBaseline), else the latest. Null when there is none.
  */
 export function previousSession(store: Store, id: number): SessionRecord | null {
     const current = store.sessions.get(id);
     if (!current) return null;
-    let best: SessionRecord | null = null;
+    let latest: SessionRecord | null = null;
+    let complete: SessionRecord | null = null;
     for (const s of store.sessions.list()) {
         if (s.id >= id || s.status === 'running' || s.mode !== current.mode) continue;
         if (current.mode === 'list' ? s.listSource !== current.listSource : s.startUrl !== current.startUrl) continue;
-        if (!best || s.id > best.id) best = s;
+        if (!latest || s.id > latest.id) latest = s;
+        if (isCompleteBaseline(s) && (!complete || s.id > complete.id)) complete = s;
     }
-    return best;
+    return complete ?? latest;
 }

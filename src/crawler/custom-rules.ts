@@ -45,12 +45,33 @@ function splitName(line: string): { name: string; rest: string } | string {
     return { name, rest: line.slice(colon + 1).trim() };
 }
 
+/**
+ * True when a pattern has a backreference (`\1`, `\k<name>`) or a lookaround (`(?=`, `(?!`, `(?<=`, `(?<!`):
+ * the constructs V8's linear-time fallback engine can't run, so a catastrophic pattern using them would hang the
+ * crawl (see custom-extract.ts). Escaped characters are skipped.
+ */
+function needsBacktracking(source: string): boolean {
+    for (let i = 0; i < source.length; i++) {
+        const c = source[i];
+        if (c === '\\') {
+            const next = source[i + 1] ?? '';
+            if (/[1-9k]/.test(next)) return true;
+            i++;
+        } else if (c === '(' && /^\?(?:=|!|<=|<!)/.test(source.slice(i + 1, i + 4))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /** `/source/flags` as a global RegExp, or an error; null when `text` is not written as a regex. */
 function regexLiteral(text: string): RegExp | string | null {
     const last = text.lastIndexOf('/');
     if (!text.startsWith('/') || last < 1) return null;
     const flags = text.slice(last + 1);
-    if (!/^[imsu]*$/.test(flags)) return 'Flags may only be i, m, s and u';
+    // No i or u: V8's linear-time fallback engine can't run them (see custom-extract.ts). Write [Aa] for either case.
+    if (!/^[ms]*$/.test(flags)) return 'Flags may only be m and s (write [Aa] for either case)';
+    if (needsBacktracking(text.slice(1, last))) return "Backreferences and lookarounds aren't supported";
     try {
         return new RegExp(text.slice(1, last), `g${flags}`);
     } catch (err) {
