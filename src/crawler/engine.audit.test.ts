@@ -11,7 +11,7 @@ const html = (body: string, head = '', headers: Record<string, string> = {}): Fi
     headers,
     body: `<html><head>${head}</head><body>${body}</body></html>`,
 });
-const FAST: Partial<CrawlOptions> = { requestDelayMs: 0, maxConcurrency: 2, respectRobotsTxt: false };
+const FAST: Partial<CrawlOptions> = { requestDelayMs: 0, maxConcurrency: 2, respectRobotsTxt: false, readSitemaps: false };
 
 describe('CrawlEngine audit fields', () => {
     const sites: FixtureSite[] = [];

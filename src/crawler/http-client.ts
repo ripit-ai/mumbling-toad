@@ -11,6 +11,7 @@
  * and only where `allowRedirect` agrees (the crawl scope), so robots.txt never takes the crawler off scope.
  */
 
+import { createGunzip } from 'node:zlib';
 import { ImpitHttpClient } from '@crawlee/impit-client';
 import type { BasicCrawlerOptions } from 'crawlee';
 import { resolveHttpUrl } from '../utils.js';
@@ -136,17 +137,145 @@ export class ManualRedirectHttpClient implements IHttpClient {
     private async fetchRobotsTxt(request: Request, init: RequestInit, options?: SendRequestOptions): Promise<Response> {
         const originHost = new URL(request.url).hostname;
         const allow = this.allowRedirect ?? ((url: string) => new URL(url).hostname === originHost);
-        let url = request.url;
-        for (let hop = 0; ; hop++) {
-            const response = await this.inner.sendRequest(new Request(url, { ...init, method: request.method }), options);
-            const location = response.status >= 300 && response.status < 400 ? response.headers.get('location') : null;
-            if (location === null) return response;
-            await response.body?.cancel().catch(() => {});
-            const target = resolveHttpUrl(location, url);
-            if (hop >= MAX_ROBOTS_REDIRECTS || target === null || !allow(target)) {
-                return new ResponseWithUrl('', { status: 404, statusText: 'Not Found', url });
+        const hop = await followScopedRedirects(this.inner, request.url, { ...init, method: request.method }, allow, options);
+        if (hop.refused === null) return hop.response;
+        return new ResponseWithUrl('', { status: 404, statusText: 'Not Found', url: hop.url });
+    }
+}
+
+/**
+ * Send `url`, following redirects one hop at a time: each target must be http(s) and pass `allow`, at most
+ * MAX_ROBOTS_REDIRECTS hops. `refused` is the target not followed (or the Location when it is unusable),
+ * with `response` the 3xx that named it (body cancelled); null when the last response is not a redirect.
+ */
+async function followScopedRedirects(
+    client: IHttpClient,
+    startUrl: string,
+    init: RequestInit,
+    allow: (url: string) => boolean,
+    options?: SendRequestOptions,
+): Promise<{ response: Response; url: string; refused: string | null }> {
+    let url = startUrl;
+    for (let hop = 0; ; hop++) {
+        const response = await client.sendRequest(new Request(url, init), options);
+        const location = response.status >= 300 && response.status < 400 ? response.headers.get('location') : null;
+        if (location === null) return { response, url, refused: null };
+        await response.body?.cancel().catch(() => {});
+        const target = resolveHttpUrl(location, url);
+        if (hop >= MAX_ROBOTS_REDIRECTS || target === null || !allow(target)) return { response, url, refused: target ?? location };
+        url = target;
+    }
+}
+
+/** What fetchCapped read. */
+export interface CappedFetch {
+    /** The URL of the last response (after followed redirects). */
+    finalUrl: string;
+    /** null when no response arrived. */
+    status: number | null;
+    contentType: string;
+    /** The body as text (decompressed when gzipped), at most `maxBytes` bytes of it. */
+    body: string;
+    /** Bytes of body read, decompressed. */
+    sizeBytes: number;
+    /** The body was longer than `maxBytes` (decompressed): the rest was not read. */
+    overLimit: boolean;
+    /** Why nothing usable was read (network error, redirect out of scope); null otherwise. */
+    error: string | null;
+}
+
+/** Read a byte stream into one buffer, stopping once more than `max` bytes have arrived. */
+async function readCapped(
+    stream: ReadableStream<Uint8Array> | null,
+    max: number,
+    signal?: AbortSignal,
+): Promise<{ buf: Buffer; over: boolean }> {
+    if (!stream) return { buf: Buffer.alloc(0), over: false };
+    const chunks: Buffer[] = [];
+    let size = 0;
+    const reader = stream.getReader();
+    // Cancelling the stream makes a pending read settle, whatever the client does with the signal.
+    const onAbort = () => void reader.cancel(signal?.reason).catch(() => {});
+    signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+        signal?.throwIfAborted();
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(Buffer.from(value));
+            size += value.byteLength;
+            if (size > max) {
+                await reader.cancel().catch(() => {});
+                break;
             }
-            url = target;
         }
+        signal?.throwIfAborted();
+    } finally {
+        signal?.removeEventListener('abort', onAbort);
+        reader.releaseLock();
+    }
+    const buf = Buffer.concat(chunks);
+    return size > max ? { buf: buf.subarray(0, max), over: true } : { buf, over: false };
+}
+
+/** Gunzip at most `max` bytes of output (a truncated or corrupt stream keeps what it decoded). */
+function gunzipCapped(input: Buffer, max: number): Promise<{ buf: Buffer; over: boolean }> {
+    return new Promise((resolve) => {
+        const gunzip = createGunzip();
+        const chunks: Buffer[] = [];
+        let size = 0;
+        let settled = false;
+        const finish = (over: boolean) => {
+            if (settled) return;
+            settled = true;
+            gunzip.destroy();
+            resolve({ buf: Buffer.concat(chunks).subarray(0, max), over });
+        };
+        gunzip.on('data', (chunk: Buffer) => {
+            chunks.push(chunk);
+            size += chunk.length;
+            if (size > max) finish(true);
+        });
+        gunzip.on('end', () => finish(false));
+        gunzip.on('error', () => finish(false));
+        gunzip.end(input);
+    });
+}
+
+/**
+ * Fetch a resource the crawl reads itself (an XML sitemap): redirects followed hop by hop where `allow`
+ * agrees, at most `maxBytes` of body read (decompressed when it is gzip, by its magic bytes), the request
+ * abandoned after `timeoutMs` or when `signal` aborts (body included). Never throws: failures come back in `error`.
+ */
+export async function fetchCapped(
+    client: IHttpClient,
+    url: string,
+    opts: { allow: (url: string) => boolean; userAgent?: string; maxBytes: number; timeoutMs: number; signal?: AbortSignal },
+): Promise<CappedFetch> {
+    const headers = new Headers();
+    if (opts.userAgent) {
+        headers.set('user-agent', opts.userAgent);
+        for (const hint of CLIENT_HINT_HEADERS) headers.set(hint, '');
+    }
+    const timeout = AbortSignal.timeout(opts.timeoutMs);
+    const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
+    // crawlee's clients take the signal from the send options; a RequestInit signal is overridden.
+    const init: RequestInit = { headers, redirect: 'manual' };
+    try {
+        const { response, url: finalUrl, refused } = await followScopedRedirects(client, url, init, opts.allow, { signal });
+        const contentType = response.headers.get('content-type') ?? '';
+        if (refused !== null) {
+            return { finalUrl, status: response.status, contentType, body: '', sizeBytes: 0, overLimit: false, error: `redirect out of scope: ${refused}` };
+        }
+        let { buf, over } = await readCapped(response.body, opts.maxBytes, signal);
+        if (buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b) {
+            const unzipped = await gunzipCapped(buf, opts.maxBytes);
+            buf = unzipped.buf;
+            over = over || unzipped.over;
+        }
+        return { finalUrl, status: response.status, contentType, body: buf.toString('utf8'), sizeBytes: buf.length, overLimit: over, error: null };
+    } catch (err) {
+        const error = err instanceof Error ? err.message : String(err);
+        return { finalUrl: url, status: null, contentType: '', body: '', sizeBytes: 0, overLimit: false, error };
     }
 }

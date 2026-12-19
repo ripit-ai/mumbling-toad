@@ -33,6 +33,10 @@ export function truncateCell(str: string, max: number): string {
  * can carry ESC/OSC sequences, e.g. a title with `&#27;`) and truncated to `width`.
  */
 export function formatCellText(page: PageData, colKey: string, width: number): string {
+  if (colKey === 'inSitemap') {
+    const n = page.inSitemap;
+    return truncateCell(n === 0 ? 'No' : n === 1 ? 'Yes' : `Yes (${n})`, width);
+  }
   let text = String(page[colKey as keyof PageData] ?? '');
   if (colKey === 'url') {
     try {

@@ -72,6 +72,8 @@ describe('view state', () => {
             'Full pages CSV + JSON',
             'All issues CSV',
             'Images CSV',
+            'Sitemaps CSV',
+            'XML sitemap (indexable pages)',
             'Broken links CSV',
             'Redirect chains CSV',
             'Issues summary (Markdown)',

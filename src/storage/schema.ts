@@ -191,6 +191,34 @@ CREATE INDEX page_images_session_image ON page_images (session_id, image_url_id,
 ALTER TABLE queue ADD COLUMN is_resource INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX queue_session_resource ON queue (session_id, state, order_key, id) WHERE is_resource = 1;
 `,
+    // Version 6: XML sitemaps. `sitemaps` holds each sitemap file read (an index lists other sitemaps);
+    // `sitemap_urls` which sitemap lists which URL. sessions.sitemaps_read_at marks discovery complete.
+    `
+CREATE TABLE sitemaps (
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    url_id INTEGER NOT NULL,
+    status_code INTEGER,
+    fetch_status TEXT NOT NULL,
+    error_message TEXT,
+    url_count INTEGER NOT NULL,
+    size_bytes INTEGER,
+    is_index INTEGER NOT NULL,
+    parent_url_id INTEGER,
+    over_limit INTEGER NOT NULL,
+    fetched_at INTEGER,
+    PRIMARY KEY (session_id, url_id)
+);
+
+CREATE TABLE sitemap_urls (
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    url_id INTEGER NOT NULL,
+    sitemap_url_id INTEGER NOT NULL,
+    PRIMARY KEY (session_id, url_id, sitemap_url_id)
+) WITHOUT ROWID;
+CREATE INDEX sitemap_urls_session_sitemap ON sitemap_urls (session_id, sitemap_url_id);
+
+ALTER TABLE sessions ADD COLUMN sitemaps_read_at INTEGER;
+`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

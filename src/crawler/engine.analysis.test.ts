@@ -14,7 +14,7 @@ vi.mock('../analysis/index.js', () => ({
 
 const { CrawlEngine } = await import('./engine.js');
 
-const FAST: Partial<CrawlOptions> = { requestDelayMs: 0, maxConcurrency: 1, respectRobotsTxt: false };
+const FAST: Partial<CrawlOptions> = { requestDelayMs: 0, maxConcurrency: 1, respectRobotsTxt: false, readSitemaps: false };
 
 describe('CrawlEngine analysis phase and the session lock (m1)', () => {
     let site: FixtureSite | undefined;

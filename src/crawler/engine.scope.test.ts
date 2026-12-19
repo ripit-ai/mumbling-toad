@@ -41,7 +41,7 @@ function callbacks() {
     return { cb, completed };
 }
 
-const FAST: Partial<CrawlOptions> = { requestDelayMs: 0, maxConcurrency: 2 };
+const FAST: Partial<CrawlOptions> = { requestDelayMs: 0, maxConcurrency: 2, readSitemaps: false };
 
 describe('CrawlEngine scope options (depth, robots.txt, User-Agent)', () => {
     let site: FixtureSite | undefined;

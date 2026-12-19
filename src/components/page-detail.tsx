@@ -42,7 +42,7 @@ function chainSummary(chain: RedirectChain): string {
  * The page's fields; `chain` (the redirect chain the page belongs to, if any) adds its URLs, a long chain
  * collapsed to its first and final URL.
  */
-export function buildFields(page: PageData, chain?: RedirectChain): DetailField[] {
+export function buildFields(page: PageData, chain?: RedirectChain, sitemaps?: readonly string[]): DetailField[] {
   const code = page.statusCode;
   const statusColor = code === null
     ? (page.fetchStatus === 'blocked-robots' ? 'yellow' : 'red')
@@ -77,6 +77,11 @@ export function buildFields(page: PageData, chain?: RedirectChain): DetailField[
       color: 'yellow' as const,
     })),
     { label: 'Crawl Depth', value: formatDepthCell(page) },
+    ...(sitemaps === undefined
+      ? []
+      : sitemaps.length === 0
+        ? [{ label: 'In Sitemap', value: 'No' }]
+        : sitemaps.map((value, i) => ({ label: i === 0 ? 'In Sitemap' : '', value }))),
     {
       label: 'Inlinks',
       value: page.inlinksCount === null ? '(not analyzed)' : `${page.inlinksCount} (${page.uniqueInlinksCount ?? 0} unique)`,
@@ -122,7 +127,12 @@ export const PageDetail: React.FC<PageDetailProps> = ({ page, onClose, isActive,
   const fieldHeight = fieldViewHeight(height);
   const listSection = section === 'inlinks' || section === 'outlinks' ? section : null;
   const chain = useMemo(() => getChainFor(store, sessionId, page.url), [store, sessionId, page.url]);
-  const fields = useMemo(() => buildFields(page, chain), [page, chain]);
+  // The sitemaps listing the page; no line at all when the session has none recorded.
+  const sitemaps = useMemo(
+    () => (store.sitemaps.count(sessionId) > 0 ? store.sitemaps.sitemapsOf(sessionId, page.url) : undefined),
+    [store, sessionId, page.url],
+  );
+  const fields = useMemo(() => buildFields(page, chain, sitemaps), [page, chain, sitemaps]);
   const issues = useMemo(
     () => (section === 'issues' ? issueLines(store.issues.forPage(sessionId, page.url)) : []),
     [store, sessionId, page.url, section],

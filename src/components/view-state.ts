@@ -21,13 +21,16 @@ export const QUICK_FILTERS: readonly { id: QuickFilter; label: string }[] = [
     { id: 'non-html', label: 'Non-HTML' },
 ];
 
-export type ExportChoice = 'pages' | 'issues' | 'images' | 'broken-links' | 'redirects' | 'issues-summary';
+export type ExportChoice =
+    | 'pages' | 'issues' | 'images' | 'sitemaps' | 'xml-sitemap' | 'broken-links' | 'redirects' | 'issues-summary';
 
 /** The `E` menu. */
 export const EXPORT_CHOICES: readonly { id: ExportChoice; label: string }[] = [
     { id: 'pages', label: 'Full pages CSV + JSON' },
     { id: 'issues', label: 'All issues CSV' },
     { id: 'images', label: 'Images CSV' },
+    { id: 'sitemaps', label: 'Sitemaps CSV' },
+    { id: 'xml-sitemap', label: 'XML sitemap (indexable pages)' },
     { id: 'broken-links', label: 'Broken links CSV' },
     { id: 'redirects', label: 'Redirect chains CSV' },
     { id: 'issues-summary', label: 'Issues summary (Markdown)' },

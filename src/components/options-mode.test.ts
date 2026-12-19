@@ -67,6 +67,12 @@ describe('crawl scope field', () => {
 });
 
 describe('options sections', () => {
+  it('lists the sitemap options after the patterns in Scope', () => {
+    expect(OPTIONS_SECTIONS.find((s) => s.id === 'scope')!.fields).toEqual([
+      'crawlScope', 'include', 'exclude', 'readSitemaps', 'crawlSitemapUrls',
+    ]);
+  });
+
   it('cover every field exactly once', () => {
     const all = OPTIONS_SECTIONS.flatMap((s) => s.fields);
     expect(new Set(all).size).toBe(all.length);

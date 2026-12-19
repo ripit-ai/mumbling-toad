@@ -32,7 +32,7 @@ function callbacks() {
     return { cb, written, completed, errors };
 }
 
-const FAST: Partial<CrawlOptions> = { requestDelayMs: 0, maxConcurrency: 2 };
+const FAST: Partial<CrawlOptions> = { requestDelayMs: 0, maxConcurrency: 2, readSitemaps: false };
 
 describe('CrawlEngine (SQLite-backed)', () => {
     let site: FixtureSite | undefined;

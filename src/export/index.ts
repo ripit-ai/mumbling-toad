@@ -2,7 +2,9 @@ import fs from 'fs';
 import { iterateChains } from '../analysis/redirect-chains.js';
 import { exportToCsv, CSV_COLUMNS, EXPORT_BATCH_SIZE } from './csv.js';
 import { exportToJson } from './json.js';
-import { renderIssuesMarkdown, writeBrokenLinksCsv, writeImagesCsv, writeIssuesCsv, writeRedirectsCsv } from './reports.js';
+import {
+  renderIssuesMarkdown, sitemapXml, writeBrokenLinksCsv, writeImagesCsv, writeIssuesCsv, writeRedirectsCsv, writeSitemapsCsv,
+} from './reports.js';
 import { rebuildStats } from '../storage/stats.js';
 import type { PageQuery } from '../storage/page-query.js';
 import type { Store } from '../storage/store.js';
@@ -96,6 +98,53 @@ export function exportImages(store: Store, sessionId: number, domain: string, ou
   flushedSession(store, sessionId);
   const path = `${outDir}/${exportBaseName(domain)}-images.csv`;
   writeImagesCsv(store.images.iterate(sessionId, EXPORT_BATCH_SIZE), path);
+  return path;
+}
+
+/** Every sitemap read, to `<base>-sitemaps.csv`. */
+export function exportSitemaps(store: Store, sessionId: number, domain: string, outDir: string = process.cwd()): string {
+  flushedSession(store, sessionId);
+  const path = `${outDir}/${exportBaseName(domain)}-sitemaps.csv`;
+  writeSitemapsCsv(store.sitemaps.list(sessionId), path);
+  return path;
+}
+
+/** URLs per generated sitemap file (the protocol's limit). */
+export const XML_SITEMAP_MAX_URLS = 50_000;
+
+/**
+ * An XML sitemap of the indexable 200 HTML pages, to `<base>-sitemap.xml`. Past `maxPerFile` URLs it is
+ * split into `<base>-sitemap-N.xml` files and a `<base>-sitemap-index.xml` whose locs put those files at the
+ * site's root (`origin` of `startUrl`). Returns the path of the sitemap, or of the index.
+ */
+export function exportXmlSitemap(
+  store: Store,
+  sessionId: number,
+  startUrl: string,
+  domain: string,
+  outDir: string = process.cwd(),
+  maxPerFile: number = XML_SITEMAP_MAX_URLS,
+): string {
+  flushedSession(store, sessionId);
+  const base = exportBaseName(domain);
+  const parts: string[][] = [[]];
+  for (const url of store.sitemaps.indexableUrls(sessionId, EXPORT_BATCH_SIZE)) {
+    if (parts[parts.length - 1]!.length >= maxPerFile) parts.push([]);
+    parts[parts.length - 1]!.push(url);
+  }
+  if (parts.length === 1) {
+    const path = `${outDir}/${base}-sitemap.xml`;
+    fs.writeFileSync(path, sitemapXml('urlset', parts[0]!));
+    return path;
+  }
+  const origin = new URL(startUrl).origin;
+  const names = parts.map((urls, i) => {
+    const name = `${base}-sitemap-${i + 1}.xml`;
+    fs.writeFileSync(`${outDir}/${name}`, sitemapXml('urlset', urls));
+    return name;
+  });
+  const path = `${outDir}/${base}-sitemap-index.xml`;
+  fs.writeFileSync(path, sitemapXml('sitemapindex', names.map((n) => `${origin}/${n}`)));
   return path;
 }
 

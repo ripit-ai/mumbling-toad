@@ -5,8 +5,10 @@ export interface FixtureRoute {
     status?: number;
     /** A `null` value omits the header (e.g. `'content-type': null` sends no Content-Type). */
     headers?: Record<string, string | null>;
-    body?: string;
+    body?: string | Buffer;
     delayMs?: number;
+    /** Send the headers and `body`, then keep the response open without ever ending it. */
+    neverEnd?: boolean;
 }
 
 export interface FixtureSite {
@@ -52,7 +54,8 @@ export function startFixtureSite(
                 if (value !== null) headers[name] = value;
             }
             res.writeHead(route.status ?? 200, headers);
-            res.end(route.body ?? '');
+            if (route.neverEnd) res.write(route.body ?? '');
+            else res.end(route.body ?? '');
         };
         if (route.delayMs) setTimeout(send, route.delayMs);
         else send();

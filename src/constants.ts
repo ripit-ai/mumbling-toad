@@ -66,6 +66,8 @@ export const DEFAULT_CRAWL_OPTIONS: CrawlOptions = {
   maxDepth: 10,
   respectRobotsTxt: true,
   respectMetaRobots: true,
+  readSitemaps: true,
+  crawlSitemapUrls: true,
   renderJs: false,
   blockAssets: false,
   renderWaitMs: 5000,
@@ -90,7 +92,7 @@ export interface ColumnDefinition {
   priority: number;
 }
 
-/** Table column definitions (14 columns, ordered by priority for horizontal scrolling) */
+/** Table column definitions (15 columns, ordered by priority for horizontal scrolling) */
 export const COLUMN_DEFINITIONS: ColumnDefinition[] = [
   { key: "url", label: "URL", minWidth: 35, priority: 1 },
   { key: "statusCode", label: "Status", minWidth: 8, priority: 2 },
@@ -106,4 +108,5 @@ export const COLUMN_DEFINITIONS: ColumnDefinition[] = [
   { key: "crawlDepth", label: "Depth", minWidth: 7, priority: 12 },
   { key: "inlinksCount", label: "Inlinks", minWidth: 9, priority: 13 },
   { key: "linkScore", label: "Score", minWidth: 8, priority: 14 },
+  { key: "inSitemap", label: "Sitemap", minWidth: 10, priority: 15 },
 ];

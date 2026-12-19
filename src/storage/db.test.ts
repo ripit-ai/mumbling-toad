@@ -177,10 +177,26 @@ describe('openDatabase', () => {
                   VALUES (1, 1, 'https://a.test/', 'https://a.test/', '{}', 'pending', 1)`);
         raw.close();
         const db = openDatabase(p);
-        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 5 });
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: MIGRATIONS.length });
         expect(db.prepare('SELECT is_resource FROM queue').get()).toEqual({ is_resource: 0 });
         expect(db.prepare('SELECT COUNT(*) AS n FROM images').get()).toEqual({ n: 0 });
         expect(db.prepare('SELECT COUNT(*) AS n FROM page_images').get()).toEqual({ n: 0 });
+        db.close();
+    });
+
+    it('upgrades a version 5 database to 6: sitemap tables and sessions.sitemaps_read_at', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        for (const m of MIGRATIONS.slice(0, 5)) raw.exec(m);
+        raw.exec('PRAGMA user_version = 5');
+        raw.exec(`INSERT INTO sessions (id, start_url, options_json, status, created_at, updated_at)
+                  VALUES (1, 'https://a.test/', '{}', 'stopped', 0, 0)`);
+        raw.close();
+        const db = openDatabase(p);
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 });
+        expect(db.prepare('SELECT sitemaps_read_at FROM sessions').get()).toEqual({ sitemaps_read_at: null });
+        expect(db.prepare('SELECT COUNT(*) AS n FROM sitemaps').get()).toEqual({ n: 0 });
+        expect(db.prepare('SELECT COUNT(*) AS n FROM sitemap_urls').get()).toEqual({ n: 0 });
         db.close();
     });
 

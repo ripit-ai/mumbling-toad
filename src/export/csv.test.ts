@@ -44,7 +44,7 @@ describe('CSV_COLUMNS', () => {
       'canonical', 'fetchStatus', 'crawlDepth',
       'redirectUrl', 'redirectType', 'outlinksCount',
       'inlinksCount', 'uniqueInlinksCount', 'screenshot',
-      'h1Second', 'h2', 'titleCount', 'metaDescriptionCount', 'h1Count', 'h2Count', 'linkScore', 'issues',
+      'h1Second', 'h2', 'titleCount', 'metaDescriptionCount', 'h1Count', 'h2Count', 'linkScore', 'inSitemap', 'issues',
     ]);
   });
 });

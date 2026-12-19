@@ -4,6 +4,7 @@ export type IssueCategory =
     | 'response'
     | 'links'
     | 'images'
+    | 'sitemaps'
     | 'titles'
     | 'descriptions'
     | 'headings'

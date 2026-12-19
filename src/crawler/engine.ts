@@ -24,9 +24,11 @@ import { extractImages } from './extractors/images.js';
 import { deriveIndexability } from './indexability.js';
 import { parseDirectives, parseRobotsDirectives } from './robots-directives.js';
 import { SqliteRequestManager } from './request-manager.js';
+import { DEFAULT_SITEMAP_LIMITS, discoverSitemaps } from './sitemaps.js';
+import { ImpitHttpClient } from '@crawlee/impit-client';
 import { createScope, isInternal, passesPatterns, redirectFollow, type Scope } from './scope.js';
 import {
-  ManualRedirectHttpClient, ORIGINAL_CONTENT_TYPE_HEADER, originalContentType, type IHttpClient,
+  fetchCapped, ManualRedirectHttpClient, ORIGINAL_CONTENT_TYPE_HEADER, originalContentType, type IHttpClient,
 } from './http-client.js';
 import {
   CONTEXT_CLOSE_TIMEOUT_MS,
@@ -148,6 +150,8 @@ export class CrawlEngine {
   private stats: CrawlStats = emptyStats();
   private readonly options: CrawlOptions;
   private readonly startUrl: string;
+  /** Aborted when the run ends (stop, abort, lost lock): ends sitemap discovery. */
+  private readonly discoveryAbort = new AbortController();
   /** Aborted by pause/stop: cuts short a Retry-After wait in the request handler. */
   private waitAbort = new AbortController();
   /** Headless Chromium for this run, when `renderJs` is on. */
@@ -248,6 +252,7 @@ export class CrawlEngine {
 
     if (this.options.renderJs && !(await this.launchRenderer())) return;
 
+    this.startSitemapDiscovery();
     try {
       await this.crawler!.run();
     } catch (err) {
@@ -484,6 +489,7 @@ export class CrawlEngine {
   abort(): void {
     if (!this.isRunning) return;
     this.isRunning = false;
+    this.discoveryAbort.abort();
     this.clearTimers();
     this.cancelWaits();
     if (this.pausedAt > 0) {
@@ -524,6 +530,7 @@ export class CrawlEngine {
     if (!this.isRunning) return;
     this.isRunning = false;
     this.lockLost = true;
+    this.discoveryAbort.abort();
     this.clearTimers();
     this.cancelWaits();
     this.store.buffer.stop();
@@ -564,6 +571,7 @@ export class CrawlEngine {
 
   private async teardown(outcome: 'finished' | 'stopped'): Promise<void> {
     this.isRunning = false;
+    this.discoveryAbort.abort();
 
     if (this._isPaused) {
       this.resume();
@@ -864,6 +872,62 @@ export class CrawlEngine {
       this.callbacks.onLogMessage?.('WARNING', `could not save the screenshot of ${url}: ${message}`);
       return null;
     }
+  }
+
+  /**
+   * Read the site's XML sitemaps beside the crawl (Read XML sitemaps on, and not already read for this
+   * session): each sitemap and the URLs it lists are recorded, and with Crawl sitemap URLs on (and Max Depth
+   * ≥ 1) the in-scope ones are queued as deferred requests at depth 1, behind the link frontier. The queue
+   * is held open until discovery ends, so the crawl does not finish first. Never fails the crawl.
+   */
+  private startSitemapDiscovery(): void {
+    const { store, sessionId, options } = this;
+    if (!options.readSitemaps || store.sessions.get(sessionId)?.sitemapsReadAt || !this.requestManager) return;
+    const rm = this.requestManager;
+    const release = rm.holdOpen();
+    const signal = this.discoveryAbort.signal;
+    const client = this.tuning.innerHttpClient ?? new ImpitHttpClient();
+    const timeoutMs = (this.tuning.requestHandlerTimeoutSecs ?? 30) * 1000;
+    // Sitemap files only need the scope's hosts: include/exclude patterns are for pages.
+    const hostInScope = (url: string) => isInternal(url, this.scope);
+    const live = () => this.isRunning && !signal.aborted;
+    const crawlUrls = options.crawlSitemapUrls && options.maxDepth >= 1;
+    void (async () => {
+      try {
+        const result = await discoverSitemaps({
+          startUrl: normalizeUrl(this.startUrl),
+          fetch: async (url) => {
+            while (this._isPaused && live()) await new Promise((r) => setTimeout(r, 100));
+            return fetchCapped(client, url, {
+              allow: hostInScope, userAgent: options.userAgent, maxBytes: DEFAULT_SITEMAP_LIMITS.maxBytes, timeoutMs, signal,
+            });
+          },
+          inScope: hostInScope,
+          onSitemap: (r) => {
+            if (live()) store.buffer.enqueue(() => store.sitemaps.upsert(sessionId, r));
+          },
+          onUrls: async (sitemapUrl, urls) => {
+            if (!live()) return;
+            store.buffer.enqueue(() => store.sitemaps.addUrls(sessionId, sitemapUrl, urls));
+            if (!crawlUrls) return;
+            const queued = urls.filter((u) => this.inScope(u));
+            if (queued.length === 0) return;
+            await rm.addRequestsBatched(queued.map((url) => ({
+              url, uniqueKey: canonicalizeUrl(url), crawlDepth: 1, userData: { sitemap: true },
+            })));
+          },
+          signal,
+        });
+        if (!live()) return;
+        store.buffer.enqueue(() => store.sessions.update(sessionId, { sitemapsReadAt: Date.now() }));
+        const noun = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+        this.callbacks.onLogMessage?.('INFO', `Read ${noun(result.sitemaps, 'sitemap')} (${noun(result.urls, 'URL')})`);
+      } catch (err) {
+        if (live()) this.callbacks.onLogMessage?.('WARNING', `Could not read the XML sitemaps: ${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        release();
+      }
+    })();
   }
 
   private inScope(url: string): boolean {

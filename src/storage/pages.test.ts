@@ -4,6 +4,7 @@ import { NO_AUDIT_FIELDS, type CrawlOptions, type NewPage } from '../crawler/typ
 import { openDatabase } from './db.js';
 import { buildWhere, type SortKey } from './page-query.js';
 import { ImageRepo } from './images.js';
+import { SitemapRepo } from './sitemaps.js';
 import { PageRepo } from './pages.js';
 import { SessionRepo } from './sessions.js';
 import { UrlRepo } from './urls.js';
@@ -275,6 +276,18 @@ describe('UrlRepo / PageRepo', () => {
         expect(pages.window(sid, 0, 10, { issueId: 'title-missing' }).map((p) => p.url)).toEqual(['https://e.com/a']);
     });
 
+    it('counts the sitemaps that list each page, and sorts by it', () => {
+        for (const p of ['a', 'b', 'c']) pages.upsert(sid, page(`https://e.com/${p}`));
+        const sitemaps = new SitemapRepo(db, urls);
+        sitemaps.addUrls(sid, 'https://e.com/s1.xml', ['https://e.com/b', 'https://e.com/c']);
+        sitemaps.addUrls(sid, 'https://e.com/s2.xml', ['https://e.com/c']);
+        expect(pages.window(sid, 0, 10).map((p) => p.inSitemap)).toEqual([0, 1, 2]);
+        expect(pages.getByUrl(sid, 'https://e.com/c')!.inSitemap).toBe(2);
+        expect(pages.window(sid, 0, 10, { sort: 'inSitemap', dir: 'desc' }).map((p) => p.url)).toEqual([
+            'https://e.com/c', 'https://e.com/b', 'https://e.com/a',
+        ]);
+    });
+
     it('filters by an image the pages show', () => {
         for (const p of ['a', 'b', 'c']) pages.upsert(sid, page(`https://e.com/${p}`));
         const img = (url: string) => ({ url, alt: null, hasWidth: false, hasHeight: false, position: 0 });
@@ -373,7 +386,9 @@ describe('UrlRepo / PageRepo', () => {
         expect(pages.window(sid, 20, 5)).toEqual([]);
         const plan = pages.explainWindow();
         expect(plan).toMatch(/pages_session_seq \(session_id=\? AND seq>\?\)/);
-        expect(plan).not.toMatch(/SUBQUERY/);
+        // The one subquery allowed: the Sitemap column's per-row primary-key lookup.
+        const rest = plan.replace(/CORRELATED SCALAR SUBQUERY \d+\nSEARCH su USING PRIMARY KEY \(session_id=\? AND url_id=\?\)/, '');
+        expect(rest).not.toMatch(/SUBQUERY|SCAN/);
     });
 });
 

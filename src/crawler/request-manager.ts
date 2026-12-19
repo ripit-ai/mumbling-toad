@@ -32,6 +32,17 @@ const DEFAULT_BATCH_SIZE = 1000;
  *   before they reach the queue). Once that many distinct requests have been served, only retries of
  *   requests already served in this run are served; adds are still persisted, so a later run can go on.
  */
+/**
+ * Order keys of deferred requests (URLs only a sitemap listed so far): after every normal request, so links
+ * are crawled first and a page a link reaches gets its link depth. Ids stay far below 2^50.
+ */
+export const DEFERRED_ORDER_BASE = 2 ** 50;
+
+/** A request queued from a sitemap (see DEFERRED_ORDER_BASE). */
+function isDeferred(request: { userData?: Record<string, unknown> }): boolean {
+    return request.userData?.['sitemap'] === true;
+}
+
 /** The earlier of two queue rows in (order_key, id) order; either may be missing. */
 function earliest(a: Row | undefined, b: Row | undefined): Row | undefined {
     if (!a || !b) return a ?? b;
@@ -65,11 +76,14 @@ export class SqliteRequestManager implements IRequestManager {
     private disposed = false;
     /** Set by hold(): nothing is served, and the source reads as `waiting` rather than finished. */
     private held = false;
+    /** Holds from holdOpen not yet released: while any is open, an empty queue is waiting, not finished. */
+    private openProducers = 0;
     private readonly stmts: {
         maxId: StatementSync;
         minOrder: StatementSync;
         insert: StatementSync;
         byKey: StatementSync;
+        promote: StatementSync;
         nextPending: StatementSync;
         nextExpired: StatementSync;
         nextPendingResource: StatementSync;
@@ -84,6 +98,7 @@ export class SqliteRequestManager implements IRequestManager {
         resetInProgress: StatementSync;
         purge: StatementSync;
         fetchableById: StatementSync;
+        pagesInFlight: StatementSync;
     };
 
     constructor(
@@ -101,7 +116,10 @@ export class SqliteRequestManager implements IRequestManager {
                 `INSERT OR IGNORE INTO queue (session_id, id, unique_key, url, request_json, state, order_key, is_resource)
                  VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`,
             ),
-            byKey: db.prepare('SELECT id, state FROM queue WHERE session_id = ? AND unique_key = ?'),
+            byKey: db.prepare('SELECT id, state, order_key FROM queue WHERE session_id = ? AND unique_key = ?'),
+            promote: db.prepare(
+                `UPDATE queue SET order_key = ?, request_json = ? WHERE session_id = ? AND id = ? AND state = 'pending'`,
+            ),
             // Two queries rather than one OR so both walk the (session_id, state, order_key, id) index.
             nextPending: db.prepare(
                 `SELECT id, order_key, request_json, is_resource FROM queue
@@ -149,6 +167,12 @@ export class SqliteRequestManager implements IRequestManager {
                 "UPDATE queue SET state = 'pending', locked_until = NULL WHERE session_id = ? AND state = 'in-progress'",
             ),
             purge: db.prepare('DELETE FROM queue WHERE session_id = ?'),
+            // Non-deferred page requests served and not yet handled (their links may still be coming).
+            pagesInFlight: db.prepare(
+                `SELECT id FROM queue
+                 WHERE session_id = ? AND state = 'in-progress' AND order_key < ? AND is_resource = 0 AND locked_until >= ?
+                 LIMIT ?`,
+            ),
             fetchableById: db.prepare(
                 `SELECT id, order_key, request_json, is_resource FROM queue
                  WHERE session_id = ? AND id = ?
@@ -182,6 +206,21 @@ export class SqliteRequestManager implements IRequestManager {
      */
     hold(held: boolean): void {
         this.held = held;
+    }
+
+    /**
+     * Keep the crawl open while something may still add requests (sitemap discovery): while the returned
+     * release function is uncalled, `checkReadiness` answers `waiting` instead of `finished`. Releasing twice
+     * is harmless.
+     */
+    holdOpen(): () => void {
+        this.openProducers++;
+        let open = true;
+        return () => {
+            if (!open) return;
+            open = false;
+            this.openProducers--;
+        };
     }
 
     /** EXPLAIN QUERY PLAN text of the fetch queries (one string per query), for tests. */
@@ -219,6 +258,19 @@ export class SqliteRequestManager implements IRequestManager {
      * resources (which never count against it), qualify.
      */
     private nextWithinBudget(now: number): Row | undefined {
+        const next = this.nextWithinBudgetAny(now);
+        // A sitemap-only URL waits while a page that may still add links is in flight, so the link
+        // frontier, and the depth it gives, comes first; checkReadiness then answers `waiting`.
+        if (next && Number(next['order_key']) >= DEFERRED_ORDER_BASE && this.pageInFlight(now)) return undefined;
+        return next;
+    }
+
+    private pageInFlight(now: number): boolean {
+        const rows = this.stmts.pagesInFlight.all(this.sessionId, DEFERRED_ORDER_BASE, now, this.bufferedHandled.size + 1) as Row[];
+        return rows.some((r) => !this.bufferedHandled.has(Number(r['id'])));
+    }
+
+    private nextWithinBudgetAny(now: number): Row | undefined {
         if (this.fetchedThisRun.size < this.maxFetches) return this.nextFetchable(now);
         let best = this.nextFetchable(now, true);
         for (const id of this.openThisRun) {
@@ -321,7 +373,8 @@ export class SqliteRequestManager implements IRequestManager {
         let nextId = (this.stmts.maxId.get(this.sessionId) as { n: number }).n + 1;
         for (const request of requests) {
             const id = nextId;
-            const order = forefront ? this.nextForefrontOrder() : id;
+            const deferred = isDeferred(request);
+            const order = forefront ? this.nextForefrontOrder() : deferred ? DEFERRED_ORDER_BASE + id : id;
             request.id = String(id);
             const { changes } = this.stmts.insert.run(
                 this.sessionId,
@@ -344,6 +397,12 @@ export class SqliteRequestManager implements IRequestManager {
             } else {
                 const row = this.stmts.byKey.get(this.sessionId, request.uniqueKey) as Row;
                 request.id = String(row['id']);
+                // A link reaching a URL only a sitemap queued so far: serve it in link order, at the link's depth.
+                // It joins the back of the frontier (a key past every row id), not its old discovery-time id.
+                if (!deferred && row['state'] === 'pending' && Number(row['order_key']) >= DEFERRED_ORDER_BASE) {
+                    const rowId = Number(row['id']);
+                    this.stmts.promote.run(forefront ? this.nextForefrontOrder() : nextId++, JSON.stringify(request), this.sessionId, rowId);
+                }
                 results.push({
                     uniqueKey: request.uniqueKey,
                     requestId: request.id,
@@ -514,6 +573,8 @@ export class SqliteRequestManager implements IRequestManager {
         if (this.hasFetchable()) return { status: 'ready' };
         const { t } = this.stmts.minLock.get(this.sessionId) as { t: number | null };
         if (t !== null) return { status: 'waiting', readyAt: t };
+        // No readyAt: crawlee polls until the producer adds requests or releases its hold.
+        if (this.openProducers > 0) return { status: 'waiting' };
         return { status: 'finished' };
     }
 

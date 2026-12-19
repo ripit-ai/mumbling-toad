@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NO_AUDIT_FIELDS, type FetchStatus, type NewPage } from '../crawler/types.js';
 import type { ImageInput } from '../storage/images.js';
 import type { LinkInput } from '../storage/links.js';
+import type { SitemapRecord } from '../storage/sitemaps.js';
 import { Store } from '../storage/store.js';
 import { tmpFile } from '../storage/test-helpers.js';
 import { makeNewPage, makeSession } from '../test-support/pages.js';
@@ -137,6 +138,52 @@ describe('issues analysis', () => {
         for (const path of ['/clean', '/none']) {
             expect(Object.keys(issuesOf(path)).filter((id) => id.startsWith('images-'))).toEqual([]);
         }
+    });
+
+    it('flags sitemap mismatches on the crawled pages', async () => {
+        page('/');
+        page('/linked');
+        page('/orphan');
+        page('/unlisted');
+        page('/noindex', { isIndexable: false, indexabilityReasons: ['noindex'] });
+        page('/gone', { statusCode: 404, fetchStatus: 'http-error' });
+        hop('/moved', '/linked');
+        page('/twice');
+        store.links.replaceFrom(sid, u('/'), ['/linked', '/unlisted', '/noindex', '/twice', '/moved'].map((p) => link(u(p))));
+        const sm = (url: string, over: Partial<SitemapRecord> = {}) =>
+            store.sitemaps.upsert(sid, {
+                url: u(url), statusCode: 200, fetchStatus: 'non-html', errorMessage: null, urlCount: 1, sizeBytes: 10, isIndex: false,
+                parentUrl: null, overLimit: false, fetchedAt: 1, ...over,
+            });
+        sm('/a.xml');
+        sm('/b.xml', { overLimit: true });
+        sm('/c.xml', { overLimit: true });
+        store.sitemaps.addUrls(sid, u('/a.xml'), ['/', '/linked', '/orphan', '/noindex', '/gone', '/moved', '/twice', '/not-crawled'].map(u));
+        store.sitemaps.addUrls(sid, u('/b.xml'), [u('/twice')]);
+        await run();
+        const sitemapIssues = (path: string) =>
+            Object.fromEntries(Object.entries(issuesOf(path)).filter(([id]) => id.startsWith('sitemap-')));
+        expect(sitemapIssues('/orphan')).toEqual({ 'sitemap-orphan': null });
+        expect(sitemapIssues('/unlisted')).toEqual({ 'sitemap-missing': null });
+        expect(sitemapIssues('/noindex')).toEqual({ 'sitemap-non-indexable': null });
+        expect(sitemapIssues('/gone')).toEqual({ 'sitemap-orphan': null, 'sitemap-non-200': '404' });
+        expect(sitemapIssues('/moved')).toEqual({ 'sitemap-non-200': '301' });
+        expect(sitemapIssues('/twice')).toEqual({ 'sitemap-multiple': '2 sitemaps' });
+        expect(sitemapIssues('/linked')).toEqual({});
+        // The start page is never an orphan; the site-level oversize issue is reported on it.
+        expect(sitemapIssues('/')).toEqual({ 'sitemap-too-large': '2 sitemaps' });
+    });
+
+    it('does not flag pages missing from the sitemaps when no sitemap was read', async () => {
+        page('/');
+        page('/a');
+        store.links.replaceFrom(sid, u('/'), [link(u('/a'))]);
+        store.sitemaps.upsert(sid, {
+            url: u('/sitemap.xml'), statusCode: 500, fetchStatus: 'http-error', errorMessage: null, urlCount: 0, sizeBytes: 0,
+            isIndex: false, parentUrl: null, overLimit: false, fetchedAt: 1,
+        });
+        await run();
+        expect(Object.keys(issuesOf('/a')).filter((id) => id.startsWith('sitemap-'))).toEqual([]);
     });
 
     it('flags source pages linking to broken and redirecting URLs', async () => {

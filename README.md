@@ -17,6 +17,7 @@ Built with [Crawlee](https://crawlee.dev) (`CheerioCrawler`) for crawling and [I
 - [Redirects](#redirects)
 - [Links](#links)
 - [Images](#images)
+- [XML sitemaps](#xml-sitemaps)
 - [Analysis](#analysis)
 - [Issues](#issues)
 - [Exporting results](#exporting-results)
@@ -255,6 +256,14 @@ Press `3` for the Images view: one row per image URL in the order found, with it
 
 Sessions crawled before this version keep their image URLs as non-HTML rows in the Pages view until they are crawled again.
 
+## XML sitemaps
+
+At the start of a crawl MumblingToad reads the site's XML sitemaps: the `Sitemap:` lines of the start host's robots.txt (read for this even when Respect robots.txt is off), or `/sitemap.xml` when it names none. Sitemap index files are followed, `.xml.gz` sitemaps are decompressed, and plain-text sitemaps (one URL per line) are read too. Only sitemaps on hosts inside the [crawl scope](#crawl-scope) are requested, and their redirects are followed hop by hop within it; the include/exclude patterns don't apply to the sitemap files themselves. Reading is bounded: at most 1,000 sitemap files and 1,000,000 URLs per crawl, and 50 MB or 50,000 URLs per sitemap (the rest of a larger sitemap is ignored and the sitemap flagged).
+
+With **Crawl sitemap URLs** on (the default), the in-scope URLs the sitemaps list that pass the include/exclude patterns are crawled after the pages found through links, at depth 1, and count toward Max Pages. A URL a link reaches first keeps its link depth. At Max Depth 0 they aren't crawled. The crawl doesn't finish while sitemaps are still being read, and a resumed session doesn't read them again once they were read in full. **Read XML sitemaps** off skips all of this.
+
+The comparison shows up as issues in the Sitemaps category (after the [analysis](#analysis)), as a **Sitemap** column in the Pages table (`Yes`, `Yes (n)` when several sitemaps list the page, or `No`; sortable with `S`), and in page detail, which lists the sitemaps that list the page. The **Sitemaps CSV** export lists every sitemap read, and **XML sitemap** generates one from the crawl (see [Exporting results](#exporting-results)).
+
 ## Analysis
 
 Some data needs the whole crawl: after a crawl finishes on its own (not when it is stopped or quit), MumblingToad runs an analysis phase before it reports the crawl complete:
@@ -268,12 +277,13 @@ The status bar shows the progress, and the table refreshes when it is done. Pres
 
 Each page is checked against a catalogue of SEO issues. Every issue has a **type** (`issue`: broken or harmful, `warning`: worth a look, `opportunity`: an improvement, `info`: neutral), a **priority** (high, medium, low), a description and advice on how to fix it. Press `2` for the Issues view, which lists the issues that some page has, ordered by priority and then type, with the number of URLs affected. Select one with ↑ / ↓ and press Enter to see only its pages in the Pages view. The tab line shows the drill-down; `x` clears it (Esc does not). `e` in the Issues view exports every issue as CSV.
 
-Page issues (a title that is too long, a missing canonical, a URL with uppercase characters) are found as each page is crawled and show up live. Issues that need the whole crawl (duplicate titles, links to broken pages, image issues, redirect chains, orphan pages) are found by the [analysis](#analysis), so they appear after a crawl finishes or after `a`. A page's own issues are listed in the Issues section of its page detail, and the CSV export has an `issues` column.
+Page issues (a title that is too long, a missing canonical, a URL with uppercase characters) are found as each page is crawled and show up live. Issues that need the whole crawl (duplicate titles, links to broken pages, image and sitemap issues, redirect chains, orphan pages) are found by the [analysis](#analysis), so they appear after a crawl finishes or after `a`. A page's own issues are listed in the Issues section of its page detail, and the CSV export has an `issues` column.
 
 | Category | Issues | Examples |
 | --- | --- | --- |
 | Response codes | 8 | 4xx, 5xx, no response, redirect chains and loops |
 | Links | 2 | internal links to broken pages or redirects |
+| Sitemaps | 6 | in a sitemap but not linked, non-200 or non-indexable URLs in a sitemap, indexable pages in no sitemap, URLs in several sitemaps, sitemaps over 50,000 URLs or 50 MB (shown on the start page) |
 | Images | 6 | broken, missing or empty alt text, alt text over 100 characters, missing width/height, over 100 KB |
 | Page titles | 9 | missing, duplicate, too long or short (characters and pixels) |
 | Meta descriptions | 7 | missing, duplicate, too long or short |
@@ -297,15 +307,17 @@ example-com-20261215-093012.csv
 example-com-20261215-093012.json
 example-com-20261215-093012-issues.csv
 example-com-20261215-093012-images.csv
+example-com-20261215-093012-sitemaps.csv
+example-com-20261215-093012-sitemap.xml
 example-com-20261215-093012-broken-links.csv
 example-com-20261215-093012-redirects.csv
 example-com-20261215-093012-issues.md
 ```
 
 - `e` exports the current view. In Pages that is the rows matching the search, quick filters, drill-down and sort, as `.csv` and `.json`; the status bar names the file and the row count. In Issues it is `-issues.csv`, in Images `-images.csv`.
-- `E` opens a menu of whole-session exports, ignoring the filters: **Full pages CSV + JSON** (`.csv`, `.json`), **All issues CSV** (`-issues.csv`), **Images CSV** (`-images.csv`, one row per image URL: `url`, `status`, `content_type`, `size_bytes`, `redirect_url`, `pages`, `no_alt`, `alt`), **Broken links CSV** (`-broken-links.csv`, internal links to 4xx/5xx pages with their source pages), **Redirect chains CSV** (`-redirects.csv`, from the last analysis) and **Issues summary (Markdown)** (`-issues.md`, counts by category).
+- `E` opens a menu of whole-session exports, ignoring the filters: **Full pages CSV + JSON** (`.csv`, `.json`), **All issues CSV** (`-issues.csv`), **Images CSV** (`-images.csv`, one row per image URL: `url`, `status`, `content_type`, `size_bytes`, `redirect_url`, `pages`, `no_alt`, `alt`), **Sitemaps CSV** (`-sitemaps.csv`, one row per sitemap read: `url`, `status`, `fetch_status`, `urls`, `size_bytes`, `index`, `parent`, `over_limit`, `error`), **XML sitemap (indexable pages)** (`-sitemap.xml`, the indexable 200 HTML pages; past 50,000 URLs, `-sitemap-1.xml`, `-sitemap-2.xml`, ... and a `-sitemap-index.xml` that places them at the site's root), **Broken links CSV** (`-broken-links.csv`, internal links to 4xx/5xx pages with their source pages), **Redirect chains CSV** (`-redirects.csv`, from the last analysis) and **Issues summary (Markdown)** (`-issues.md`, counts by category).
 
-- **CSV**: one row per page with `url`, `finalUrl`, `statusCode`, `title`, `isIndexable`, `indexabilityReasons` (joined with `; `), `metaDescription`, `h1`, `wordCount`, `responseTimeMs`, `contentType`, `canonical`, `fetchStatus`, `crawlDepth`, `redirectUrl`, `redirectType`, `outlinksCount`, `inlinksCount`, `uniqueInlinksCount`, `screenshot` (the absolute path of the page's [screenshot](#screenshots), empty when it has none), and the audit columns `h1Second`, `h2`, `titleCount`, `metaDescriptionCount`, `h1Count`, `h2Count`, `linkScore` and `issues` (the page's issue ids joined with `;`). The inlink columns and `linkScore` are empty until the [analysis](#analysis) has run. Cells that start with `=`, `+`, `-` or `@` are escaped so spreadsheets don't run them as formulas.
+- **CSV**: one row per page with `url`, `finalUrl`, `statusCode`, `title`, `isIndexable`, `indexabilityReasons` (joined with `; `), `metaDescription`, `h1`, `wordCount`, `responseTimeMs`, `contentType`, `canonical`, `fetchStatus`, `crawlDepth`, `redirectUrl`, `redirectType`, `outlinksCount`, `inlinksCount`, `uniqueInlinksCount`, `screenshot` (the absolute path of the page's [screenshot](#screenshots), empty when it has none), and the audit columns `h1Second`, `h2`, `titleCount`, `metaDescriptionCount`, `h1Count`, `h2Count`, `linkScore`, `inSitemap` (the number of sitemaps that list the page) and `issues` (the page's issue ids joined with `;`). The inlink columns and `linkScore` are empty until the [analysis](#analysis) has run. Cells that start with `=`, `+`, `-` or `@` are escaped so spreadsheets don't run them as formulas.
 - **JSON**: `{ session, stats, pages }`, where `session` is the session's `id`, `startUrl`, `options`, `startedAt` and `endedAt`, `stats` is the same data the sidebar shows, and `pages` has every collected field. Each page carries `screenshotPath` (relative to the database's folder) and `screenshot` (absolute), both null without a screenshot.
 
 You can export mid-crawl (the files contain the pages crawled so far) and from a session opened read-only with `v` or `--open`. Pages are read from the database in batches of 5,000 rows, so exporting a very large session doesn't load it all into memory.
@@ -323,6 +335,8 @@ The screen has four sections in a left sidebar: **Crawl**, **Scope**, **Requests
 | Max Pages | 10000 | Applied. The crawl stops after this many pages (image fetches don't count). |
 | Crawl Depth (0 = start only) | 10 | Applied. Links followed from the start URL; 0 crawls the start URL only. A redirect target counts as one level deeper. |
 | Respect robots.txt | on | Applied. Disallowed URLs are recorded as `blocked by robots.txt` rows without being requested. |
+| Read XML sitemaps | on | Applied (Scope). Read the site's sitemaps and compare them with the crawl (see [XML sitemaps](#xml-sitemaps)). |
+| Crawl sitemap URLs | on | Applied (Scope). Crawl the in-scope URLs the sitemaps list, after the linked pages. |
 | Respect meta robots | on | Applied. Links on a page whose robots meta tag or `X-Robots-Tag` says `nofollow` (or `none`), and links with `rel` `nofollow`, `sponsored` or `ugc`, are recorded but not crawled (see [How the crawler behaves](#how-the-crawler-behaves)). |
 | JavaScript rendering | off | Applied. Render HTML pages in headless Chromium (see [JavaScript rendering](#javascript-rendering)). |
 | Block images, media, fonts | off | Applied (Browser). Abort those requests in the browser. |

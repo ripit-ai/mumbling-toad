@@ -22,7 +22,8 @@ SELECT p.seq, u.url AS url, f.url AS final_url, r.url AS redirect_url,
        p.title_count, p.meta_description_count, p.h1_count, p.h1_2, p.h2_count, p.h2, p.first_heading_level,
        p.title_outside_head, p.meta_description_outside_head, p.canonical_outside_head,
        p.canonicals_json, p.canonical_header, p.directives_json, p.security_json, p.mixed_content_json,
-       p.insecure_form_count, p.unsafe_blank_count, p.protocol_relative_count, p.link_score
+       p.insecure_form_count, p.unsafe_blank_count, p.protocol_relative_count, p.link_score,
+       (SELECT COUNT(*) FROM sitemap_urls su WHERE su.session_id = p.session_id AND su.url_id = p.url_id) AS in_sitemap
 ${FROM}`;
 
 const WINDOW_SQL = `${SELECT} WHERE p.session_id = ? AND p.seq > ? ORDER BY p.seq LIMIT ?`;
@@ -91,6 +92,7 @@ function toPage(r: Row): PageData {
         unsafeBlankCount: (r['unsafe_blank_count'] as number | null) ?? null,
         protocolRelativeCount: (r['protocol_relative_count'] as number | null) ?? null,
         linkScore: (r['link_score'] as number | null) ?? null,
+        inSitemap: (r['in_sitemap'] as number | undefined) ?? 0,
     };
 }
 
@@ -340,8 +342,11 @@ export class PageRepo {
      */
     clearSessionInTransaction(sessionId: number): void {
         if (!this.db.isTransaction) throw new Error('clearSessionInTransaction needs an open transaction');
-        for (const t of ['pages', 'links', 'queue', 'redirect_chains', 'page_issues', 'images', 'page_images', 'urls']) {
-            this.db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sessionId);
-        }
+        const tables = [
+            'pages', 'links', 'queue', 'redirect_chains', 'page_issues', 'images', 'page_images', 'sitemaps', 'sitemap_urls', 'urls',
+        ];
+        for (const t of tables) this.db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sessionId);
+        // Sitemaps are read again on the next crawl.
+        this.db.prepare('UPDATE sessions SET sitemaps_read_at = NULL WHERE id = ?').run(sessionId);
     }
 }

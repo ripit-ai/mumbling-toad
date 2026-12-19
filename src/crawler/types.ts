@@ -92,6 +92,12 @@ export interface CrawlOptions {
   /** Whether to honour meta robots / X-Robots-Tag nofollow and rel=nofollow links when queueing (default: true) */
   respectMetaRobots: boolean;
 
+  /** Read the site's XML sitemaps (robots.txt Sitemap lines, else /sitemap.xml) and compare them with the crawl (default: true) */
+  readSitemaps: boolean;
+
+  /** Crawl the in-scope URLs the sitemaps list, after the linked pages (default: true) */
+  crawlSitemapUrls: boolean;
+
   /** Whether to render JavaScript (default: false) */
   renderJs: boolean;
 
@@ -258,6 +264,8 @@ export interface PageData extends AuditFields {
   screenshotPath: string | null;
   /** Written by the link analysis, never by a crawl; null until the first analysis. */
   linkScore: number | null;
+  /** Sitemaps that list the page (0: none, or no sitemap read). */
+  inSitemap: number;
 }
 
-export type NewPage = Omit<PageData, 'seq' | 'inlinksCount' | 'uniqueInlinksCount' | 'linkScore'>;
+export type NewPage = Omit<PageData, 'seq' | 'inlinksCount' | 'uniqueInlinksCount' | 'linkScore' | 'inSitemap'>;

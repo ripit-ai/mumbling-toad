@@ -294,9 +294,7 @@ describe('App exports', () => {
             await tick();
             await press('E');
             expect(stdout.lastFrame).toContain('Issues summary (Markdown)');
-            await press('\u001b[B');
-            await press('\u001b[B');
-            await press('\u001b[B'); // ↓↓↓ to Broken links CSV
+            for (let i = 0; i < 5; i++) await press('\u001b[B'); // ↓ ×5 to Broken links CSV
             await press('\r');
             const { name, lines } = exported('-broken-links.csv');
             expect(lines).toEqual(['source,target,anchor,status', 'https://e.com/p0,https://e.com/gone,Gone,404']);
