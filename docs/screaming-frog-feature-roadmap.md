@@ -89,8 +89,8 @@ Dependencies matter more than individual scores. The link graph and an issues en
 | ~~F23~~ | ~~Image checks~~ (done, except background images and rendered-size checks) | ~~Images tab~~ | 2 | M | F4 |
 | ~~F24~~ | ~~Custom search and extraction~~ (done, except XPath) | ~~Custom Search, Custom Extraction~~ | 2 | M | — |
 | ~~F25~~ | ~~Disk-backed crawl storage~~ (done) | ~~Database storage mode~~ | 2 | L | — |
-| F26 | Hreflang checks | Hreflang tab | 2 | M | F5 |
-| F27 | Structured data extraction | Structured Data tab | 2 | M | — |
+| ~~F26~~ | ~~Hreflang checks~~ (done, except hreflang in XML sitemaps) | ~~Hreflang tab~~ | 2 | M | F5 |
+| F27 | Structured data extraction (phase 1 done: JSON-LD and Microdata types, parse errors; validation left) | Structured Data tab | 2 | M | — |
 | ~~F28~~ | ~~Social meta tags~~ (done, except og:image size checks) | ~~Social tab (v25)~~ | 2 | S | — |
 | ~~F29~~ | ~~Uncrawlable links~~ (done) | ~~Find Uncrawlable Links (v24)~~ | 2 | S | F4 |
 | ~~F30~~ | ~~Auto throttle~~ (done) | ~~Auto Throttle Crawl Rate (v25)~~ | 2 | S | — |

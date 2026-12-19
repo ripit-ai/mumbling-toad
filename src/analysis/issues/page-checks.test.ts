@@ -274,3 +274,48 @@ describe('uncrawlable link check', () => {
         expect(ISSUE_BY_ID.get('links-uncrawlable')).toMatchObject({ category: 'links', type: 'warning', priority: 'medium', scope: 'page' });
     });
 });
+
+describe('hreflang page checks', () => {
+    const e = (code: string, url: string) => ({ code, url, source: 'html' as const });
+    const SELF = 'https://e.com/a';
+    it.each<Row>([
+        ['hreflang-invalid-code', { hreflang: [e('en', SELF), e('en_GB', 'https://e.com/gb'), e('eng', 'https://e.com/x')] }, 'en_GB, eng'],
+        ['hreflang-invalid-code', { hreflang: [e('en', SELF), e('x-default', SELF)] }, false],
+        ['hreflang-missing-self', { hreflang: [e('fr', 'https://e.com/fr')] }, null],
+        ['hreflang-missing-self', { hreflang: [e('en', 'https://e.com/a#x'), e('fr', 'https://e.com/fr')] }, false],
+        ['hreflang-missing-x-default', { hreflang: [e('en', SELF)] }, null],
+        ['hreflang-missing-x-default', { hreflang: [e('en', SELF), e('X-DEFAULT', SELF)] }, false],
+        ['hreflang-multiple-urls', { hreflang: [e('en', SELF), e('EN', 'https://e.com/b'), e('fr', 'https://e.com/fr'), e('fr', 'https://e.com/fr')] }, 'en'],
+        ['hreflang-missing-self', { hreflang: [] }, false],
+        ['hreflang-missing-self', { hreflang: null }, false],
+        ['hreflang-missing-self', { hreflang: [e('fr', 'https://e.com/fr')], fetchStatus: 'http-error', statusCode: 404 }, false],
+    ])('%s on %j → %j', (id, page, expected) => {
+        expect(hit(id, p(page))).toBe(expected);
+    });
+
+    it('files them under Hreflang', () => {
+        expect(ISSUE_BY_ID.get('hreflang-invalid-code')).toMatchObject({ category: 'hreflang', type: 'issue', priority: 'high', scope: 'page' });
+    });
+});
+
+describe('structured data checks', () => {
+    const sd = (o: Partial<{ types: string[]; jsonLdBlocks: number; errors: string[]; microdata: number }> = {}) =>
+        ({ structured: { types: [], jsonLdBlocks: 0, errors: [], microdata: 0, ...o } });
+    it.each<Row>([
+        ['structured-parse-error', sd({ jsonLdBlocks: 2, errors: ['block 1: Unexpected token }', 'block 2: no @type'] }), 'block 1: Unexpected token }'],
+        ['structured-parse-error', sd({ jsonLdBlocks: 1, errors: ['block 1: no @type'] }), false],
+        ['structured-parse-error', sd({ jsonLdBlocks: 1, errors: ['block 1: over 1 MB'] }), false],
+        ['structured-missing-type', sd({ jsonLdBlocks: 1, errors: ['block 1: no @type'] }), 'block 1: no @type'],
+        ['structured-none', sd(), null],
+        ['structured-none', sd({ microdata: 1, types: ['Recipe'] }), false],
+        ['structured-none', { ...sd(), isIndexable: false }, false],
+        ['structured-none', { structured: null }, false],
+        ['structured-parse-error', { ...sd({ errors: ['block 1: x'] }), fetchStatus: 'http-error', statusCode: 500 }, false],
+    ])('%s on %j → %j', (id, page, expected) => {
+        expect(hit(id, p(page))).toBe(expected);
+    });
+
+    it('files them under Structured data', () => {
+        expect(ISSUE_BY_ID.get('structured-parse-error')).toMatchObject({ category: 'structured', type: 'issue', priority: 'medium' });
+    });
+});

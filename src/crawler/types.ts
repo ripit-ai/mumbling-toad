@@ -217,6 +217,24 @@ export interface SocialTags {
   twitterImage: string;
 }
 
+/** One hreflang alternate: the code as written (trimmed), the resolved URL, and where it was declared. */
+export interface HreflangEntry {
+  code: string;
+  url: string;
+  source: 'html' | 'header';
+}
+
+/** JSON-LD and Microdata found on a page. */
+export interface StructuredData {
+  /** Unique @type / itemtype names, first seen first (at most 50). */
+  types: string[];
+  jsonLdBlocks: number;
+  /** `block N: …` per failing or typeless block (at most 5). */
+  errors: string[];
+  /** Microdata items (`[itemscope][itemtype]`). */
+  microdata: number;
+}
+
 /** Link-like elements a crawler can't follow: how many, and the first few as (cut) outer HTML. */
 export interface UncrawlableLinks {
   count: number;
@@ -249,6 +267,8 @@ export interface AuditFields {
   loremIpsum: boolean | null;
   social: SocialTags | null;
   uncrawlableLinks: UncrawlableLinks | null;
+  hreflang: HreflangEntry[] | null;
+  structured: StructuredData | null;
 }
 
 export const NO_AUDIT_FIELDS: AuditFields = {
@@ -275,6 +295,8 @@ export const NO_AUDIT_FIELDS: AuditFields = {
   loremIpsum: null,
   social: null,
   uncrawlableLinks: null,
+  hreflang: null,
+  structured: null,
 };
 
 /** A persisted crawled page (SQLite-backed). */

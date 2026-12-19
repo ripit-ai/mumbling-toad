@@ -2,6 +2,7 @@ import type { Analysis } from './index.js';
 import { architectureHits, canonicalHits, duplicateHits, imageHits, linkHits, redirectHits, sitemapHits } from './issues/cross-page.js';
 import { ISSUE_BY_ID, runPageChecks } from './issues/registry.js';
 import { exactDuplicateHits, nearDuplicateHits } from './issues/content-hits.js';
+import { hreflangHits } from './issues/hreflang-hits.js';
 import type { AnalysisHit } from './issues/types.js';
 import type { Store } from '../storage/store.js';
 import { analysisTransaction, yieldToEventLoop } from './transaction.js';
@@ -18,10 +19,12 @@ const PRODUCERS_DONE = 90;
 /** Issues that need the link graph, which a list crawl (no links followed) does not build. */
 export const LIST_MODE_SKIPPED_ISSUES: ReadonlySet<string> = new Set([
     'arch-orphan', 'arch-single-inlink', 'canonical-unlinked', 'sitemap-orphan',
+    // No alternates are queued in a list crawl, so their targets are only judged when listed themselves.
+    'hreflang-target-not-ok', 'hreflang-missing-return', 'hreflang-target-noindex', 'hreflang-target-canonicalised',
 ]);
 
 const PRODUCERS = [
-    duplicateHits, exactDuplicateHits, nearDuplicateHits, linkHits, imageHits, sitemapHits, redirectHits, canonicalHits, architectureHits,
+    duplicateHits, exactDuplicateHits, nearDuplicateHits, linkHits, imageHits, sitemapHits, redirectHits, canonicalHits, hreflangHits, architectureHits,
 ];
 
 /**

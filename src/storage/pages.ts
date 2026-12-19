@@ -1,5 +1,5 @@
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
-import type { FetchStatus, MixedContent, NewPage, PageData, RedirectType, SecurityHeaders, SocialTags, StoredDirectives, UncrawlableLinks } from '../crawler/types.js';
+import type { FetchStatus, MixedContent, NewPage, PageData, RedirectType, SecurityHeaders, HreflangEntry, SocialTags, StoredDirectives, StructuredData, UncrawlableLinks } from '../crawler/types.js';
 import { runPageChecks } from '../analysis/issues/registry.js';
 import { IssueRepo } from './issues.js';
 import { buildOrderBy, buildWhere, hasFilters, isDefaultQuery, type PageQuery } from './page-query.js';
@@ -23,7 +23,7 @@ SELECT p.seq, u.url AS url, f.url AS final_url, r.url AS redirect_url,
        p.title_outside_head, p.meta_description_outside_head, p.canonical_outside_head,
        p.canonicals_json, p.canonical_header, p.directives_json, p.security_json, p.mixed_content_json,
        p.insecure_form_count, p.unsafe_blank_count, p.protocol_relative_count, p.link_score,
-       p.content_hash, p.content_minhash, p.lorem_ipsum, p.custom_json, p.social_json, p.uncrawlable_json,
+       p.content_hash, p.content_minhash, p.lorem_ipsum, p.custom_json, p.social_json, p.uncrawlable_json, p.hreflang_json, p.structured_json,
        (SELECT COUNT(*) FROM sitemap_urls su WHERE su.session_id = p.session_id AND su.url_id = p.url_id) AS in_sitemap
 ${FROM}`;
 
@@ -98,6 +98,8 @@ function toPage(r: Row): PageData {
         custom: parseJson<Record<string, string | number>>(r['custom_json']),
         social: parseJson<SocialTags>(r['social_json']),
         uncrawlableLinks: parseJson<UncrawlableLinks>(r['uncrawlable_json']),
+        hreflang: parseJson<HreflangEntry[]>(r['hreflang_json']),
+        structured: parseJson<StructuredData>(r['structured_json']),
         linkScore: (r['link_score'] as number | null) ?? null,
         inSitemap: (r['in_sitemap'] as number | undefined) ?? 0,
     };
@@ -111,9 +113,9 @@ const UPSERT_SQL = `INSERT INTO pages (session_id, url_id, seq, final_url_id, st
         title_outside_head, meta_description_outside_head, canonical_outside_head,
         canonicals_json, canonical_header, directives_json, security_json, mixed_content_json,
         insecure_form_count, unsafe_blank_count, protocol_relative_count, content_hash, content_minhash, lorem_ipsum, custom_json,
-        social_json, uncrawlable_json)
+        social_json, uncrawlable_json, hreflang_json, structured_json)
      VALUES (?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM pages WHERE session_id = ?),
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (session_id, url_id) DO UPDATE SET
         final_url_id = excluded.final_url_id, status_code = excluded.status_code,
         fetch_status = excluded.fetch_status, error_message = excluded.error_message,
@@ -136,7 +138,8 @@ const UPSERT_SQL = `INSERT INTO pages (session_id, url_id, seq, final_url_id, st
         insecure_form_count = excluded.insecure_form_count, unsafe_blank_count = excluded.unsafe_blank_count,
         protocol_relative_count = excluded.protocol_relative_count, content_hash = excluded.content_hash,
         content_minhash = excluded.content_minhash, lorem_ipsum = excluded.lorem_ipsum, custom_json = excluded.custom_json,
-        social_json = excluded.social_json, uncrawlable_json = excluded.uncrawlable_json`;
+        social_json = excluded.social_json, uncrawlable_json = excluded.uncrawlable_json,
+        hreflang_json = excluded.hreflang_json, structured_json = excluded.structured_json`;
 
 export class PageRepo {
     /** upsertPage's statements, prepared on first use (they run in every buffered page op). */
@@ -226,6 +229,8 @@ export class PageRepo {
             jsonOrNull(page.custom),
             jsonOrNull(page.social),
             jsonOrNull(page.uncrawlableLinks),
+            jsonOrNull(page.hreflang),
+            jsonOrNull(page.structured),
         );
         this.issues.replaceForPage(sessionId, urlId, runPageChecks(page));
         if (existing) return { seq: existing.seq, inserted: false };
