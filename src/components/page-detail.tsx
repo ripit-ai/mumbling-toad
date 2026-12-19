@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
-import type { PageData } from '../crawler/types.js';
+import type { PageData, SocialTags } from '../crawler/types.js';
 import type { Store } from '../storage/store.js';
 import { formatDepthCell, formatStatusCell, truncateCell } from './table-window.js';
 import {
@@ -42,6 +42,18 @@ function chainSummary(chain: RedirectChain): string {
  * The page's fields; `chain` (the redirect chain the page belongs to, if any) adds its URLs, a long chain
  * collapsed to its first and final URL.
  */
+const SOCIAL_LABELS: readonly (readonly [keyof SocialTags, string])[] = [
+  ['ogTitle', 'og:title'], ['ogDescription', 'og:description'], ['ogImage', 'og:image'], ['ogUrl', 'og:url'], ['ogType', 'og:type'],
+  ['twitterCard', 'twitter:card'], ['twitterTitle', 'twitter:title'], ['twitterDescription', 'twitter:description'], ['twitterImage', 'twitter:image'],
+];
+
+/** The page's social tags that are set, under a Social heading; nothing for rows never checked (non-HTML, older sessions). */
+function socialLines(social: SocialTags | null): DetailField[] {
+  if (!social) return [];
+  const set = SOCIAL_LABELS.filter(([key]) => social[key] !== '').map(([key, name]) => ({ label: `  ${name}`, value: social[key] }));
+  return [{ label: 'Social', value: set.length === 0 ? '(none)' : '' }, ...set];
+}
+
 export function buildFields(page: PageData, chain?: RedirectChain, sitemaps?: readonly string[]): DetailField[] {
   const code = page.statusCode;
   const statusColor = code === null
@@ -90,6 +102,7 @@ export function buildFields(page: PageData, chain?: RedirectChain, sitemaps?: re
     { label: 'Response Time', value: `${page.responseTimeMs}ms` },
     { label: 'Content Type', value: page.contentType || '(none)' },
     { label: 'Screenshot', value: page.screenshotPath ?? '—' },
+    ...socialLines(page.social),
     ...(page.custom
       ? [
         { label: 'Custom', value: '' },

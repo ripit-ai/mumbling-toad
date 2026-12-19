@@ -198,6 +198,25 @@ export interface MixedContent {
 }
 
 /** Fields the audit checks read; null when not extracted (non-HTML rows, rows from older databases). */
+/** Open Graph and X (Twitter) Card tags; '' when a tag is absent. */
+export interface SocialTags {
+  ogTitle: string;
+  ogDescription: string;
+  ogImage: string;
+  ogUrl: string;
+  ogType: string;
+  twitterCard: string;
+  twitterTitle: string;
+  twitterDescription: string;
+  twitterImage: string;
+}
+
+/** Link-like elements a crawler can't follow: how many, and the first few as (cut) outer HTML. */
+export interface UncrawlableLinks {
+  count: number;
+  samples: string[];
+}
+
 export interface AuditFields {
   titleCount: number | null;
   metaDescriptionCount: number | null;
@@ -222,6 +241,8 @@ export interface AuditFields {
   /** MinHash signature of the content text (see crawler/minhash.ts), 256 bytes; null under 3 words. */
   contentMinhash: Uint8Array | null;
   loremIpsum: boolean | null;
+  social: SocialTags | null;
+  uncrawlableLinks: UncrawlableLinks | null;
 }
 
 export const NO_AUDIT_FIELDS: AuditFields = {
@@ -246,6 +267,8 @@ export const NO_AUDIT_FIELDS: AuditFields = {
   contentHash: null,
   contentMinhash: null,
   loremIpsum: null,
+  social: null,
+  uncrawlableLinks: null,
 };
 
 /** A persisted crawled page (SQLite-backed). */

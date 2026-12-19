@@ -9,6 +9,7 @@ import { LINK_ISSUES } from './links.js';
 import { RESPONSE_ISSUES } from './response.js';
 import { SECURITY_ISSUES } from './security.js';
 import { SITEMAP_ISSUES } from './sitemaps.js';
+import { SOCIAL_ISSUES } from './social.js';
 import { TITLE_ISSUES } from './titles.js';
 import type { CheckPage, IssueCategory, IssueDef, IssueHit, IssuePriority, IssueType } from './types.js';
 import { URL_ISSUES } from './urls.js';
@@ -30,6 +31,7 @@ export const ISSUES: readonly IssueDef[] = [
     ...SECURITY_ISSUES,
     ...ARCHITECTURE_ISSUES,
     ...CONTENT_ISSUES,
+    ...SOCIAL_ISSUES,
 ];
 
 export const ISSUE_BY_ID: ReadonlyMap<string, IssueDef> = new Map(ISSUES.map((d) => [d.id, d]));
@@ -48,6 +50,7 @@ export const CATEGORY_LABELS: Record<IssueCategory, string> = {
     security: 'Security',
     architecture: 'Architecture',
     content: 'Content',
+    social: 'Social',
 };
 
 const PAGE_ISSUES = ISSUES.filter((d) => d.scope === 'page');
