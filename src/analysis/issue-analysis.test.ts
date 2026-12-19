@@ -12,6 +12,7 @@ import { assertAnalysisScope, issuesAnalysis, LIST_MODE_SKIPPED_ISSUES, writeAna
 import { runPageChecks } from './issues/registry.js';
 import type { AnalysisHit } from './issues/types.js';
 import { redirectChains } from './redirect-chains.js';
+import { minhash, signatureToBlob } from '../crawler/minhash.js';
 
 const E = 'https://e.com';
 const u = (p: string) => `${E}${p}`;
@@ -66,6 +67,26 @@ describe('issues analysis', () => {
 
     it('has the issues id and label', () => {
         expect(issuesAnalysis).toMatchObject({ id: 'issues', label: 'Issues' });
+    });
+
+    it('flags exact and near duplicate content from stored hashes and signatures', async () => {
+        const words = Array.from({ length: 400 }, (_, i) => `w${i}`);
+        const sig = (text: string) => signatureToBlob(minhash(text)!);
+        const base = words.join(' ');
+        const near = words.map((w, i) => (i === 200 ? 'changed' : w)).join(' ');
+        page('/a', { contentHash: 'h1', contentMinhash: sig(base) });
+        page('/b', { contentHash: 'h1', contentMinhash: sig(base) });
+        page('/c', { contentHash: 'h2', contentMinhash: sig(near) });
+        page('/d', { contentHash: 'h3', contentMinhash: sig(words.map((w) => `${w}x`).join(' ')) });
+        page('/e', { contentHash: 'h1', contentMinhash: sig(base), isIndexable: false });
+        await run();
+        expect(issuesOf('/a')['content-exact-duplicate']).toBe('2 pages');
+        expect(issuesOf('/b')['content-exact-duplicate']).toBe('2 pages');
+        expect(issuesOf('/c')).not.toHaveProperty('content-exact-duplicate');
+        expect(issuesOf('/e')).not.toHaveProperty('content-exact-duplicate');
+        expect(issuesOf('/c')['content-near-duplicate']).toMatch(/^similar to 2 pages \(up to 9\d%\)$/);
+        expect(issuesOf('/a')['content-near-duplicate']).toMatch(/^similar to 2 pages/);
+        expect(issuesOf('/d')).not.toHaveProperty('content-near-duplicate');
     });
 
     it('flags duplicates among indexable OK pages only, normalized', async () => {

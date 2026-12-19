@@ -339,8 +339,11 @@ Page issues (a title that is too long, a missing canonical, a URL with uppercase
 | URLs | 9 | uppercase, underscores, parameters, spaces, too long |
 | Security | 11 | HTTP URLs, mixed content, forms on HTTP, missing security headers |
 | Architecture | 3 | crawl depth, orphan pages, single inlink |
+| Content | 5 | exact and near duplicate content (90% similar or more), low content (under 200 words), lorem ipsum placeholder text, soft 404 (a 200 page titled or headed "not found") |
 
-The full list, with ids, types and priorities, is in `src/analysis/issues/` (one file per category, collected in `registry.ts`). The thresholds (title and description lengths in characters and pixels, H1 and H2 length, URL length, alt text length, image size, crawl depth) are in `src/analysis/issues/thresholds.ts`. They are constants for now; per-issue overrides are not built yet.
+Duplicate content compares a page's **content text**: the body text without `nav`, `footer`, scripts and styles, so a shared menu and footer don't make pages look alike. Exact duplicates share an MD5 hash of that text. Near duplicates are found with MinHash signatures of 3-word shingles (computed while crawling, so sessions crawled before this version have none). Both look only at indexable pages fetched OK.
+
+The full list, with ids, types and priorities, is in `src/analysis/issues/` (one file per category, collected in `registry.ts`). The thresholds (title and description lengths in characters and pixels, H1 and H2 length, URL length, alt text length, image size, crawl depth, low content words, near duplicate similarity) are in `src/analysis/issues/thresholds.ts`. They are constants for now; per-issue overrides are not built yet.
 
 **Link score** is a 0 to 100 measure of how much internal link weight a page receives, computed by the analysis with an iterative PageRank over internal, followed hyperlinks (the top page is 100, on a log scale). It is empty until the analysis has run.
 

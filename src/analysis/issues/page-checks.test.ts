@@ -203,3 +203,22 @@ describe('old rows and analysis-scope definitions', () => {
         expect(def?.check).toBeUndefined();
     });
 });
+
+describe('content checks', () => {
+    it.each<Row>([
+        ['content-low', { wordCount: 142 }, '142 words'],
+        ['content-low', { wordCount: 200 }, false],
+        ['content-low', { wordCount: 50, isIndexable: false }, false],
+        ['content-low', { wordCount: 50, statusCode: 404, fetchStatus: 'http-error' }, false],
+        ['content-lorem-ipsum', { loremIpsum: true }, null],
+        ['content-lorem-ipsum', { loremIpsum: false }, false],
+        ['content-lorem-ipsum', { loremIpsum: null }, false],
+        ['content-soft-404', { title: 'Page not found' }, 'title: Page not found'],
+        ['content-soft-404', { title: 'Shop', h1: "Sorry, this page doesn't exist" }, "H1: Sorry, this page doesn't exist"],
+        ['content-soft-404', { title: 'Error 404' }, 'title: Error 404'],
+        ['content-soft-404', { title: 'Page not found', statusCode: 404, fetchStatus: 'http-error' }, false],
+        ['content-soft-404', { title: 'Lost and found' }, false],
+    ])('%s %j → %j', (id, o, expected) => {
+        expect(hit(id, p({ wordCount: 500, ...o }))).toBe(expected);
+    });
+});

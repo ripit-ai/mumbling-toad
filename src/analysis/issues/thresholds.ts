@@ -15,6 +15,8 @@ export const THRESHOLDS = {
     imageAltMaxChars: 100,
     imageMaxBytes: 100 * 1024,
     maxCrawlDepth: 5,
+    lowContentWords: 200,
+    nearDuplicateSimilarity: 0.9,
     linkScoreDamping: 0.85,
     linkScoreIterations: 20,
 } as const;
