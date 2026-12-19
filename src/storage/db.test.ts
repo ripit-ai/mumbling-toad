@@ -215,6 +215,17 @@ describe('openDatabase', () => {
         db.close();
     });
 
+    it('upgrades a version 10 database to 11: hreflang entries and structured data on pages', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        for (const m of MIGRATIONS.slice(0, 10)) raw.exec(m);
+        raw.exec('PRAGMA user_version = 10');
+        raw.close();
+        const db = openDatabase(p);
+        expect(db.prepare('PRAGMA table_info(pages)').all().map((r) => r['name'])).toEqual(expect.arrayContaining(['hreflang_json', 'structured_json']));
+        db.close();
+    });
+
     it('upgrades a version 4 database to 5: image tables, and existing queue rows are not resources', () => {
         const p = tmpFile();
         const raw = new DatabaseSync(p);

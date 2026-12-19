@@ -6,6 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import * as cheerio from 'cheerio';
 import { runExtractors, getContentType } from './index.js';
+import { validHreflangCode } from './hreflang.js';
 import { deriveIndexability } from '../indexability.js';
 
 const fakeResponse = (status: number, headers: Record<string, string | string[]> = {}): Response =>
@@ -457,5 +458,41 @@ describe('uncrawlable links extractor', () => {
     expect(u!.count).toBe(8);
     expect(u!.samples).toHaveLength(5);
     expect(u!.samples.every((s) => s.length === 200)).toBe(true);
+  });
+});
+
+describe('hreflang extractor', () => {
+  it('reads HTML alternates and Link header entries, resolved, with codes trimmed', () => {
+    const f = analyze(
+      '<html><head><link rel="alternate" hreflang=" en-GB " href="/en/"><link rel="alternate" hreflang="x-default" href="https://example.com/">' +
+      '<link rel="alternate" href="/no-lang"><link rel="alternate stylesheet" hreflang="de" href="/de/"></head><body></body></html>',
+      { url: 'https://example.com/page', headers: { link: '<https://example.com/fr/>; rel="alternate"; hreflang="fr", <https://example.com/c>; rel=canonical' } },
+    ).fields;
+    expect(f.hreflang).toEqual([
+      { code: 'en-GB', url: 'https://example.com/en/', source: 'html' },
+      { code: 'x-default', url: 'https://example.com/', source: 'html' },
+      { code: 'de', url: 'https://example.com/de/', source: 'html' },
+      { code: 'fr', url: 'https://example.com/fr/', source: 'header' },
+    ]);
+  });
+
+  it('drops non-http targets and keeps at most 500 entries', () => {
+    const many = Array.from({ length: 520 }, (_, i) => `<link rel="alternate" hreflang="en" href="/p${i}">`).join('');
+    const f = analyze(`<html><head><link rel="alternate" hreflang="fr" href="mailto:x@y.z">${many}</head></html>`).fields;
+    expect(f.hreflang).toHaveLength(500);
+    expect(f.hreflang![0]!.url).toBe('https://example.com/p0');
+  });
+
+  it('gives an empty list for a page without alternates', () => {
+    expect(analyze('<html><head></head><body></body></html>').fields.hreflang).toEqual([]);
+  });
+});
+
+describe('validHreflangCode', () => {
+  it.each([
+    ['en', true], ['EN-gb', true], ['x-default', true], ['X-Default', true], ['zh-Hant', true], ['zh-Hant-TW', true],
+    ['pt-BR', true], ['en_GB', false], ['eng', false], ['en-UK', false], ['xx', false], ['en-GBR', false], ['', false], ['zh-Han', false],
+  ])('%s → %s', (code, valid) => {
+    expect(validHreflangCode(code)).toBe(valid);
   });
 });

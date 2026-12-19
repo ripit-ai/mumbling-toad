@@ -247,6 +247,11 @@ ALTER TABLE pages ADD COLUMN custom_json TEXT;
 ALTER TABLE pages ADD COLUMN social_json TEXT;
 ALTER TABLE pages ADD COLUMN uncrawlable_json TEXT;
 `,
+    // Version 11: hreflang alternates (also stored as links of type hreflang) and structured data.
+    `
+ALTER TABLE pages ADD COLUMN hreflang_json TEXT;
+ALTER TABLE pages ADD COLUMN structured_json TEXT;
+`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
