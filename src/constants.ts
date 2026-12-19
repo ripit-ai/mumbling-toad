@@ -67,6 +67,7 @@ export const DEFAULT_CRAWL_OPTIONS: CrawlOptions = {
   respectRobotsTxt: true,
   respectMetaRobots: true,
   readSitemaps: true,
+  autoThrottle: true,
   crawlSitemapUrls: true,
   renderJs: false,
   blockAssets: false,

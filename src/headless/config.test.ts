@@ -25,6 +25,7 @@ describe('parseConfig', () => {
         ['{"maxConcurrency": 51}', /"maxConcurrency" must be between 1 and 50/],
         ['{"renderWaitMs": 70000}', /"renderWaitMs" must be between 0 and 60000/],
         ['{"respectRobotsTxt": "yes"}', /"respectRobotsTxt" must be true or false/],
+        ['{"autoThrottle": 1}', /"autoThrottle" must be true or false/],
         ['{"crawlScope": "everything"}', /"crawlScope" must be one of subdomain, domain/],
         ['{"include": "/blog/"}', /"include" must be a list of strings/],
         ['{"exclude": ["("]}', /"exclude" pattern "\(":/],

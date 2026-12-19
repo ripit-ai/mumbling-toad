@@ -51,6 +51,9 @@ export interface CrawlStats {
 
   /** Total time spent paused in milliseconds (used to freeze elapsed/pages-per-second while paused) */
   pausedDurationMs: number;
+
+  /** While auto throttle has slowed the crawl: its current pace. Null or absent otherwise. */
+  throttle?: { concurrency: number; delayMs: number } | null;
 }
 
 /** Screenshot capture mode for rendered pages. */
@@ -100,6 +103,9 @@ export interface CrawlOptions {
 
   /** Whether to render JavaScript (default: false) */
   renderJs: boolean;
+
+  /** Slow down when the server answers 429/503 or stops answering, and speed back up after (default: true). */
+  autoThrottle: boolean;
 
   /** Block images, fonts and media in the browser (default: false) */
   blockAssets: boolean;
