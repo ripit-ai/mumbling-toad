@@ -23,6 +23,8 @@ function rec(id: number, over: Partial<SessionRecord> = {}): SessionRecord {
         analysisStatus: null,
         analysisCompletedAt: null,
         sitemapsReadAt: null,
+        mode: 'spider',
+        listSource: null,
         ...over,
     };
 }

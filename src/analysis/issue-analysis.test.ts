@@ -8,10 +8,11 @@ import { tmpFile } from '../storage/test-helpers.js';
 import { makeNewPage, makeSession } from '../test-support/pages.js';
 import type { AnalysisContext } from './index.js';
 import { inlinkCounts } from './inlink-counts.js';
-import { assertAnalysisScope, issuesAnalysis, writeAnalysisHits } from './issue-analysis.js';
+import { assertAnalysisScope, issuesAnalysis, LIST_MODE_SKIPPED_ISSUES, writeAnalysisHits } from './issue-analysis.js';
 import { runPageChecks } from './issues/registry.js';
 import type { AnalysisHit } from './issues/types.js';
 import { redirectChains } from './redirect-chains.js';
+import { minhash, signatureToBlob } from '../crawler/minhash.js';
 
 const E = 'https://e.com';
 const u = (p: string) => `${E}${p}`;
@@ -66,6 +67,26 @@ describe('issues analysis', () => {
 
     it('has the issues id and label', () => {
         expect(issuesAnalysis).toMatchObject({ id: 'issues', label: 'Issues' });
+    });
+
+    it('flags exact and near duplicate content from stored hashes and signatures', async () => {
+        const words = Array.from({ length: 400 }, (_, i) => `w${i}`);
+        const sig = (text: string) => signatureToBlob(minhash(text)!);
+        const base = words.join(' ');
+        const near = words.map((w, i) => (i === 200 ? 'changed' : w)).join(' ');
+        page('/a', { contentHash: 'h1', contentMinhash: sig(base) });
+        page('/b', { contentHash: 'h1', contentMinhash: sig(base) });
+        page('/c', { contentHash: 'h2', contentMinhash: sig(near) });
+        page('/d', { contentHash: 'h3', contentMinhash: sig(words.map((w) => `${w}x`).join(' ')) });
+        page('/e', { contentHash: 'h1', contentMinhash: sig(base), isIndexable: false });
+        await run();
+        expect(issuesOf('/a')['content-exact-duplicate']).toBe('2 pages');
+        expect(issuesOf('/b')['content-exact-duplicate']).toBe('2 pages');
+        expect(issuesOf('/c')).not.toHaveProperty('content-exact-duplicate');
+        expect(issuesOf('/e')).not.toHaveProperty('content-exact-duplicate');
+        expect(issuesOf('/c')['content-near-duplicate']).toMatch(/^similar to 2 pages \(up to 9\d%\)$/);
+        expect(issuesOf('/a')['content-near-duplicate']).toMatch(/^similar to 2 pages/);
+        expect(issuesOf('/d')).not.toHaveProperty('content-near-duplicate');
     });
 
     it('flags duplicates among indexable OK pages only, normalized', async () => {
@@ -279,6 +300,20 @@ describe('issues analysis', () => {
         expect(issuesOf('/s')).not.toHaveProperty('arch-orphan');
         expect(issuesOf('/m')).not.toHaveProperty('arch-single-inlink');
         expect(issuesOf('/m')).not.toHaveProperty('arch-orphan');
+    });
+
+    it('skips link-graph issues on a list session, keeping the others', async () => {
+        page('/', { crawlDepth: 0 });
+        page('/o');
+        page('/s');
+        page('/gone', { statusCode: 404, fetchStatus: 'http-error' });
+        store.links.replaceFrom(sid, u('/'), [link(u('/s')), link(u('/gone'), { position: 1 })]);
+        store.sessions.update(sid, { mode: 'list' });
+        await run();
+        const all = Object.keys({ ...issuesOf('/'), ...issuesOf('/o'), ...issuesOf('/s') });
+        for (const id of LIST_MODE_SKIPPED_ISSUES) expect(all).not.toContain(id);
+        expect(issuesOf('/')).toHaveProperty('links-to-broken');
+        expect([...LIST_MODE_SKIPPED_ISSUES].sort()).toEqual(['arch-orphan', 'arch-single-inlink', 'canonical-unlinked', 'sitemap-orphan']);
     });
 
     it('re-runs page checks with current thresholds and keeps page rows', async () => {

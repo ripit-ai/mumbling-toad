@@ -9,12 +9,12 @@
  * `store.sessions.releaseLock(id)` (a lock left by an exited process is reconciled as stale anyway).
  */
 import { SqliteRequestManager } from '../crawler/request-manager.js';
+import { seedBatches } from '../crawler/seeds.js';
 import type { CrawlOptions } from '../crawler/types.js';
 import { APP_VERSION } from '../constants.js';
 import { removeSessionScreenshots } from '../storage/paths.js';
 import type { SessionRecord } from '../storage/sessions.js';
 import type { Store } from '../storage/store.js';
-import { canonicalizeUrl, normalizeUrl } from '../utils.js';
 
 /** crawlee version recorded on new sessions. */
 export const CRAWLEE_VERSION = '4.0.0';
@@ -49,6 +49,29 @@ function requireSession(store: Store, id: number): SessionRecord {
 /** Create a new `running` session. Called when a crawl starts, not when the app opens. */
 export function createSession(store: Store, startUrl: string, options: CrawlOptions): SessionRecord {
     return store.sessions.create({ startUrl, options, appVersion: APP_VERSION, crawleeVersion: CRAWLEE_VERSION });
+}
+
+/** URLs written per statement batch when a list session is created. */
+const LIST_WRITE_BATCH = 5_000;
+
+/**
+ * Create a new `running` list-mode session: its start URL is the list's first URL, and the list is stored
+ * (in one transaction) so a restart crawls the same URLs. Throws on an empty list.
+ */
+export function createListSession(store: Store, urls: readonly string[], source: string, options: CrawlOptions): SessionRecord {
+    if (urls.length === 0) throw new Error(`The list ${source} has no URLs to crawl`);
+    const { db } = store;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+        const session = createSession(store, urls[0]!, options);
+        store.sessions.update(session.id, { mode: 'list', listSource: source });
+        for (let i = 0; i < urls.length; i += LIST_WRITE_BATCH) store.lists.add(session.id, urls.slice(i, i + LIST_WRITE_BATCH), i);
+        db.exec('COMMIT');
+        return store.sessions.get(session.id)!;
+    } catch (err) {
+        if (db.isTransaction) db.exec('ROLLBACK');
+        throw err;
+    }
 }
 
 /**
@@ -112,10 +135,7 @@ export function prepareRestart(
         try {
             store.pages.clearSessionInTransaction(id);
             // Seeded as CrawlEngine.start('new') seeds it: the restart runs in 'resume' mode.
-            const url = normalizeUrl(session.startUrl);
-            rm.addRequestsInTransaction([
-                { url, uniqueKey: canonicalizeUrl(url), crawlDepth: 0, userData: { startChain: true } },
-            ]);
+            for (const batch of seedBatches(store, session)) rm.addRequestsInTransaction(batch);
             store.sessions.update(id, {
                 options: applyOverrides(session.options, overrides),
                 status: 'running',

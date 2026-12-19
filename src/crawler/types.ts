@@ -133,6 +133,12 @@ export interface CrawlOptions {
    * 'domain': every host under the start host's registered domain (the start host alone when it has none).
    */
   crawlScope: CrawlScope;
+
+  /** Custom search rules, one line each (see crawler/custom-rules.ts); at most 20 */
+  customSearch: string[];
+
+  /** Custom extraction rules, one line each (see crawler/custom-rules.ts); at most 20 */
+  customExtraction: string[];
 }
 
 /** The crawl boundary: see CrawlOptions.crawlScope. */
@@ -211,6 +217,11 @@ export interface AuditFields {
   insecureFormCount: number | null;
   unsafeBlankCount: number | null;
   protocolRelativeCount: number | null;
+  /** MD5 of the page's content text (body without nav, footer and non-text elements); null when empty. */
+  contentHash: string | null;
+  /** MinHash signature of the content text (see crawler/minhash.ts), 256 bytes; null under 3 words. */
+  contentMinhash: Uint8Array | null;
+  loremIpsum: boolean | null;
 }
 
 export const NO_AUDIT_FIELDS: AuditFields = {
@@ -232,6 +243,9 @@ export const NO_AUDIT_FIELDS: AuditFields = {
   insecureFormCount: null,
   unsafeBlankCount: null,
   protocolRelativeCount: null,
+  contentHash: null,
+  contentMinhash: null,
+  loremIpsum: null,
 };
 
 /** A persisted crawled page (SQLite-backed). */
@@ -266,6 +280,8 @@ export interface PageData extends AuditFields {
   linkScore: number | null;
   /** Sitemaps that list the page (0: none, or no sitemap read). */
   inSitemap: number;
+  /** Custom search counts and extraction values by rule name; null without rules or for non-HTML rows. */
+  custom: Record<string, string | number> | null;
 }
 
 export type NewPage = Omit<PageData, 'seq' | 'inlinksCount' | 'uniqueInlinksCount' | 'linkScore' | 'inSitemap'>;

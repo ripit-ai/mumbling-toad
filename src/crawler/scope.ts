@@ -68,10 +68,13 @@ export function createScope(
   options: CrawlOptions,
   scopeHost: string | null,
   warn?: (message: string) => void,
+  /** More internal hosts (a list crawl's listed hosts). */
+  extraHosts: Iterable<string> = [],
 ): Scope {
   const startHost = normalizeHost(new URL(startUrl).hostname);
   const hosts = new Set<string>();
   if (scopeHost) hosts.add(normalizeHost(scopeHost));
+  for (const h of extraHosts) hosts.add(normalizeHost(h));
   return {
     mode: options.crawlScope === 'domain' ? 'domain' : 'subdomain',
     startHost,

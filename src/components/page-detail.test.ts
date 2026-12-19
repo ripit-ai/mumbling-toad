@@ -24,3 +24,20 @@ describe('sitemap membership in the page views', () => {
     expect(formatCellText(makePage('https://e.com/a', { inSitemap: 3 }), 'inSitemap', 10)).toBe('Yes (3)');
   });
 });
+
+describe('custom values in the page detail', () => {
+    it('lists each custom value after the fields, under a Custom heading', () => {
+        const fields = buildFields(makePage('https://e.com/', { custom: { GTM: 1, Price: '$9', Empty: '' } }));
+        const at = fields.findIndex((f) => f.label === 'Custom');
+        expect(at).toBeGreaterThan(0);
+        expect(fields.slice(at + 1)).toEqual([
+            { label: '  GTM', value: '1' },
+            { label: '  Price', value: '$9' },
+            { label: '  Empty', value: '(none)' },
+        ]);
+    });
+
+    it('has no Custom heading without custom values', () => {
+        expect(buildFields(makePage('https://e.com/')).some((f) => f.label === 'Custom')).toBe(false);
+    });
+});

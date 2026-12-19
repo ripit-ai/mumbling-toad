@@ -19,6 +19,8 @@ import {
   type RedirectType,
 } from './types.js';
 import { runExtractors } from './extractors/index.js';
+import { compileRules, type CompiledRules } from './custom-rules.js';
+import { runCustomRules } from './custom-extract.js';
 import { extractLinks } from './extractors/links.js';
 import { extractImages } from './extractors/images.js';
 import { deriveIndexability } from './indexability.js';
@@ -27,6 +29,7 @@ import { SqliteRequestManager } from './request-manager.js';
 import { DEFAULT_SITEMAP_LIMITS, discoverSitemaps } from './sitemaps.js';
 import { ImpitHttpClient } from '@crawlee/impit-client';
 import { createScope, isInternal, passesPatterns, redirectFollow, type Scope } from './scope.js';
+import { listHosts, seedBatches } from './seeds.js';
 import {
   fetchCapped, ManualRedirectHttpClient, ORIGINAL_CONTENT_TYPE_HEADER, originalContentType, type IHttpClient,
 } from './http-client.js';
@@ -149,6 +152,10 @@ export class CrawlEngine {
   private readonly blockedThisRun = new Set<string>();
   private stats: CrawlStats = emptyStats();
   private readonly options: CrawlOptions;
+  /** The session's custom search and extraction rules; null when it has none. */
+  private readonly customRules: CompiledRules | null;
+  /** Rules that failed on some page, warned about once each. */
+  private readonly failedRules = new Set<string>();
   private readonly startUrl: string;
   /** Aborted when the run ends (stop, abort, lost lock): ends sitemap discovery. */
   private readonly discoveryAbort = new AbortController();
@@ -164,6 +171,11 @@ export class CrawlEngine {
   private ending: Promise<void> | null = null;
   /** Hosts and include/exclude patterns for this run; a start URL redirect adds its target host here. */
   readonly scope: Scope;
+  /**
+   * List mode: crawl the session's list (each URL's redirect chain followed wherever it goes) and queue no
+   * links; the scope's hosts are the listed hosts (for images); patterns, Max Depth and sitemaps don't apply.
+   */
+  private readonly listMode: boolean;
 
   constructor(
     private readonly store: Store,
@@ -175,8 +187,17 @@ export class CrawlEngine {
     if (!session) throw new Error(`Session ${sessionId} not found`);
     this.options = session.options;
     this.startUrl = session.startUrl;
+    this.listMode = session.mode === 'list';
+    let rules: CompiledRules | null = null;
+    try {
+      rules = compileRules(session.options);
+    } catch (err) {
+      this.callbacks.onLogMessage?.('WARNING', `custom rules ignored: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    this.customRules = rules && rules.search.length + rules.extraction.length > 0 ? rules : null;
     this.scope = createScope(session.startUrl, session.options, session.scopeHost,
-      (message) => this.callbacks.onLogMessage?.('WARNING', message));
+      (message) => this.callbacks.onLogMessage?.('WARNING', message),
+      this.listMode ? listHosts(store, sessionId) : []);
 
     if (this.callbacks.debugLevel) {
       const crawleeLevel = debugLevelToCrawlee(this.callbacks.debugLevel);
@@ -352,8 +373,14 @@ export class CrawlEngine {
     store.buffer.start();
 
     if (mode === 'new') {
-      const url = normalizeUrl(this.startUrl);
-      await rm.addRequest({ url, uniqueKey: canonicalizeUrl(url), crawlDepth: 0, userData: { startChain: true } });
+      const session = store.sessions.get(this.sessionId)!;
+      for (const batch of seedBatches(store, session)) await rm.addRequestsBatched(batch);
+      const listed = this.listMode ? store.lists.count(this.sessionId) : 0;
+      if (listed > this.options.maxPages) {
+        this.callbacks.onLogMessage?.('WARNING',
+          `The list has ${listed.toLocaleString('en-US')} URLs but Max Pages is ${this.options.maxPages.toLocaleString('en-US')}: ` +
+          'the URLs past it (and their redirects) are not crawled. Raise Max Pages and resume to crawl them.');
+      }
     }
 
     const timeoutSecs = this.tuning.requestHandlerTimeoutSecs ?? 30;
@@ -373,8 +400,9 @@ export class CrawlEngine {
       // Redirects are not followed: every hop becomes a row. Non-HTML and error bodies are not downloaded.
       httpClient: new ManualRedirectHttpClient(this.tuning.innerHttpClient, {
         userAgent: this.options.userAgent,
-        // robots.txt redirects stay inside the crawl scope, like every other request.
-        allowRedirect: (url) => isInternal(url, this.scope),
+        // robots.txt redirects stay inside the crawl scope, like every other request. A list crawl requests
+        // pages on any host its chains reach, so their robots.txt redirects are followed wherever they go.
+        allowRedirect: (url) => this.listMode || isInternal(url, this.scope),
       }),
       // One session, so cookies set by a 3xx reach the redirect target. Never add 429 throttling here
       // (sameDomainDelaySecs, a throttling request manager): the handler retries 429s itself.
@@ -388,12 +416,13 @@ export class CrawlEngine {
       // Crawlee v4 verifies TLS by default; an SEO crawler should still report
       // pages on sites with broken certificates, as v3 did.
       ignoreTlsErrors: true,
-      maxCrawlDepth: this.options.maxDepth,
+      // List mode queues no links; its redirect hops are one level deeper each and must not be dropped.
+      maxCrawlDepth: this.listMode ? undefined : this.options.maxDepth,
       respectRobotsTxtFile: this.options.respectRobotsTxt ? { userAgent: this.options.robotsUserAgent } : false,
       onSkippedRequest: ({ request, reason }) => {
         if (reason !== 'robotsTxt') return;
         // Only internal URLs are ever queued; anything else is not ours to record or release.
-        if (!isInternal(request.url, this.scope)) return;
+        if (!this.listMode && !isInternal(request.url, this.scope)) return;
         // A queued request skipped before its fetch (the start URL) gives its fetch-budget slot back.
         if (request.id) this.requestManager?.releaseFetch(request.id);
         if (isImageRequest(request)) {
@@ -458,6 +487,7 @@ export class CrawlEngine {
           isIndexable: false,
           indexabilityReasons: reasons,
           screenshotPath: null,
+          custom: null,
           ...NO_AUDIT_FIELDS,
         });
         if (this.isRunning) this.callbacks.onCrawlError(error, request.url);
@@ -779,6 +809,13 @@ export class CrawlEngine {
           isIndexable,
           indexabilityReasons: reasons,
           screenshotPath,
+          custom: this.customRules
+            ? runCustomRules(this.customRules, page$, rendered ? rendered.html : String(context.body ?? ''), (name, err) => {
+              if (this.failedRules.has(name)) return;
+              this.failedRules.add(name);
+              this.callbacks.onLogMessage?.('WARNING', `custom rule "${name}" failed on ${url}: ${err instanceof Error ? err.message : String(err)}`);
+            })
+            : null,
         }, edges, images);
         if (follow) await this.queueRedirect(context, redirect!.url);
         await this.queueImages(request, images);
@@ -788,7 +825,7 @@ export class CrawlEngine {
         // still recorded as edges above); redirects, meta refreshes and script redirects are followed anyway.
         // Canonical targets (HTML and Link header) are queued whatever Respect meta robots says.
         const canonicalTargets = edges.filter((e) => e.type === 'canonical' && e.toUrl !== url).map((e) => e.toUrl);
-        const urls = [...new Set(
+        const urls = this.listMode ? [] : [...new Set(
           [...this.followableLinks(hyperlinks, fields, request).map((l) => l.url), ...canonicalTargets].filter((u) => this.inScope(u)),
         )];
         if (urls.length > 0) {
@@ -882,7 +919,7 @@ export class CrawlEngine {
    */
   private startSitemapDiscovery(): void {
     const { store, sessionId, options } = this;
-    if (!options.readSitemaps || store.sessions.get(sessionId)?.sitemapsReadAt || !this.requestManager) return;
+    if (this.listMode || !options.readSitemaps || store.sessions.get(sessionId)?.sitemapsReadAt || !this.requestManager) return;
     const rm = this.requestManager;
     const release = rm.holdOpen();
     const signal = this.discoveryAbort.signal;
@@ -931,6 +968,7 @@ export class CrawlEngine {
   }
 
   private inScope(url: string): boolean {
+    if (this.listMode) return isInternal(url, this.scope);
     return isInternal(url, this.scope) && passesPatterns(url, this.scope);
   }
 
@@ -939,6 +977,8 @@ export class CrawlEngine {
    * Other targets stay on the row (and its edge) only; the crawl never moves to another host.
    */
   private admitRedirect(context: Context, target: string): boolean {
+    // A listed URL's chain is followed to its end, whatever the host or the patterns.
+    if (context.request.userData.listChain === true) return true;
     const startChain = context.request.userData.startChain === true;
     return redirectFollow(target, this.scope, { startChain }) === 'follow';
   }
@@ -955,11 +995,21 @@ export class CrawlEngine {
   private async queueRedirect(context: Context, target: string, image = false): Promise<void> {
     const { request } = context;
     const startChain = request.userData.startChain === true;
+    const listChain = request.userData.listChain === true;
     await context.addRequests([{
       url: target,
       uniqueKey: target,
-      userData: { redirectedFrom: request.url, ...(startChain ? { startChain: true } : {}), ...(image ? { image: true } : {}) },
-    }]);
+      userData: {
+        redirectedFrom: request.url,
+        ...(startChain ? { startChain: true } : {}),
+        ...(listChain ? { listChain: true } : {}),
+        ...(image ? { image: true } : {}),
+      },
+    }], {
+      // A list chain is finished before the next listed URL: Max Pages then cuts whole URLs off the end of
+      // the list, never the redirect targets of URLs already crawled.
+      forefront: listChain,
+    });
   }
 
   /**
@@ -1098,6 +1148,7 @@ export class CrawlEngine {
       isIndexable: reasons.length === 0,
       indexabilityReasons: reasons,
       screenshotPath: null,
+      custom: null,
       ...NO_AUDIT_FIELDS,
       ...(headers ? { directives: parseDirectives({ metaRobots: '', xRobotsTag, token }) } : {}),
     };
@@ -1125,6 +1176,7 @@ export class CrawlEngine {
       isIndexable: false,
       indexabilityReasons: ['blocked by robots.txt'],
       screenshotPath: null,
+      custom: null,
       redirectUrl: null,
       redirectType: null,
       outlinksCount: null,

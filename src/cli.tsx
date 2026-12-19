@@ -8,7 +8,7 @@ import { parseDebugLevel, type DebugLevel } from './debug-logger.js';
 import { Store } from './storage/store.js';
 import { SessionLockedError } from './storage/sessions.js';
 import { defaultDbPath } from './storage/paths.js';
-import { sanitizeForTerminal, validateUrl } from './utils.js';
+import { normalizeUrl, sanitizeForTerminal, validateUrl } from './utils.js';
 import { resolveLaunch, UsageError, type LaunchPlan } from './sessions/launch.js';
 import {
 	hasPendingWork,
@@ -16,6 +16,16 @@ import {
 	sessionCounts,
 } from './sessions/lifecycle.js';
 import { formatSessionList } from './sessions/format.js';
+import { readFileSync } from 'node:fs';
+import type { CrawlOptions } from './crawler/types.js';
+import { parseConfig } from './headless/config.js';
+import { resolveHeadless, type HeadlessSettings } from './headless/flags.js';
+import { runHeadless, type HeadlessJob } from './headless/run.js';
+import {
+	createListSession, createSession, prepareRestart, prepareResume, type RuntimeOverrides,
+} from './sessions/lifecycle.js';
+import { describeUrlList, fetchSitemapUrls, loadUrlList, type LoadedList } from './sessions/url-list.js';
+import { DEFAULT_CRAWL_OPTIONS } from './constants.js';
 
 const cli = meow(`
 	Usage
@@ -23,12 +33,31 @@ const cli = meow(`
 
 	Options
 	  --db <path>            Crawl database file (default: ${defaultDbPath()})
+	  --list <source>        Crawl only the URLs of a list, following no links: a file
+	                         (one URL per line), - (stdin, with --headless) or the URL
+	                         of an XML sitemap
 	  --sessions             List the sessions in the database and exit
 	  --resume <id>          Continue a stopped or interrupted session
 	  --restart <id>         Clear a session's data and crawl it again
 	  --open <id>            View a session read-only (browse, export)
 	  --delete-session <id>  Delete a session (asks y/N unless --yes)
 	  --yes                  Don't ask for confirmation
+
+	Headless mode (no interface; also when stdout is not a terminal)
+	  --headless             Crawl without the interface: progress on stderr, a
+	                         summary on stdout, exit code 0/1/2/130
+	  --config <file.json>   Crawl options (any of the Options screen's settings)
+	  --max-pages <n>        Max Pages for this run
+	  --export <list>        Exports after the crawl, comma-separated: pages,
+	                         issues, images, sitemaps, xml-sitemap, broken-links,
+	                         redirects, issues-summary, custom, compare
+	  --output-dir <dir>     Where exports go (default: the current directory)
+	  --fail-on <priority>   Exit 2 if a page has an issue at this priority or
+	                         above: high, medium or low
+	  --compare-with <id>    Compare with session <id>, or "previous" (the last
+	                         crawl of the same site); with --export compare
+	  --fail-on-new <prio>   Exit 2 if the comparison has new issues at this
+	                         priority or above: high, medium or low
 	  --debug, -d [level]    Enable debug logging to ./mumbling-toad-debug.log
 	                         Levels: debug, info, warning (default), error
 	  --help                 Show help
@@ -38,6 +67,8 @@ const cli = meow(`
 	  $ mumbling-toad https://example.com
 	  $ mumbling-toad --db ./client.db --sessions
 	  $ mumbling-toad --db ./client.db --resume 3
+	  $ mumbling-toad --list redirect-map.txt
+	  $ mumbling-toad https://example.com --headless --export pages,issues --fail-on high
 `, {
 	flags: {
 		debug: {
@@ -45,6 +76,7 @@ const cli = meow(`
 			shortFlag: 'd',
 		},
 		db: { type: 'string' },
+		list: { type: 'string' },
 		sessions: { type: 'boolean' },
 		// Ids are parsed as strings so a bare or non-numeric value is reported, not silently dropped.
 		resume: { type: 'string' },
@@ -52,6 +84,14 @@ const cli = meow(`
 		open: { type: 'string' },
 		deleteSession: { type: 'string' },
 		yes: { type: 'boolean' },
+		headless: { type: 'boolean' },
+		config: { type: 'string' },
+		maxPages: { type: 'string' },
+		export: { type: 'string' },
+		outputDir: { type: 'string' },
+		failOn: { type: 'string' },
+		compareWith: { type: 'string' },
+		failOnNew: { type: 'string' },
 	},
 	importMeta: import.meta,
 });
@@ -81,9 +121,16 @@ if (cli.flags.debug !== undefined) {
 	resolvedDebugLevel = parsed;
 }
 
+// meow reads `--list -` as an empty flag and a positional `-`: put the `-` back as the list.
+const stdinList = cli.flags.list === '' && cli.input[0] === '-';
+const listFlag = stdinList ? '-' : cli.flags.list;
+const positional = stdinList ? cli.input.slice(1) : cli.input;
+if (listFlag === '') fail('--list expects a file, - (stdin) or a sitemap URL');
+
 let plan: LaunchPlan;
 try {
-	plan = resolveLaunch(cli.input, {
+	plan = resolveLaunch(positional, {
+		list: listFlag,
 		sessions: cli.flags.sessions,
 		resume: parseId(cli.flags.resume),
 		restart: parseId(cli.flags.restart),
@@ -99,6 +146,48 @@ try {
 if (plan.kind === 'new' && plan.url !== undefined) {
 	const validation = validateUrl(plan.url);
 	if (!validation.valid) fail(validation.error ?? 'Invalid URL');
+}
+
+const crawlRequested =
+	(plan.kind === 'new' && (plan.url !== undefined || plan.list !== undefined)) ||
+	plan.kind === 'resume' || plan.kind === 'restart' || plan.kind === 'open';
+let headless: HeadlessSettings;
+let configOptions: Partial<CrawlOptions> = {};
+try {
+	headless = resolveHeadless(cli.flags, process.stdout.isTTY === true, crawlRequested);
+	if (headless.headless && plan.kind === 'new' && plan.url === undefined && plan.list === undefined) {
+		throw new UsageError('Headless mode needs a URL, --list, --resume, --restart or --open');
+	}
+	if (cli.flags.config !== undefined) {
+		if (!existsSync(cli.flags.config)) throw new UsageError(`--config: file not found: ${cli.flags.config}`);
+		configOptions = parseConfig(readFileSync(cli.flags.config, 'utf8'));
+	}
+} catch (err) {
+	if (err instanceof UsageError) fail(err.message);
+	throw err;
+}
+const newOptions: CrawlOptions = {
+	...DEFAULT_CRAWL_OPTIONS, ...configOptions, ...(headless.maxPages !== null ? { maxPages: headless.maxPages } : {}),
+};
+
+async function readStdin(): Promise<string> {
+	const chunks: Buffer[] = [];
+	for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Buffer));
+	return Buffer.concat(chunks).toString('utf8');
+}
+
+let loadedList: LoadedList | undefined;
+if (plan.kind === 'new' && plan.list !== undefined) {
+	if (plan.list === '-' && !headless.headless) fail('--list - (stdin) needs --headless');
+	try {
+		loadedList = await loadUrlList(plan.list, {
+			readStdin,
+			fetchSitemapUrls: (url) => fetchSitemapUrls(url, newOptions.userAgent),
+		});
+	} catch (err) {
+		fail(err instanceof Error ? err.message : String(err));
+	}
+	if (loadedList.urls.length === 0) fail(`No URLs in ${loadedList.source} (${describeUrlList(loadedList)})`);
 }
 
 const dbPath = cli.flags.db ?? defaultDbPath();
@@ -156,7 +245,8 @@ try {
 		const sessions = store.sessions.list();
 		if (sessions.length === 0) exitWith(0, `No sessions in ${dbPath}`);
 		const { pages, queued } = sessionCounts(store);
-		exitWith(0, formatSessionList(sessions, pages, queued));
+		const listSizes = new Map(sessions.filter((s) => s.mode === 'list').map((s) => [s.id, store.lists.count(s.id)]));
+		exitWith(0, formatSessionList(sessions, pages, queued, listSizes));
 	} else if (plan.kind === 'delete') {
 		const session = store.sessions.get(plan.id);
 		if (!session) exitWith(1, notFound(plan.id));
@@ -177,7 +267,7 @@ try {
 		const session = store.sessions.get(id);
 		if (!session) exitWith(1, notFound(id));
 		if (!hasPendingWork(store, id)) {
-			console.log(`Session ${id} has no pending URLs; opening read-only.`);
+			(headless.headless ? console.error : console.log)(`Session ${id} has no pending URLs; opening read-only.`);
 			plan = { kind: 'open', id };
 		} else {
 			// Refuse a session another live process is crawling before any screen is drawn. The app's
@@ -194,8 +284,75 @@ try {
 	exitWith(1, message);
 }
 
+if (headless.headless) {
+	process.exit(await runHeadlessCli());
+}
+
+/** The headless run: create or prepare the session, run it, and resolve with the exit code. */
+async function runHeadlessCli(): Promise<number> {
+	const out = (line: string) => process.stdout.write(`${line}\n`);
+	const err = (line: string) => process.stderr.write(`${sanitizeForTerminal(line)}\n`);
+	let sessionId: number;
+	let mode: HeadlessJob['mode'];
+	const baseline = headless.compareWith;
+	if (typeof baseline === 'number') {
+		if (!store.sessions.get(baseline)) {
+			err(`--compare-with: ${notFound(baseline)}`);
+			closeStore();
+			return 1;
+		}
+		if ((plan.kind === 'resume' || plan.kind === 'restart' || plan.kind === 'open') && plan.id === baseline) {
+			err('--compare-with names the session itself');
+			closeStore();
+			return 1;
+		}
+	}
+	try {
+		if (plan.kind === 'new') {
+			if (loadedList) {
+				err(`${describeUrlList(loadedList)} from ${loadedList.source}`);
+				sessionId = createListSession(store, loadedList.urls, loadedList.source, newOptions).id;
+			} else {
+				sessionId = createSession(store, normalizeUrl(plan.url!), newOptions).id;
+			}
+			mode = 'new';
+		} else if (plan.kind === 'resume' || plan.kind === 'restart') {
+			// Only the runtime options change on a resume or restart; the scope stays as crawled.
+			const overrides: RuntimeOverrides = {};
+			for (const key of ['maxPages', 'maxConcurrency', 'requestDelayMs'] as const) {
+				if (configOptions[key] !== undefined) overrides[key] = configOptions[key];
+			}
+			if (headless.maxPages !== null) overrides.maxPages = headless.maxPages;
+			sessionId = (plan.kind === 'resume' ? prepareResume(store, plan.id, overrides) : prepareRestart(store, plan.id, overrides, err)).id;
+			mode = 'resume';
+		} else if (plan.kind === 'open') {
+			sessionId = plan.id;
+			mode = 'export-only';
+		} else {
+			return 1;
+		}
+	} catch (e) {
+		const message = sessionErrorMessage(e);
+		err(message ?? (e instanceof Error ? e.message : String(e)));
+		closeStore();
+		return 1;
+	}
+	const stop = new AbortController();
+	const onSignal = () => stop.abort();
+	process.once('SIGINT', onSignal);
+	process.once('SIGTERM', onSignal);
+	try {
+		return await runHeadless({
+			store, sessionId, mode, exports: headless.exports, outputDir: headless.outputDir, failOn: headless.failOn,
+			stdout: out, stderr: err, signal: stop.signal, compareWith: headless.compareWith, failOnNew: headless.failOnNew,
+		});
+	} finally {
+		closeStore();
+	}
+}
+
 process.stdout.write('\x1B[2J\x1B[3J\x1B[H');
-const app = render(<App store={store} launch={plan} debugLevel={resolvedDebugLevel} />);
+const app = render(<App store={store} launch={plan} list={loadedList} debugLevel={resolvedDebugLevel} />);
 
 app.waitUntilExit().then(() => {
 	closeStore();

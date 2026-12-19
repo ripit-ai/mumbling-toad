@@ -37,6 +37,16 @@ describe('link score analysis', () => {
         expect(linkScore).toMatchObject({ id: 'link-score', label: 'Link score' });
     });
 
+    it('leaves link scores empty on a list session, which follows no links', async () => {
+        page('/');
+        page('/a');
+        store.links.replaceFrom(sid, u('/'), [link(u('/a'))]);
+        store.sessions.update(sid, { mode: 'list' });
+        await run();
+        expect(scoreOf('/')).toBeNull();
+        expect(scoreOf('/a')).toBeNull();
+    });
+
     it('scores the most-linked page 100 and orders the rest by rank', async () => {
         for (const p of ['/', '/a', '/b']) page(p);
         store.links.replaceFrom(sid, u('/'), [link(u('/a'), { position: 0 }), link(u('/b'), { position: 1 })]);

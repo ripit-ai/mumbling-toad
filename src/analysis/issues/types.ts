@@ -12,7 +12,8 @@ export type IssueCategory =
     | 'directives'
     | 'urls'
     | 'security'
-    | 'architecture';
+    | 'architecture'
+    | 'content';
 export type IssueType = 'issue' | 'warning' | 'opportunity' | 'info';
 export type IssuePriority = 'high' | 'medium' | 'low';
 
@@ -28,6 +29,7 @@ export type CheckPage = Pick<
     | 'title'
     | 'metaDescription'
     | 'h1'
+    | 'wordCount'
     | 'canonical'
     | 'redirectUrl'
     | 'isIndexable'

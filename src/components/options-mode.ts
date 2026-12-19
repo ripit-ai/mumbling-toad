@@ -31,6 +31,8 @@ export const ALL_FIELDS: (keyof CrawlOptions)[] = [
   'crawlScope',
   'include',
   'exclude',
+  'customSearch',
+  'customExtraction',
 ];
 
 export function editableFields(mode: OptionsMode): (keyof CrawlOptions)[] {
@@ -73,13 +75,14 @@ export function maxPagesMessage(id: number, maxPages: number): string {
   return `Session ${id} has reached its max pages (${displayOptionValue(maxPages)}). Raise Max Pages to continue, or leave it to open read-only.`;
 }
 
-export type OptionsSection = 'crawl' | 'scope' | 'requests' | 'browser';
+export type OptionsSection = 'crawl' | 'scope' | 'requests' | 'browser' | 'custom';
 
 export const OPTIONS_SECTIONS: readonly { id: OptionsSection; label: string; fields: (keyof CrawlOptions)[] }[] = [
   { id: 'crawl', label: 'Crawl', fields: ['maxConcurrency', 'requestDelayMs', 'maxPages', 'maxDepth'] },
   { id: 'scope', label: 'Scope', fields: ['crawlScope', 'include', 'exclude', 'readSitemaps', 'crawlSitemapUrls'] },
   { id: 'requests', label: 'Requests', fields: ['userAgent', 'respectRobotsTxt', 'respectMetaRobots', 'robotsUserAgent'] },
   { id: 'browser', label: 'Browser', fields: ['renderJs', 'blockAssets', 'renderWaitMs', 'screenshots', 'viewport'] },
+  { id: 'custom', label: 'Custom', fields: ['customSearch', 'customExtraction'] },
 ];
 
 /** The section after (1) or before (-1) the current one, wrapping around. */

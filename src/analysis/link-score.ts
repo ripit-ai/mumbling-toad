@@ -41,6 +41,14 @@ export const linkScore: Analysis = {
     label: 'Link score',
     async run({ store, sessionId, progress }) {
         const { db } = store;
+        // A list crawl follows no links: there is no link graph to rank.
+        if (store.sessions.get(sessionId)?.mode === 'list') {
+            analysisTransaction(store, sessionId, () => {
+                db.prepare('UPDATE pages SET link_score = NULL WHERE session_id = ?').run(sessionId);
+            });
+            progress(100);
+            return;
+        }
         // url_id -> node index; urlIds[index] -> url_id.
         const index = new Map<number, number>();
         const urlIds: number[] = [];
