@@ -19,6 +19,7 @@ Built with [Crawlee](https://crawlee.dev) (`CheerioCrawler`) for crawling and [I
 - [List mode](#list-mode)
 - [Headless mode](#headless-mode)
 - [Images](#images)
+- [Custom search and extraction](#custom-search-and-extraction)
 - [XML sitemaps](#xml-sitemaps)
 - [Analysis](#analysis)
 - [Issues](#issues)
@@ -118,13 +119,14 @@ Every crawl is stored in a SQLite database as a session, so crawls survive a qui
  / Search  F Filter  S Sort  1/2/3 View  p Pause  c Console  e Export  E Exports  q Back
 ```
 
-- **Tab line** (top): the current view (`1` Pages, `2` Issues, `3` Images) and, on the right, the active filters and sort. With a drill-down active it also shows the issue or image.
+- **Tab line** (top): the current view (`1` Pages, `2` Issues, `3` Images, `4` Custom) and, on the right, the active filters and sort. With a drill-down active it also shows the issue or image.
 
 - **Results table** (left): one row per crawled URL. Columns that don't fit are hidden; scroll sideways with ← and →. Columns, in priority order: URL, Status, Title, Indexable, Redirect To, Canonical, Time (ms), H1, Words, Meta Desc, Content Type, Depth, Inlinks. Redirect To is the target of a redirect or meta refresh row; Inlinks is the number of hyperlinks pointing at the page, filled in by the [analysis](#analysis) (empty until it has run). While you're at the bottom of the table it follows new rows as they arrive.
 - **Statistics sidebar** (right, toggle with `s`): pages crawled, pages in queue, errors, elapsed time (excluding time spent paused; it counts every second during a crawl and, for a stopped or stored session, shows how long its last run took), pages per second, average response time, unique URLs found, indexable and non-indexable counts, and breakdowns by status code class (`2xx`, `3xx`, ...) and content type. Hiding it gives the table the full terminal width, so more columns fit.
 - **Status bar** (bottom): key hints (`s` statistics, `o` options, `←→` columns and Tab focus still work, but no longer fit in the hints), export confirmations, the latest error, `Analyzing: <step> (<n>/<total>) <pct>%` while the analysis runs, and a `[C: n]` badge counting console messages. When no crawl is running, `a Analyze` replaces the pause hint.
 - **Issues view** (press `2`): one row per issue that at least one page has, with its type, priority, category and URL count. See [Issues](#issues).
 - **Images view** (press `3`): one row per image URL, with its status, type, size and the pages that show it. See [Images](#images).
+- **Custom view** (press `4`): each page's custom search and extraction results. See [Custom search and extraction](#custom-search-and-extraction).
 - **Page detail**: press Enter on a row to see every field for that page, including its issues, link score, inlink counts and the [redirect chain](#redirects) it belongs to (a chain of more than 3 URLs shows its first and final URL). Tab switches between the Fields, Issues, Inlinks and Outlinks sections; the Inlinks list has a Status column with each linking page's status code. The Screenshot field shows the saved screenshot's path (or `—`), and `v` opens it in the system image viewer. The Issues section lists that page's issues with details. The lists show every edge type in their Type column (hyperlink, canonical, redirect, meta-refresh, javascript-redirect), while the Inlinks field counts hyperlinks only.
 - **Console panel**: press `c` to show crawler log messages and anything written to the console. It keeps the last 100 messages.
 
@@ -164,7 +166,7 @@ Sessions in use by another process show `(in use by <pid>)` and can't be resumed
 | `F` | Quick filter menu: All, 2xx, 3xx, 4xx, 5xx, No response, Indexable, Non-indexable, HTML, Non-HTML. One filter per kind (status, indexability, HTML) stacks with the search; All clears the quick filters |
 | `S` | Sort: each column ascending, then descending, then back to crawl order |
 | `x` | Clear the search, the quick filters and an Issues or Images drill-down (the sort stays). Esc does not clear the drill-down; it only closes the search box |
-| `1` / `2` / `3` | Pages view / [Issues view](#issues) / [Images view](#images) |
+| `1` / `2` / `3` / `4` | Pages view / [Issues view](#issues) / [Images view](#images) / [Custom view](#custom-search-and-extraction) |
 | Enter (Issues view) | Drill down: the Pages view, showing only the pages that have the selected issue |
 | ↑ / ↓ (Issues view) | Select an issue; its description and fix show below the list |
 | Enter (Images view) | Drill down: the Pages view, showing only the pages that show the selected image |
@@ -285,9 +287,9 @@ mumbling-toad --open 12 --headless --export issues-summary
 
 - **What it runs**: a new crawl (a URL or `--list`), `--resume <id>`, `--restart <id>`, or, with `--open <id>`, only the exports and summary of a stored session.
 - **Output**: a progress line on stderr every 5 seconds (`pages 812 · queued 4,120 · errors 3 · 14/s`), plus the crawl's warnings and errors. At the end, a summary on stdout: the session and its page count, pages by status class, and issues of type *issue* by priority (counted per page), then one `Exported <path>` line per file.
-- **`--config <file.json>`**: crawl options as a JSON object with any of the Options screen's settings, by their names in the code (`maxPages`, `maxDepth`, `maxConcurrency`, `requestDelayMs`, `respectRobotsTxt`, `respectMetaRobots`, `readSitemaps`, `crawlSitemapUrls`, `renderJs`, `blockAssets`, `renderWaitMs`, `screenshots`, `viewport`, `userAgent`, `robotsUserAgent`, `include`, `exclude`, `crawlScope`). Unknown keys and bad values are refused before anything is written. On `--resume` and `--restart` only `maxPages`, `maxConcurrency` and `requestDelayMs` apply, as in the interface.
+- **`--config <file.json>`**: crawl options as a JSON object with any of the Options screen's settings, by their names in the code (`maxPages`, `maxDepth`, `maxConcurrency`, `requestDelayMs`, `respectRobotsTxt`, `respectMetaRobots`, `readSitemaps`, `crawlSitemapUrls`, `renderJs`, `blockAssets`, `renderWaitMs`, `screenshots`, `viewport`, `userAgent`, `robotsUserAgent`, `include`, `exclude`, `crawlScope`, `customSearch`, `customExtraction`). Unknown keys and bad values are refused before anything is written. On `--resume` and `--restart` only `maxPages`, `maxConcurrency` and `requestDelayMs` apply, as in the interface.
 - **`--max-pages <n>`**: Max Pages for this run, over the config file.
-- **`--export <list>`**: comma-separated, from `pages` (CSV and JSON), `issues`, `images`, `sitemaps`, `xml-sitemap`, `broken-links`, `redirects`, `issues-summary`. Written after the analysis, to `--output-dir` (default: the current directory, which must exist). The files are the ones the `E` menu writes.
+- **`--export <list>`**: comma-separated, from `pages` (CSV and JSON), `issues`, `images`, `sitemaps`, `xml-sitemap`, `broken-links`, `redirects`, `issues-summary`, `custom`. Written after the analysis, to `--output-dir` (default: the current directory, which must exist). The files are the ones the `E` menu writes.
 - **`--fail-on high|medium|low`**: exit 2 when a page has an issue of type *issue* at that priority or above.
 - **Exit codes**: 0 finished; 1 usage error or failed crawl; 2 `--fail-on` matched; 130 interrupted. Ctrl-C (or SIGTERM) stops the crawl, leaves the session `stopped` and prints how to resume it; no exports are written.
 - The headless-only flags without headless mode are refused, rather than silently ignored by the interface.
@@ -301,6 +303,25 @@ Images on hosts inside the [crawl scope](#crawl-scope) that pass the include/exc
 Press `3` for the Images view: one row per image URL in the order found, with its status (or `Not fetched`, `Blocked`, `No response`), type, size, the number of pages that show it and how many of those uses have no alt text. The footer shows the selected image's full URL and its alt text. Press Enter to see the pages that show the image in the Pages view (the tab line shows the drill-down; `x` clears it). `e` in the Images view exports every image as CSV.
 
 Sessions crawled before this version keep their image URLs as non-HTML rows in the Pages view until they are crawled again.
+
+## Custom search and extraction
+
+Custom rules answer questions the built-in checks don't: "which pages lack the GTM snippet?", "list every product's price". Add them before a crawl, in Options (`o`) → **Custom**: **Custom search** and **Custom extraction** are lists like the include patterns (`a` add, Enter edit, `d` delete), one rule per line, at most 20 of each. Each rule starts with a name (letters, digits, spaces, `-`, `_`; unique across both lists), which becomes its column.
+
+| Rule | Value per page |
+| --- | --- |
+| `GTM: contains googletagmanager.com/gtm.js` | how many times the text occurs in the page's HTML (case-insensitive) |
+| `Analytics: contains /gtag\(['"]config/i` | the same with a regex, written `/pattern/flags` (flags `i`, `m`, `s`, `u`) |
+| `No canonical: !contains rel="canonical"` | the same count; the rule *hits* when it is 0 |
+| `Price: text .product-price` | the text of each element the CSS selector matches |
+| `Body: html main` | the inner HTML of each match |
+| `OG image: attr meta[property="og:image"] @content` | an attribute of each match |
+| `Images: count img` | the number of matches |
+| `SKU: regex /"sku":"([^"]+)"/` | each regex match in the HTML (its first group when it has one) |
+
+Search runs on the HTML the page was parsed from (the rendered HTML when [rendering](#javascript-rendering)). Several matches are joined with ` | `: at most 10, at most 1,000 characters. Rules run on every HTML page; a rule that fails on a page records an empty value and logs one warning. The rules are part of the session's options, so they can't change on a resume.
+
+Press `4` for the Custom view: the URL and one column per rule. A `contains` column shows `found (3)` or `missing`, a `!contains` column `ok` or `found (2)`. ←/→ scroll the rule columns when they don't all fit. `F` shows only the pages where one rule hits (a search's condition is true, an extraction found something). Enter opens the page, whose detail lists every value under **Custom**. `e` exports the view's rows as CSV, as does **Custom search and extraction CSV** in the `E` menu and `--export custom`. In `--config`, the rules are the `customSearch` and `customExtraction` lists of strings.
 
 ## XML sitemaps
 
@@ -364,7 +385,7 @@ example-com-20261215-093012-issues.md
 ```
 
 - `e` exports the current view. In Pages that is the rows matching the search, quick filters, drill-down and sort, as `.csv` and `.json`; the status bar names the file and the row count. In Issues it is `-issues.csv`, in Images `-images.csv`.
-- `E` opens a menu of whole-session exports, ignoring the filters: **Full pages CSV + JSON** (`.csv`, `.json`), **All issues CSV** (`-issues.csv`), **Images CSV** (`-images.csv`, one row per image URL: `url`, `status`, `content_type`, `size_bytes`, `redirect_url`, `pages`, `no_alt`, `alt`), **Sitemaps CSV** (`-sitemaps.csv`, one row per sitemap read: `url`, `status`, `fetch_status`, `urls`, `size_bytes`, `index`, `parent`, `over_limit`, `error`), **XML sitemap (indexable pages)** (`-sitemap.xml`, the indexable 200 HTML pages; past 50,000 URLs, `-sitemap-1.xml`, `-sitemap-2.xml`, ... and a `-sitemap-index.xml` that places them at the site's root), **Broken links CSV** (`-broken-links.csv`, internal links to 4xx/5xx pages with their source pages), **Redirect chains CSV** (`-redirects.csv`, from the last analysis) and **Issues summary (Markdown)** (`-issues.md`, counts by category).
+- `E` opens a menu of whole-session exports, ignoring the filters: **Full pages CSV + JSON** (`.csv`, `.json`), **All issues CSV** (`-issues.csv`), **Images CSV** (`-images.csv`, one row per image URL: `url`, `status`, `content_type`, `size_bytes`, `redirect_url`, `pages`, `no_alt`, `alt`), **Sitemaps CSV** (`-sitemaps.csv`, one row per sitemap read: `url`, `status`, `fetch_status`, `urls`, `size_bytes`, `index`, `parent`, `over_limit`, `error`), **XML sitemap (indexable pages)** (`-sitemap.xml`, the indexable 200 HTML pages; past 50,000 URLs, `-sitemap-1.xml`, `-sitemap-2.xml`, ... and a `-sitemap-index.xml` that places them at the site's root), **Broken links CSV** (`-broken-links.csv`, internal links to 4xx/5xx pages with their source pages), **Redirect chains CSV** (`-redirects.csv`, from the last analysis) **Issues summary (Markdown)** (`-issues.md`, counts by category) and **Custom search and extraction CSV** (`-custom.csv`, one row per page with custom values: `url`, then one column per rule).
 
 - **CSV**: one row per page with `url`, `finalUrl`, `statusCode`, `title`, `isIndexable`, `indexabilityReasons` (joined with `; `), `metaDescription`, `h1`, `wordCount`, `responseTimeMs`, `contentType`, `canonical`, `fetchStatus`, `crawlDepth`, `redirectUrl`, `redirectType`, `outlinksCount`, `inlinksCount`, `uniqueInlinksCount`, `screenshot` (the absolute path of the page's [screenshot](#screenshots), empty when it has none), and the audit columns `h1Second`, `h2`, `titleCount`, `metaDescriptionCount`, `h1Count`, `h2Count`, `linkScore`, `inSitemap` (the number of sitemaps that list the page) and `issues` (the page's issue ids joined with `;`). The inlink columns and `linkScore` are empty until the [analysis](#analysis) has run. Cells that start with `=`, `+`, `-` or `@` are escaped so spreadsheets don't run them as formulas.
 - **JSON**: `{ session, stats, pages }`, where `session` is the session's `id`, `startUrl`, `options`, `startedAt` and `endedAt`, `stats` is the same data the sidebar shows, and `pages` has every collected field. Each page carries `screenshotPath` (relative to the database's folder) and `screenshot` (absolute), both null without a screenshot.

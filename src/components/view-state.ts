@@ -2,7 +2,7 @@ import { COLUMN_DEFINITIONS } from '../constants.js';
 import { isDefaultQuery, type PageQuery, type SortKey, type StatusClass } from '../storage/page-query.js';
 
 /** The app's top-level views: `1` Pages, `2` Issues, `3` Images. */
-export type View = 'pages' | 'issues' | 'images';
+export type View = 'pages' | 'issues' | 'images' | 'custom';
 
 export type QuickFilter =
     | 'all' | '2xx' | '3xx' | '4xx' | '5xx' | 'no-response' | 'indexable' | 'non-indexable' | 'html' | 'non-html';
@@ -34,6 +34,7 @@ export const EXPORT_CHOICES: readonly { id: ExportChoice; label: string }[] = [
     { id: 'broken-links', label: 'Broken links CSV' },
     { id: 'redirects', label: 'Redirect chains CSV' },
     { id: 'issues-summary', label: 'Issues summary (Markdown)' },
+    { id: 'custom', label: 'Custom search and extraction CSV' },
 ];
 
 /** The flash after `e` in Pages: the row count is named when the query filters or sorts. */
@@ -113,7 +114,7 @@ export function sortLabel(q: PageQuery): string | null {
 
 /** `1` → Pages, `2` → Issues, `3` → Images. */
 export function viewForKey(input: string): View | null {
-    return input === '1' ? 'pages' : input === '2' ? 'issues' : input === '3' ? 'images' : null;
+    return input === '1' ? 'pages' : input === '2' ? 'issues' : input === '3' ? 'images' : input === '4' ? 'custom' : null;
 }
 
 /** One keystroke in a one-line text input: backspace/delete drop the last character; control input is ignored. */

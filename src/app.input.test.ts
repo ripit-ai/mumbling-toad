@@ -190,6 +190,48 @@ describe('App Issues view', () => {
         }
     });
 
+    it('4 shows the Custom view: a column per rule, F filters to a rule\u2019s hits, Enter opens the page', async () => {
+        const id = makeSession(store, 'https://e.com/', { customSearch: ['GTM: contains gtm'], customExtraction: ['Price: text .p'] });
+        store.pages.upsert(id, makeNewPage('https://e.com/with', { custom: { GTM: 1, Price: '$9.99' } }));
+        store.pages.upsert(id, makeNewPage('https://e.com/without', { custom: { GTM: 0, Price: '' } }));
+        const { stdout, app, press } = renderApp(id);
+        try {
+            await tick();
+            await press('4');
+            const frame = stdout.lastFrame;
+            expect(frame).toContain('[4] Custom');
+            expect(frame).toContain('Custom · 2');
+            expect(frame).toContain('GTM');
+            expect(frame).toContain('found (1)');
+            expect(frame).toContain('missing');
+            expect(frame).toContain('$9.99');
+            await press('F');
+            expect(stdout.lastFrame).toContain('GTM hits');
+            await press('\u001b[B');
+            await press('\r');
+            expect(stdout.lastFrame).toContain('Custom · 1 of 2');
+            expect(stdout.lastFrame).not.toContain('/without');
+            await press('\r');
+            expect(stdout.lastFrame).toContain('Page Details');
+            expect(stdout.lastFrame).toContain('https://e.com/with');
+        } finally {
+            app.unmount();
+        }
+    });
+
+    it('4 without custom rules says how to add them', async () => {
+        const id = makeSession(store);
+        seedPages(store, id, 2);
+        const { stdout, app, press } = renderApp(id);
+        try {
+            await tick();
+            await press('4');
+            expect(stdout.lastFrame).toContain('No custom search or extraction rules');
+        } finally {
+            app.unmount();
+        }
+    });
+
     it('lists images, explains the selected one, and Enter drills into the pages that show it', async () => {
         const id = makeSession(store);
         seedPages(store, id, 3);
@@ -378,6 +420,7 @@ describe('App terminal resize', () => {
         { name: 'Pages', kind: 'open', keys: [], fills: true, narrowNotice: true },
         { name: 'Issues', kind: 'open', keys: ['2'], fills: true, narrowNotice: true },
         { name: 'Images', kind: 'open', keys: ['3'], fills: true, narrowNotice: true },
+        { name: 'Custom', kind: 'open', keys: ['4'], fills: true, narrowNotice: true },
         { name: 'page detail', kind: 'open', keys: ['\r'], fills: true, narrowNotice: true },
         { name: 'console', kind: 'open', keys: ['c'], fills: true, narrowNotice: true },
         { name: 'filter menu', kind: 'open', keys: ['F'], fills: true, narrowNotice: true },

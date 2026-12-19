@@ -15,6 +15,8 @@ import { TabLine } from './components/tab-line.js';
 import { SearchBox } from './components/search-box.js';
 import { ChoiceMenu } from './components/choice-menu.js';
 import { ImagesView } from './components/images-view.js';
+import { CustomView } from './components/custom-view.js';
+import { customColumns, customFilterFor, type CustomColumn } from './components/custom-view-model.js';
 import { IssuesView } from './components/issues-view.js';
 import { issueRows } from './components/issues-view-model.js';
 import {
@@ -44,6 +46,7 @@ import { describeUrlList, fetchSitemapUrls, loadUrlList, type LoadedList } from 
 import { normalizeUrl } from './utils.js';
 import {
   exportChoice,
+  exportCustom,
   exportImages,
   exportIssues,
   exportResults,
@@ -182,7 +185,9 @@ export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => 
    const [view, setView] = useState<View>('pages');
    const [query, setQuery] = useState<PageQuery>({});
    const [searchOpen, setSearchOpen] = useState(false);
-   const [menu, setMenu] = useState<'filter' | 'export' | null>(null);
+   const [menu, setMenu] = useState<'filter' | 'export' | 'custom-filter' | null>(null);
+   /** The Custom view's filter: the rule column whose hits it shows. */
+   const [customFilter, setCustomFilter] = useState<CustomColumn | null>(null);
    const textInputOpen = searchOpen || menu !== null;
    // During a crawl, a filtered or sorted query, the Issues counts and the Images list cost tens of
    // milliseconds a read at 100k pages: they re-read after writes at most once a second. The default view
@@ -384,6 +389,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => 
     setSessionId(undefined);
     setTargetUrl(undefined);
     setTargetList(undefined);
+    setCustomFilter(null);
     setStats(INITIAL_STATS);
     setPageCount(0);
     setDataVersion(v => v + 1);
@@ -496,6 +502,9 @@ export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => 
          applyNextSort();
        }
      }
+     if (view === 'custom' && input === 'F' && customCols.length > 0) {
+       setMenu('custom-filter');
+     }
      // While the search box or a menu is open, it owns the keyboard.
    }, { isActive: state !== 'prompting' && state !== 'preparing' && !optionsOpen && !detailPage && !textInputOpen });
 
@@ -544,6 +553,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => 
     exportWith((id, domain) => {
       if (view === 'issues') return { path: exportIssues(store, id, domain), message: (name) => `Exported to ${name}` };
       if (view === 'images') return { path: exportImages(store, id, domain), message: (name) => `Exported to ${name}` };
+      if (view === 'custom') return { path: exportCustom(store, id, domain), message: (name) => `Exported to ${name}` };
       store.buffer.flush();
       const rows = isDefaultQuery(query) ? total : store.pages.count(id, query);
       return {
@@ -619,6 +629,29 @@ export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => 
     (offset: number, limit: number) => (sessionId === undefined ? [] : store.images.window(sessionId, offset, limit)),
     [store, sessionId],
   );
+
+  // The Custom view: the session's rule columns, its filtered and overall row counts, and its window reader.
+  const customCols = useMemo(
+    () => (sessionId === undefined ? [] : customColumns(store.sessions.get(sessionId)?.options ?? { customSearch: [], customExtraction: [] })),
+    [store, sessionId],
+  );
+  const customQuery = useMemo(() => (customFilter ? customFilterFor(customFilter) : undefined), [customFilter]);
+  const customTotal = useMemo(
+    () => (view === 'custom' && sessionId !== undefined ? store.custom.count(sessionId, customQuery) : 0),
+    [store, sessionId, refreshVersion, view, customQuery],
+  );
+  const customOverall = useMemo(
+    () => (view === 'custom' && sessionId !== undefined && customQuery ? store.custom.count(sessionId) : customTotal),
+    [store, sessionId, refreshVersion, view, customQuery, customTotal],
+  );
+  const getCustomRows = useCallback(
+    (offset: number, limit: number) => (sessionId === undefined ? [] : store.custom.window(sessionId, offset, limit, customQuery)),
+    [store, sessionId, customQuery],
+  );
+  const openPageByUrl = (url: string) => {
+    const page = sessionId === undefined ? undefined : store.pages.getByUrl(sessionId, url);
+    if (page) setDetailPage(page);
+  };
 
   /** Enter on an image: the Pages view, showing only the pages that use it (other filters cleared, sort kept). */
   const drillIntoImage = (imageUrl: string) => {
@@ -960,6 +993,20 @@ export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => 
             onDrill={drillIntoImage}
           />
         )}
+        {view === 'custom' && (
+          <CustomView
+            columns={customCols}
+            total={customTotal}
+            overall={customOverall}
+            filterLabel={customFilter ? `${customFilter.name} hits` : null}
+            getRows={getCustomRows}
+            dataVersion={refreshVersion}
+            isFocused={!optionsOpen && !textInputOpen && focusedPanel === 'table'}
+            width={tableWidth}
+            height={tableAvailableHeight}
+            onOpen={openPageByUrl}
+          />
+        )}
         {statsVisible && (
           <Sidebar ref={sidebarRef} stats={stats} isFocused={!textInputOpen && focusedPanel === 'sidebar'} availableHeight={tableAvailableHeight} />
         )}
@@ -971,6 +1018,19 @@ export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => 
             options={QUICK_FILTERS}
             onChoose={(f) => {
               setQuery(q => applyQuickFilter(q, f));
+              setMenu(null);
+            }}
+            onCancel={() => setMenu(null)}
+          />
+        </Box>
+      )}
+      {menu === 'custom-filter' && (
+        <Box position="absolute" marginTop={TAB_LINE_HEIGHT + 1} marginLeft={2}>
+          <ChoiceMenu<string>
+            title="Show"
+            options={[{ id: '', label: 'All pages' }, ...customCols.map((c) => ({ id: c.name, label: `${c.name} hits` }))]}
+            onChoose={(name) => {
+              setCustomFilter(customCols.find((c) => c.name === name) ?? null);
               setMenu(null);
             }}
             onCancel={() => setMenu(null)}

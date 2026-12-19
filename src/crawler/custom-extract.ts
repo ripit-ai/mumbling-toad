@@ -49,8 +49,9 @@ export function runCustomRules(
     const values: Record<string, string | number> = {};
     for (const rule of rules.search) {
         try {
+            const matches = html.matchAll(rule.regex);
             let count = 0;
-            for (const _ of html.matchAll(rule.regex)) count++;
+            while (!matches.next().done) count++;
             values[rule.name] = count;
         } catch (err) {
             values[rule.name] = '';

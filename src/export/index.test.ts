@@ -9,6 +9,8 @@ import {
   CSV_COLUMNS,
   exportBaseName,
   exportBrokenLinks,
+  exportChoice,
+  exportCustom,
   exportImages,
   exportSitemaps,
   exportXmlSitemap,
@@ -256,5 +258,20 @@ describe('reports', () => {
       'https://e.com/a.png,200,image/png,2048,,1,0,"A, ""quoted"""',
       'https://cdn.test/b.png,,,,,1,1,',
     ]);
+  });
+});
+
+describe('custom export', () => {
+  it('writes one column per rule, searches first, raw values', () => {
+    const store = Store.open(':memory:');
+    const sid = makeSession(store, 'https://e.com/', { customSearch: ['GTM: contains gtm'], customExtraction: ['Price: text .p'] });
+    store.pages.upsert(sid, makeNewPage('https://e.com/a', { custom: { GTM: 2, Price: '=1+1' } }));
+    store.pages.upsert(sid, makeNewPage('https://e.com/b', { custom: null }));
+    const dir = tmpDir();
+    const path = exportCustom(store, sid, 'e.com', dir);
+    expect(path).toMatch(/-custom\.csv$/);
+    expect(readFileSync(path, 'utf8').trim().split('\n')).toEqual(['url,GTM,Price', "https://e.com/a,2,'=1+1"]);
+    expect(exportChoice(store, sid, 'custom', 'e.com', dir)[0]).toMatch(/-custom\.csv$/);
+    store.close();
   });
 });
