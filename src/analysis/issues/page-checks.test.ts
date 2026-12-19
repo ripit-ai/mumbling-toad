@@ -255,3 +255,19 @@ describe('social checks', () => {
         expect(ISSUE_BY_ID.get('social-og-url-mismatch')).toMatchObject({ type: 'warning', priority: 'low' });
     });
 });
+
+describe('uncrawlable link check', () => {
+    it.each<Row>([
+        ['links-uncrawlable', { uncrawlableLinks: { count: 3, samples: [] } }, '3 uncrawlable links'],
+        ['links-uncrawlable', { uncrawlableLinks: { count: 1, samples: [] } }, '1 uncrawlable link'],
+        ['links-uncrawlable', { uncrawlableLinks: { count: 0, samples: [] } }, false],
+        ['links-uncrawlable', { uncrawlableLinks: null }, false],
+        ['links-uncrawlable', { uncrawlableLinks: { count: 2, samples: [] }, fetchStatus: 'http-error', statusCode: 500 }, false],
+    ])('%s on %j → %j', (id, page, expected) => {
+        expect(hit(id, p(page))).toBe(expected);
+    });
+
+    it('is a medium links warning', () => {
+        expect(ISSUE_BY_ID.get('links-uncrawlable')).toMatchObject({ category: 'links', type: 'warning', priority: 'medium', scope: 'page' });
+    });
+});

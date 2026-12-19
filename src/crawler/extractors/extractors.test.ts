@@ -431,3 +431,31 @@ describe('social extractor', () => {
     expect(f.social!.ogDescription).toHaveLength(500);
   });
 });
+
+describe('uncrawlable links extractor', () => {
+  const body = (html: string) => analyze(`<html><body>${html}</body></html>`).fields.uncrawlableLinks;
+
+  it('counts <a> without href, javascript: links and onclick navigation', () => {
+    const u = body(
+      '<a>Shop</a><a href="javascript:void(0)">Menu</a><a href=" JavaScript:go()">Go</a>' +
+      '<span onclick="location.href=\'/p\'">P</span><div onclick="window.open(\'/q\')">Q</div><button onclick="router.navigate(\'/r\')">R</button>',
+    );
+    expect(u!.count).toBe(6);
+    expect(u!.samples[0]).toBe('<a>Shop</a>');
+  });
+
+  it('ignores named anchors, real links and onclick handlers that do not navigate', () => {
+    expect(body('<a name="top"></a><a id="s1"></a><a href="/x">x</a><a href="#">top</a><span onclick="toggle()">t</span>')).toEqual({ count: 0, samples: [] });
+  });
+
+  it('counts an <a> without href that has an onclick or a role even with a name', () => {
+    expect(body('<a name="x" onclick="go()">x</a><a id="y" role="link">y</a>')!.count).toBe(2);
+  });
+
+  it('keeps 5 samples of at most 200 characters', () => {
+    const u = body(Array.from({ length: 8 }, (_, i) => `<a class="${'c'.repeat(300)}">${i}</a>`).join(''));
+    expect(u!.count).toBe(8);
+    expect(u!.samples).toHaveLength(5);
+    expect(u!.samples.every((s) => s.length === 200)).toBe(true);
+  });
+});
