@@ -12,6 +12,7 @@ import { assertAnalysisScope, issuesAnalysis, LIST_MODE_SKIPPED_ISSUES, writeAna
 import { runPageChecks } from './issues/registry.js';
 import type { AnalysisHit } from './issues/types.js';
 import { redirectChains } from './redirect-chains.js';
+import { HREFLANG_SQL } from './issues/hreflang-hits.js';
 import { minhash, signatureToBlob } from '../crawler/minhash.js';
 
 const E = 'https://e.com';
@@ -304,6 +305,16 @@ describe('issues analysis', () => {
         expect(en['hreflang-target-canonicalised']).toBe('1 alternate');
         expect(issuesOf('/fr')).not.toHaveProperty('hreflang-missing-return');
         expect(issuesOf('/de')['hreflang-missing-return']).toBeUndefined();
+    });
+
+    it('reads a batch of source pages by seq, and alternates, return links and canonicals by partial indexes', () => {
+        const plan = (store.db.prepare(`EXPLAIN QUERY PLAN ${HREFLANG_SQL}`).all(sid, 0, 1000) as { detail: string }[]).map((r) => r.detail);
+        expect(plan.join('\n')).toMatch(/SEARCH s USING INDEX pages_session_seq/);
+        expect(plan.join('\n')).toMatch(/SEARCH h USING COVERING INDEX links_hreflang/);
+        expect(plan.join('\n')).toMatch(/SEARCH r USING COVERING INDEX links_hreflang/);
+        expect(plan.join('\n')).toMatch(/SEARCH c USING (COVERING )?INDEX links_canonical/);
+        // Never every edge of the session (or of a target) by session id alone.
+        expect(plan.some((d) => /links_session_(from|to) \(session_id=\?\)$/.test(d))).toBe(false);
     });
 
     it('leaves hreflang analysis out of list sessions', () => {
