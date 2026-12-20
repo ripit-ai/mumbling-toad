@@ -89,15 +89,19 @@ function thirdPartyLicenses() {
     const packages = files
         .filter((file) => basename(file) === 'package.json' && /node_modules[/\\](@[^/\\]+[/\\])?[^/\\]+$/.test(dirname(file)))
         .sort();
+    let apache = null;
     for (const file of packages) {
         const dir = dirname(join(app, file));
         const { name: pkg, version: v, license } = JSON.parse(readFileSync(join(app, file), 'utf8'));
         const texts = readdirSync(dir).filter((f) => /^(licen[cs]e|copying|notice|third-?party)/i.test(f) && lstatSync(join(dir, f)).isFile());
-        out.push(section(
-            `${pkg} ${v} (${typeof license === 'string' ? license : 'see below'})`,
-            texts.length > 0 ? texts.map((f) => readFileSync(join(dir, f), 'utf8').trim()).join('\n\n') : 'The package has no licence file.',
-        ));
+        const text = texts.map((f) => readFileSync(join(dir, f), 'utf8').trim()).join('\n\n');
+        apache ??= /Apache License\s+Version 2\.0, January 2004[\s\S]*?END OF TERMS AND CONDITIONS/.exec(text)?.[0] ?? null;
+        const none = `The package has no licence file.${license === 'Apache-2.0' ? ' The Apache License 2.0 is at the end of this file.' : ''}`;
+        out.push(section(`${pkg} ${v} (${typeof license === 'string' ? license : 'see below'})`, text || none));
     }
+    // Its terms ask that everyone who gets the software gets a copy, and some packages leave it out.
+    if (!apache) throw new Error('No package has the text of the Apache License');
+    out.push(section('Apache License 2.0', apache));
     if (!existsSync(join(app, 'node_modules')) || packages.length === 0) throw new Error('No packages found');
     return out.join('');
 }

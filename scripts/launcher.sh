@@ -8,5 +8,5 @@ while [ -L "$self" ]; do
         *) self=$(dirname "$self")/$target ;;
     esac
 done
-here=$(cd "$(dirname "$self")" && pwd -P) || exit 1
+here=$(CDPATH= cd -- "$(dirname "$self")" && pwd -P) || exit 1
 exec "$here/node" "$here/app/dist/cli.js" "$@"

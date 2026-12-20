@@ -1,8 +1,9 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CHROMIUM_MISSING_MESSAGE } from '../crawler/renderer.js';
-import { tmpFile } from '../storage/test-helpers.js';
-import { installBrowser, parseProgress, probeBrowser, type InstallProgress } from './install.js';
+import { tmpDir, tmpFile } from '../storage/test-helpers.js';
+import { browserFolder, installBrowser, parseProgress, probeBrowser, type InstallProgress } from './install.js';
 
 /** A stand-in for Playwright's installer: runs `code` in Node. */
 const script = (code: string): string[] => {
@@ -33,6 +34,17 @@ describe('probeBrowser', () => {
         const state = await probeBrowser(process.execPath);
         expect(state.kind).toBe('broken');
     }, 30_000);
+
+    it('is missing when its download was cut short while unpacking, so that it is downloaded again', async () => {
+        const folder = tmpDir();
+        expect(await probeBrowser(process.execPath, folder)).toEqual({ kind: 'missing' });
+        writeFileSync(join(folder, 'INSTALLATION_COMPLETE'), '');
+        expect((await probeBrowser(process.execPath, folder)).kind).toBe('broken');
+    }, 30_000);
+
+    it('knows the folder Playwright marks as complete', () => {
+        expect(existsSync(join(browserFolder()!, 'INSTALLATION_COMPLETE'))).toBe(true);
+    });
 });
 
 describe('installBrowser', () => {
@@ -53,6 +65,13 @@ describe('installBrowser', () => {
             process.exitCode = 1;`);
         await expect(installBrowser({ command })).rejects.toThrow(new Error('getaddrinfo ENOTFOUND cdn.playwright.dev'));
         await expect(installBrowser({ command: script('process.exitCode = 3') })).rejects.toThrow('The installer stopped with code 3');
+    });
+
+    it('names a full disk, which the installer prints in another form', async () => {
+        const command = script(`
+            console.error("[Error: ENOSPC: no space left on device, write] {\\n  errno: -28\\n}\\nError: Failed to download X, caused by\\nError: Download failure, code=1");
+            process.exitCode = 1;`);
+        await expect(installBrowser({ command })).rejects.toThrow(new Error('ENOSPC: no space left on device, write'));
     });
 
     it('ends the installer, and what it started, before it reports a cancel', async () => {

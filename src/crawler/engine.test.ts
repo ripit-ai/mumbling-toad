@@ -242,27 +242,26 @@ describe('CrawlEngine (SQLite-backed)', () => {
     }, 20_000);
 
     it('stops writing when another process takes the session lock over', async () => {
-        // The slow pages answer once the engine has noticed, however slow the machine is.
+        // The slow page answers once the engine has noticed, and nothing else runs beside it, however slow the machine is.
         let answer = () => {};
         const after = new Promise<void>((resolve) => (answer = resolve));
         const routes: Record<string, FixtureRoute> = {
-            '/': { body: '<a href="/slow1">1</a><a href="/slow2">2</a><a href="/later">3</a>' },
-            '/slow1': { body: '<a href="/x1">x</a>', after },
-            '/slow2': { body: '<a href="/x2">x</a>', after },
+            '/': { body: '<a href="/slow">1</a><a href="/later">2</a>' },
+            '/slow': { body: '<a href="/x">x</a>', after },
             '/later': { body: 'later' },
         };
         site = await startFixtureSite(routes);
         store = Store.open(tmpFile());
-        const sid = makeSession(store, `${site.url}/`, { ...FAST, maxConcurrency: 2 });
+        const sid = makeSession(store, `${site.url}/`, { ...FAST, maxConcurrency: 1 });
         const { cb, errors, completed } = callbacks();
         const engine = new CrawlEngine(store, sid, cb, { heartbeatIntervalMs: 50 });
         const run = engine.start('new');
 
         const deadline = Date.now() + 10_000;
-        // Wait for both slow fetches to be in flight and for the start page's row to be flushed: a write
+        // Wait for the slow fetch to be in flight and for the start page's row to be flushed: a write
         // still buffered at takeover time may land before the next heartbeat notices (accepted window).
         const flushed = () => store!.db.prepare('SELECT COUNT(*) AS n FROM pages WHERE session_id = ?').get(sid)!['n'] === 1;
-        while ((site.requests.filter((r) => r.path.startsWith('/slow')).length < 2 || !flushed()) && Date.now() < deadline) {
+        while ((!site.requests.some((r) => r.path === '/slow') || !flushed()) && Date.now() < deadline) {
             await new Promise((r) => setTimeout(r, 10));
         }
         // Another process found our heartbeat stale and took the session over.
@@ -281,7 +280,7 @@ describe('CrawlEngine (SQLite-backed)', () => {
             await new Promise((r) => setTimeout(r, 10));
         }
         expect(errors.some((e) => e.includes('lost session lock'))).toBe(true);
-        // Let the slow requests finish: their results must not be written.
+        // Let the slow request finish: its result must not be written.
         answer();
         await new Promise((r) => setTimeout(r, 1500));
         await Promise.race([run.catch(() => {}), new Promise((r) => setTimeout(r, 2000))]);

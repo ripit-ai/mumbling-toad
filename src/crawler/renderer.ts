@@ -428,7 +428,9 @@ export function launchFailure(err: unknown): Error {
     if (MISSING_EXECUTABLE.test(text)) return new Error(CHROMIUM_MISSING_MESSAGE, { cause: err });
     if (SANDBOX_FAILED.test(text)) return new Error(CHROMIUM_SANDBOX_MESSAGE, { cause: err });
     if (MISSING_LIBRARIES.test(text)) return new Error(librariesMessage(text), { cause: err });
-    return err instanceof Error ? err : new Error(text);
+    // The rest is the browser's whole command line and log.
+    const line = text.replace(/^browserType\.launch:\s*/, '').split('\n')[0]!.trim();
+    return new Error(`The browser could not start: ${line}`, { cause: err });
 }
 
 /** Playwright's boxed, many-line error as one line: its apt-get command, else the libraries it lists. */

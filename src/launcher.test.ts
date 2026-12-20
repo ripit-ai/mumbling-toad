@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { tmpDir } from './storage/test-helpers.js';
 
@@ -25,10 +25,10 @@ function download(): string {
 }
 
 const ARGS = ['x y', '--flag', '', 'https://e.com/?a=1&b=2'];
-const run = (launcher: string) => {
+const run = (launcher: string, cwd = tmpDir(), env = process.env) => {
     const result = windows
-        ? spawnSync([launcher, ...ARGS].map((a) => `"${a}"`).join(' '), { shell: true, encoding: 'utf8', cwd: tmpDir() })
-        : spawnSync(launcher, ARGS, { encoding: 'utf8', cwd: tmpDir() });
+        ? spawnSync([launcher, ...ARGS].map((a) => `"${a}"`).join(' '), { shell: true, encoding: 'utf8', cwd, env })
+        : spawnSync(launcher, ARGS, { encoding: 'utf8', cwd, env });
     return { status: result.status, args: JSON.parse(result.stdout || 'null') as unknown, stderr: result.stderr };
 };
 
@@ -43,5 +43,11 @@ describe('the download\u2019s launcher', () => {
         symlinkSync(relative(bin, launcher), join(bin, 'first'));
         symlinkSync('first', join(bin, 'toad'));
         expect(run(join(bin, 'toad'))).toEqual({ status: 7, args: ARGS, stderr: '' });
+    });
+
+    it.skipIf(windows)('works by a relative path when CDPATH is set', () => {
+        const folder = dirname(download());
+        const env = { ...process.env, CDPATH: `.:${dirname(folder)}` };
+        expect(run(`${basename(folder)}/mumbling-toad`, dirname(folder), env)).toEqual({ status: 7, args: ARGS, stderr: '' });
     });
 });

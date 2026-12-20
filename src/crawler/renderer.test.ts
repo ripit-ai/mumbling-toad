@@ -445,6 +445,11 @@ describe('Renderer', () => {
             .toBe('The browser needs system libraries that are not installed: libnss3.so, libgbm.so.1');
     });
 
+    it('gives any other launch failure as one line', () => {
+        const err = new Error('browserType.launch: Target page, context or browser has been closed\nBrowser logs:\n\n<launching> /x/chrome --a --b');
+        expect(launchFailure(err).message).toBe('The browser could not start: Target page, context or browser has been closed');
+    });
+
     it('reports a missing Chromium with the install command', { timeout: TIMEOUT }, async () => {
         await expect(launch({ executablePath: '/nonexistent/chrome' })).rejects.toThrow(
             new Error(CHROMIUM_MISSING_MESSAGE),

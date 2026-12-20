@@ -4,20 +4,40 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
+import { chromium } from 'playwright';
 import { CHROMIUM_MISSING_MESSAGE, launchBrowser } from '../crawler/renderer.js';
 
 export type BrowserState = { kind: 'ready' } | { kind: 'missing' } | { kind: 'broken'; message: string };
 
-/** Start the browser and close it again: the only check that also finds missing system libraries. */
-export async function probeBrowser(executablePath?: string): Promise<BrowserState> {
+/**
+ * The folder Playwright keeps the headless shell in, whether or not it is there; null if it can't be told.
+ * Playwright only names the full browser's path: the shell is beside it, under the same build number.
+ */
+export function browserFolder(): string | null {
+    let full = chromium.executablePath();
+    while (!/^chromium-\d+$/.test(basename(full))) {
+        if (dirname(full) === full) return null;
+        full = dirname(full);
+    }
+    return join(dirname(full), basename(full).replace('chromium-', 'chromium_headless_shell-'));
+}
+
+/**
+ * Start the browser and close it again: the only check that also finds missing system libraries.
+ * One that can't start because its download was cut short while unpacking is missing: Playwright marks a
+ * folder when it is complete, and its installer downloads an unmarked one again.
+ */
+export async function probeBrowser(executablePath?: string, folder = executablePath ? null : browserFolder()): Promise<BrowserState> {
     try {
         await (await launchBrowser(executablePath)).close();
         return { kind: 'ready' };
     } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        return message === CHROMIUM_MISSING_MESSAGE ? { kind: 'missing' } : { kind: 'broken', message };
+        const incomplete = folder !== null && !existsSync(join(folder, 'INSTALLATION_COMPLETE'));
+        return message === CHROMIUM_MISSING_MESSAGE || incomplete ? { kind: 'missing' } : { kind: 'broken', message };
     }
 }
 
@@ -83,7 +103,7 @@ export async function installBrowser(opts: {
             return;
         }
         // The first error is the cause; the installer then wraps it in more general ones.
-        reason ??= /^\s*(?:\w*Error): (.+)/.exec(stripVTControlCharacters(line))?.[1]?.trim() ?? null;
+        reason ??= /^\s*\[?(?:\w*Error): (.+?)(?:\] \{)?$/.exec(stripVTControlCharacters(line))?.[1]?.trim() ?? null;
     };
     const ends = [child.stdout, child.stderr].map((stream) => {
         let rest = '';
