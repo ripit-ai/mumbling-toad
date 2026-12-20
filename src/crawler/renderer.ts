@@ -109,12 +109,21 @@ function withoutFragment(url: string): string {
 /**
  * Add the credentials to the page's requests, deciding on each redirect hop's own URL. Playwright's
  * `route.continue({ headers })` can't do this: it repeats added headers after a redirect, even to another site.
- * Requests made inside an iframe from another site run in a target of their own and get no credentials.
+ * Only the page itself and frames showing a covered URL get them: a frame from elsewhere could misuse them. (The
+ * client certificate can't be told apart by frame; Chromium presents it to its own hosts for the whole page.)
  */
 async function addCredentials(context: BrowserContext, page: Page, credentials: Credentials): Promise<void> {
     const session = await context.newCDPSession(page);
-    session.on('Fetch.requestPaused', ({ requestId, request }) => {
-        const extra = credentials.headersFor(request.url);
+    /** Frames showing a URL the credentials don't cover. */
+    const foreign = new Set<string>();
+    session.on('Page.frameNavigated', ({ frame }) => {
+        // A blank or srcdoc frame is part of the page that made it.
+        if (/^https?:/i.test(frame.url) && !credentials.covers(frame.url)) foreign.add(frame.id);
+        else foreign.delete(frame.id);
+    });
+    await session.send('Page.enable');
+    session.on('Fetch.requestPaused', ({ requestId, request, frameId }) => {
+        const extra = foreign.has(frameId) ? null : credentials.headersFor(request.url);
         let headers: { name: string; value: string }[] | undefined;
         if (extra) {
             const merged = new Map(Object.entries(request.headers).map(([name, value]) => [name.toLowerCase(), value]));
@@ -153,10 +162,7 @@ export class Renderer {
             permissions: ['local-network-access'],
             serviceWorkers: 'block',
         };
-        const certificates = opts.credentials?.certificateOrigins() ?? [];
-        if (certificates.length > 0) {
-            this.contextOptions.clientCertificates = certificates.map(({ origin, certificate }) => ({ origin, ...certificate }));
-        }
+
     }
 
     static async launch(opts: RendererOptions): Promise<Renderer> {
@@ -174,13 +180,23 @@ export class Renderer {
         const running = await this.ensureRunning();
         let context: BrowserContext | null = null;
         try {
-            context = await running.browser.newContext(this.contextOptions);
+            context = await running.browser.newContext({ ...this.contextOptions, ...this.certificatesFor(input.url) });
             return await this.renderIn(context, input);
         } catch (err) {
             throw await this.classify(err, running);
         } finally {
             if (context) await closeWithin(context, CONTEXT_CLOSE_TIMEOUT_MS);
         }
+    }
+
+    /** The page's credentials. A page on another host gets none: its scripts could use them against the covered one. */
+    private credentialsFor(url: string): Credentials | null {
+        return this.opts.credentials?.covers(url) ? this.opts.credentials : null;
+    }
+
+    private certificatesFor(url: string): Pick<BrowserContextOptions, 'clientCertificates'> {
+        const certificates = this.credentialsFor(url)?.certificateOrigins() ?? [];
+        return certificates.length > 0 ? { clientCertificates: certificates.map(({ origin, certificate }) => ({ origin, ...certificate })) } : {};
     }
 
     /** Closes the browser. Every call returns the same promise, settled once the browser has closed. */
@@ -289,7 +305,8 @@ export class Renderer {
 
         page = await context.newPage();
         const loaded = page;
-        if (this.opts.credentials) await addCredentials(context, loaded, this.opts.credentials);
+        const credentials = this.credentialsFor(input.url);
+        if (credentials) await addCredentials(context, loaded, credentials);
         // Registered after our page exists: any later page in the context is a pop-up. Close it (the route
         // above has already aborted its navigation).
         context.on('page', (other) => {

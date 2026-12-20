@@ -1,5 +1,5 @@
 import { lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
 import { UsageError } from '../sessions/launch.js';
@@ -69,5 +69,33 @@ describe('settings files', () => {
         expect(() => saveConfigFile(join(missing, 'x.json'), EDITED)).toThrow(UsageError);
         expect(() => saveConfigFile(join(missing, 'x.json'), EDITED)).toThrow(missing);
         expect(readdirSync(dir)).toEqual([]);
+    });
+});
+
+describe('credentials in settings files', () => {
+    const auth = { hosts: ['api.e.com'], headers: { 'X-A': '${A}' }, clientCertificate: { pfx: 'c.p12' } };
+    it('take paths from the config file\u2019s folder, and load again after saving', () => {
+        const path = join(tmpDir(), 'client.json');
+        writeFileSync(path, JSON.stringify({ auth }));
+        const loaded = readConfigFile(path);
+        expect(loaded.auth).toEqual({ ...auth, clientCertificate: { pfx: join(dirname(path), 'c.p12') } });
+        const copy = join(tmpDir(), 'copy.json');
+        saveConfigFile(copy, { ...DEFAULT_CRAWL_OPTIONS, ...loaded });
+        expect(readConfigFile(copy).auth).toEqual(loaded.auth);
+        saveConfigFile(copy, DEFAULT_CRAWL_OPTIONS);
+        expect(readConfigFile(copy).auth).toBeNull();
+    });
+    it('are never saved as personal defaults', () => {
+        const path = join(tmpDir(), 'config.json');
+        savePersonalConfig(path, { ...DEFAULT_CRAWL_OPTIONS, maxPages: 5, auth });
+        expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ maxPages: 5 });
+    });
+    it('are named when wrong, and a syntax error doesn\u2019t quote the file', () => {
+        const path = join(tmpDir(), 'client.json');
+        writeFileSync(path, '{"auth": {"header": {}}}');
+        expect(() => readConfigFile(path)).toThrow(`${path}: "auth": unknown key "header"`);
+        writeFileSync(path, '{"auth": {"headers": {"X": hunter2}}}');
+        expect(() => readConfigFile(path)).toThrow(`${path}: not valid JSON`);
+        expect(() => readConfigFile(path)).not.toThrow('hunter2');
     });
 });

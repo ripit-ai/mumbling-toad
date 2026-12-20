@@ -20,9 +20,9 @@ import type { Store } from '../storage/store.js';
 export const CRAWLEE_VERSION = '4.0.0';
 
 /** The only options that may change when a session is resumed; scope options stay locked. */
-export type RuntimeOverrides = Partial<Pick<CrawlOptions, 'maxPages' | 'maxConcurrency' | 'requestDelayMs'>>;
+export type RuntimeOverrides = Partial<Pick<CrawlOptions, 'maxPages' | 'maxConcurrency' | 'requestDelayMs' | 'auth'>>;
 
-const RUNTIME_KEYS = ['maxPages', 'maxConcurrency', 'requestDelayMs'] as const;
+const RUNTIME_KEYS = ['maxPages', 'maxConcurrency', 'requestDelayMs', 'auth'] as const;
 
 export class SessionNotFoundError extends Error {
     constructor(readonly sessionId: number) {
@@ -34,8 +34,7 @@ export class SessionNotFoundError extends Error {
 function applyOverrides(base: CrawlOptions, overrides: RuntimeOverrides): CrawlOptions {
     const options: CrawlOptions = { ...base };
     for (const key of RUNTIME_KEYS) {
-        const value = overrides[key];
-        if (value !== undefined) options[key] = value;
+        if (overrides[key] !== undefined) Object.assign(options, { [key]: overrides[key] });
     }
     return options;
 }
@@ -75,8 +74,8 @@ export function createListSession(store: Store, urls: readonly string[], source:
 }
 
 /**
- * Take the lock on a session to continue it: apply the runtime overrides (only max pages, concurrency
- * and request delay; anything else is ignored), put in-progress queue rows back to pending and mark it
+ * Take the lock on a session to continue it: apply the runtime overrides (only max pages, concurrency,
+ * request delay and credentials; anything else is ignored), put in-progress queue rows back to pending and mark it
  * `running`. Throws SessionLockedError if another live process holds a fresh lock.
  */
 export function prepareResume(store: Store, id: number, overrides: RuntimeOverrides = {}): SessionRecord {

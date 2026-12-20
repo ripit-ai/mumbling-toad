@@ -10,7 +10,7 @@ import { useTerminalSize } from '../hooks/use-terminal-size.js';
 import { MAX_RULES, parseExtractionRule, parseSearchRule } from '../crawler/custom-rules.js';
 import {
   BROWSER_MEMORY_NOTE, OPTIONS_SECTIONS, crawlScopeLabel, displayOptionValue, fieldLocked, nextSection, parseRenderWait,
-  renderJsLabel, screenshotLabel, stepScreenshots, toggleCrawlScope, userAgentLabel, type OptionsMode, type OptionsSection,
+  renderJsLabel, screenshotLabel, stepScreenshots, toggleCrawlScope, userAgentLabel, type FieldKey, type OptionsMode, type OptionsSection,
 } from './options-mode.js';
 
 export interface OptionsSaving {
@@ -47,7 +47,7 @@ interface FieldConfig {
   type: FieldType;
 }
 
-const FIELDS: Record<keyof CrawlOptions, FieldConfig> = {
+const FIELDS: Record<FieldKey, FieldConfig> = {
   maxConcurrency: { label: 'Concurrency Limit', type: 'number' },
   requestDelayMs: { label: 'Request Delay (ms)', type: 'number' },
   maxPages: { label: 'Max Pages', type: 'number' },
@@ -118,7 +118,7 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
   const [footer, setFooter] = useState<Footer | null>(null);
 
   const sectionKeys = OPTIONS_SECTIONS.find((s) => s.id === section)!.fields;
-  const locked = (key: keyof CrawlOptions) => fieldLocked(key, mode, currentOptions);
+  const locked = (key: FieldKey) => fieldLocked(key, mode, currentOptions);
 
   // An error message clears itself after 3 seconds.
   useEffect(() => {
@@ -128,7 +128,7 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
   }, [error]);
 
   /** Applies the edit buffer to a field. Returns false (and shows an error) when the value is invalid. */
-  const commitEdit = (key: keyof CrawlOptions): boolean => {
+  const commitEdit = (key: FieldKey): boolean => {
     const type = FIELDS[key].type;
     if (type === 'viewport') {
       const size = parseViewportSize(editBuffer);
@@ -155,7 +155,7 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
   };
 
   /** ←/→ on a multi-value field. */
-  const stepField = (key: keyof CrawlOptions, dir: 1 | -1) => {
+  const stepField = (key: FieldKey, dir: 1 | -1) => {
     switch (FIELDS[key].type) {
       case 'scope':
         setCurrentOptions((prev) => ({ ...prev, crawlScope: toggleCrawlScope(prev.crawlScope) }));
@@ -282,7 +282,7 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
     );
   }
 
-  const rawValueText = (key: keyof CrawlOptions): string => {
+  const rawValueText = (key: FieldKey): string => {
     const o = currentOptions;
     switch (key) {
       case 'renderJs': return renderJsLabel(o.renderJs);
@@ -299,7 +299,7 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
   };
 
   // Every shown value is made terminal-safe: stored options may come from someone else's database.
-  const valueText = (key: keyof CrawlOptions): string => displayOptionValue(rawValueText(key));
+  const valueText = (key: FieldKey): string => displayOptionValue(rawValueText(key));
 
   return (
     <Box 

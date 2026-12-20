@@ -5,6 +5,7 @@ import { exportToJson } from './json.js';
 import {
   renderIssuesMarkdown, sitemapXml, writeBrokenLinksCsv, writeCompareCsv, writeCustomCsv, writeImagesCsv, writeIssuesCsv, writeRedirectsCsv, writeSitemapsCsv,
 } from './reports.js';
+import { hideDirectValues } from '../credentials/spec.js';
 import { rebuildStats } from '../storage/stats.js';
 import { customColumns } from '../components/custom-view-model.js';
 import type { PageQuery } from '../storage/page-query.js';
@@ -73,7 +74,7 @@ export function exportResults(
     {
       id: session.id,
       startUrl: session.startUrl,
-      options: session.options,
+      options: { ...session.options, auth: session.options.auth && hideDirectValues(session.options.auth) },
       startedAt: session.startedAt,
       endedAt: session.endedAt,
     },

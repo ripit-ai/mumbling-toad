@@ -18,6 +18,8 @@ import {
 import { formatSessionList } from './sessions/format.js';
 import type { CrawlOptions } from './crawler/types.js';
 import { personalConfigPath } from './config/paths.js';
+import { prepareCredentials } from './credentials/prepare.js';
+import { resolveCredentials, type Credentials } from './credentials/resolve.js';
 import { resolveSettings, type Settings } from './config/settings.js';
 import { resolveHeadless, type HeadlessSettings } from './headless/flags.js';
 import { runHeadless, type HeadlessJob } from './headless/run.js';
@@ -37,6 +39,8 @@ const cli = meow(`
 	                         of an XML sitemap
 	  --config <file.json>   Crawl settings from a file (Options, s saves one), in
 	                         place of your saved defaults
+	  --auth <file.json>     Credentials for a site that needs them: headers, basic
+	                         auth or a client certificate (see the README)
 	  --sessions             List the sessions in the database and exit
 	  --resume <id>          Continue a stopped or interrupted session
 	  --restart <id>         Clear a session's data and crawl it again
@@ -86,6 +90,7 @@ const cli = meow(`
 		yes: { type: 'boolean' },
 		headless: { type: 'boolean' },
 		config: { type: 'string' },
+		auth: { type: 'string' },
 		maxPages: { type: 'string' },
 		export: { type: 'string' },
 		outputDir: { type: 'string' },
@@ -159,7 +164,7 @@ try {
 	if (headless.headless && plan.kind === 'new' && plan.url === undefined && plan.list === undefined) {
 		throw new UsageError('Headless mode needs a URL, --list, --resume, --restart or --open');
 	}
-	settings = resolveSettings({ configPath: cli.flags.config, headless: headless.headless, launch: plan.kind, personalPath });
+	settings = resolveSettings({ configPath: cli.flags.config, headless: headless.headless, launch: plan.kind, personalPath, authPath: cli.flags.auth });
 } catch (err) {
 	// A config file may come from someone else, and its keys are quoted in the message.
 	if (err instanceof UsageError) fail(sanitizeForTerminal(err.message));
@@ -179,9 +184,10 @@ let loadedList: LoadedList | undefined;
 if (plan.kind === 'new' && plan.list !== undefined) {
 	if (plan.list === '-' && !headless.headless) fail('--list - (stdin) needs --headless');
 	try {
+		const credentials = newOptions.auth ? resolveCredentials(newOptions.auth, null) : null;
 		loadedList = await loadUrlList(plan.list, {
 			readStdin,
-			fetchSitemapUrls: (url) => fetchSitemapUrls(url, newOptions.userAgent),
+			fetchSitemapUrls: (url) => fetchSitemapUrls(url, newOptions.userAgent, { credentials }),
 		});
 	} catch (err) {
 		fail(err instanceof Error ? err.message : String(err));
@@ -287,6 +293,22 @@ if (headless.headless) {
 	process.exit(await runHeadlessCli());
 }
 
+/** The crawl's credentials, accepted by the site; null when it has none or nothing is crawled. */
+async function headlessCredentials(): Promise<Credentials | null> {
+	if (plan.kind === 'new') {
+		const listUrls = loadedList?.urls;
+		return prepareCredentials({
+			auth: newOptions.auth, startUrl: listUrls?.[0] ?? normalizeUrl(plan.url!), userAgent: newOptions.userAgent, ...(listUrls ? { listUrls } : {}),
+		});
+	}
+	if (plan.kind !== 'resume' && plan.kind !== 'restart') return null;
+	const session = store.sessions.get(plan.id)!;
+	return prepareCredentials({
+		auth: settings.authOverride ?? session.options.auth, startUrl: session.startUrl, userAgent: session.options.userAgent,
+		...(session.mode === 'list' ? { listUrls: store.lists.urls(session.id) } : {}),
+	});
+}
+
 /** The headless run: create or prepare the session, run it, and resolve with the exit code. */
 async function runHeadlessCli(): Promise<number> {
 	const out = (line: string) => process.stdout.write(`${line}\n`);
@@ -306,7 +328,10 @@ async function runHeadlessCli(): Promise<number> {
 			return 1;
 		}
 	}
+	let credentials: Credentials | null;
 	try {
+		// Before anything is created, changed or (on a restart) deleted.
+		credentials = await headlessCredentials();
 		if (plan.kind === 'new') {
 			if (loadedList) {
 				err(`${describeUrlList(loadedList)} from ${loadedList.source}`);
@@ -317,7 +342,7 @@ async function runHeadlessCli(): Promise<number> {
 			mode = 'new';
 		} else if (plan.kind === 'resume' || plan.kind === 'restart') {
 			// Only the runtime options change on a resume or restart; the scope stays as crawled.
-			const overrides: RuntimeOverrides = {};
+			const overrides: RuntimeOverrides = settings.authOverride ? { auth: settings.authOverride } : {};
 			for (const key of ['maxPages', 'maxConcurrency', 'requestDelayMs'] as const) {
 				if (settings.fromFile[key] !== undefined) overrides[key] = settings.fromFile[key];
 			}
@@ -331,6 +356,7 @@ async function runHeadlessCli(): Promise<number> {
 			return 1;
 		}
 	} catch (e) {
+		if (plan.kind === 'resume' || plan.kind === 'restart') store.sessions.releaseLock(plan.id);
 		const message = sessionErrorMessage(e);
 		err(message ?? (e instanceof Error ? e.message : String(e)));
 		closeStore();
@@ -342,7 +368,7 @@ async function runHeadlessCli(): Promise<number> {
 	process.once('SIGTERM', onSignal);
 	try {
 		return await runHeadless({
-			store, sessionId, mode, exports: headless.exports, outputDir: headless.outputDir, failOn: headless.failOn,
+			store, sessionId, mode, credentials, exports: headless.exports, outputDir: headless.outputDir, failOn: headless.failOn,
 			stdout: out, stderr: err, signal: stop.signal, compareWith: headless.compareWith, failOnNew: headless.failOnNew,
 		});
 	} finally {

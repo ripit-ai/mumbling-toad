@@ -2,6 +2,8 @@
  * Shared TypeScript types for the SEO crawler TUI application.
  */
 
+import type { AuthSetting } from '../credentials/spec.js';
+
 /** Lifecycle status of a persisted crawl session. */
 export type SessionStatus = 'running' | 'paused' | 'interrupted' | 'stopped' | 'finished';
 
@@ -145,6 +147,12 @@ export interface CrawlOptions {
 
   /** Custom extraction rules, one line each (see crawler/custom-rules.ts); at most 20 */
   customExtraction: string[];
+
+  /**
+   * Credentials for sites that need them, as written by the person: references and paths, which are read when a
+   * crawl starts (default: null)
+   */
+  auth: AuthSetting | null;
 }
 
 /** The crawl boundary: see CrawlOptions.crawlScope. */

@@ -1,5 +1,5 @@
 import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
 import { UsageError } from '../sessions/launch.js';
@@ -40,7 +40,29 @@ describe('resolveSettings', () => {
 
     it('uses the built-in defaults without a personal file', () => {
         const s = resolveSettings({ configPath: undefined, headless: false, launch: 'new', personalPath: `${personalPath}.none` });
-        expect(s).toEqual({ options: DEFAULT_CRAWL_OPTIONS, source: 'built-in defaults', fromFile: {} });
+        expect(s).toEqual({ options: DEFAULT_CRAWL_OPTIONS, source: 'built-in defaults', fromFile: {}, authOverride: null });
+    });
+
+    it('puts --auth in place of the config file\u2019s credentials, and offers it to resume and restart', () => {
+        const authPath = join(dirname(configPath), 'auth.json');
+        writeFileSync(authPath, '{"headers": {"X-A": "a"}}');
+        writeFileSync(configPath, '{"auth": {"headers": {"X-B": "b"}}}');
+        const run = (over: Partial<Parameters<typeof resolveSettings>[0]>) =>
+            resolveSettings({ configPath: undefined, headless: false, launch: 'new', personalPath, authPath, ...over });
+        expect(run({ authPath: undefined, configPath }).options.auth).toEqual({ headers: { 'X-B': 'b' } });
+        expect(run({ configPath }).options.auth).toEqual({ file: authPath });
+        expect(run({}).source).toBe('your defaults');
+        for (const headless of [true, false]) {
+            for (const launch of ['resume', 'restart'] as const) expect(run({ headless, launch }).authOverride).toEqual({ file: authPath });
+            for (const launch of ['open', 'list', 'delete'] as const) expect(() => run({ headless, launch })).toThrow('--auth applies only to a crawl');
+        }
+        writeFileSync(authPath, '{"header": {}}');
+        expect(() => run({})).toThrow(`${authPath}: unknown key "header"`);
+    });
+
+    it('refuses credentials in the personal defaults', () => {
+        writeFileSync(personalPath, '{"auth": {"headers": {"X-A": "a"}}}');
+        expect(() => resolveSettings({ configPath: undefined, headless: false, launch: 'new', personalPath })).toThrow(/personal defaults.*--config.*--auth/);
     });
 
     it('stops a new crawl in the interface on a broken personal file, and nothing else', () => {

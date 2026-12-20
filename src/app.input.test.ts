@@ -626,7 +626,7 @@ describe('App list mode', () => {
     });
 
     it('starts from the settings it is given: shown in Options and stored with the session', async () => {
-        const settings = { options: { ...DEFAULT_CRAWL_OPTIONS, maxPages: 1234 }, source: 'client.json', fromFile: {} };
+        const settings = { options: { ...DEFAULT_CRAWL_OPTIONS, maxPages: 1234 }, source: 'client.json', fromFile: {}, authOverride: null };
         const prompt = renderApp({ settings });
         await tick();
         prompt.stdin.write('\x0f');

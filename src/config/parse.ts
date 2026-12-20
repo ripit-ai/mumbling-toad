@@ -3,6 +3,7 @@ import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
 import { validatePattern } from '../crawler/scope.js';
 import { MAX_SIDE, MIN_SIDE } from '../crawler/viewports.js';
 import type { CrawlOptions } from '../crawler/types.js';
+import { parseAuthSetting } from '../credentials/spec.js';
 import { UsageError } from '../sessions/launch.js';
 import { duplicateNameError, MAX_RULES, parseExtractionRule, parseSearchRule } from '../crawler/custom-rules.js';
 
@@ -53,6 +54,16 @@ const viewport: Check = (key, value) => {
     if (!ok) fail(`"${key}" must be { "preset": ${presets.join('|')}, "width": ${MIN_SIDE}-${MAX_SIDE}, "height": ${MIN_SIDE}-${MAX_SIDE} }`);
 };
 
+/** Paths in it are made absolute by readConfigFile, which knows the folder. */
+const auth: Check = (key, value) => {
+    if (value === null) return;
+    try {
+        parseAuthSetting(value, '/');
+    } catch (err) {
+        fail(`"${key}": ${err instanceof Error ? err.message : String(err)}`);
+    }
+};
+
 const CHECKS: Record<keyof CrawlOptions, Check> = {
     maxConcurrency: wholeNumber(1, 50),
     requestDelayMs: wholeNumber(0, 600_000),
@@ -75,6 +86,7 @@ const CHECKS: Record<keyof CrawlOptions, Check> = {
     crawlScope: oneOf('subdomain', 'domain'),
     customSearch: rules(parseSearchRule),
     customExtraction: rules(parseExtractionRule),
+    auth,
 };
 
 /**
@@ -96,7 +108,9 @@ function parse(json: string): Partial<CrawlOptions> {
     try {
         parsed = JSON.parse(json);
     } catch (err) {
-        return fail(`not valid JSON (${err instanceof Error ? err.message : String(err)})`);
+        // The message may end with the text around the mistake, which could be a secret: keep what comes before it.
+        const why = (err instanceof Error ? err.message : String(err)).replace(/,? (?:\.\.\.)?".*$/s, '');
+        return fail(`not valid JSON (${why})`);
     }
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return fail('must be a JSON object of crawl options');
     const out: Record<string, unknown> = {};

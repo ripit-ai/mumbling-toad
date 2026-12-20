@@ -17,10 +17,10 @@ async function site(...args: Parameters<typeof startFixtureSite>): Promise<Fixtu
     return s;
 }
 
-async function render(url: string, body: string, auth: AuthSpec, opts: Partial<RendererOptions> = {}) {
+async function render(url: string, body: string, auth: AuthSpec, opts: Partial<RendererOptions> = {}, startUrl = url) {
     const renderer = await Renderer.launch({
         userAgent: 'TestAgent/1.0', viewport: { preset: 'medium-desktop', width: 1366, height: 768 },
-        blockAssets: false, renderWaitMs: 3000, screenshots: 'off', credentials: resolveCredentials(auth, url), ...opts,
+        blockAssets: false, renderWaitMs: 3000, screenshots: 'off', credentials: resolveCredentials(auth, startUrl), ...opts,
     });
     cleanups.push(() => renderer.close());
     return renderer.render({ url, status: 200, headers: { 'content-type': 'text/html' }, body: `<html><body>${body}</body></html>` });
@@ -73,6 +73,26 @@ describe('Renderer with credentials', () => {
         });
         expect(html).toContain('[locked api]');
         expect(secrets(own)).toEqual([['/api', 's3']]);
+    }, TIMEOUT);
+
+    it('gives nothing to a page on another host, whose scripts could use them against the covered one', async () => {
+        const own = await site({ '/api': {} });
+        const locked = await site({ '/api': {} }, '127.0.0.1', { requireCert: true });
+        const other = await site({}, '127.0.0.2');
+        await render(`${other.url}/`, calls(`${own.url}/api`), auth, {}, `${own.url}/`);
+        expect(secrets(own)).toEqual([['/api', undefined]]);
+        const cert = { clientCertificate: { pfx: testCert('client.p12'), passphrase: 'test-passphrase' } };
+        await render(`${other.url}/`, calls(`${locked.url}/api`), cert, {}, `${locked.url}/`);
+        expect(locked.requests).toEqual([]);
+    }, TIMEOUT);
+
+    it('tells the frames of a page apart', async () => {
+        const frame = { headers: { 'content-type': 'text/html' } };
+        const own = await site({ '/api': {}, '/frame': { ...frame, body: calls('/api?own') }, '/api?own': {}, '/api?neighbour': {} });
+        // Another port is the same site, so Chromium runs this frame beside the page's own.
+        const neighbour = await site({ '/': { ...frame, body: calls(`${own.url}/api?neighbour`) } });
+        await render(`${own.url}/`, `<iframe src="/frame"></iframe><iframe src="${neighbour.url}/"></iframe>`, auth);
+        expect(secrets(own).sort()).toEqual([['/api?neighbour', undefined], ['/api?own', 's3'], ['/frame', 's3']]);
     }, TIMEOUT);
 
     it('still blocks assets and reports script redirects', async () => {
