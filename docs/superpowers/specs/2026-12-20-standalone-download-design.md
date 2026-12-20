@@ -1,6 +1,6 @@
 # Standalone download from GitHub Releases
 
-**Status:** draft, awaiting approval
+**Status:** approved
 
 ## Why
 
@@ -89,6 +89,6 @@ Signing can be added later. It needs a paid Apple developer account and a Window
 
 A bundled browser, npm, Homebrew, winget, Docker, installers, single-file programs, code signing and automatic updates.
 
-## Open question
+## Licence
 
-**Licence:** `package.json` says ISC, but there is no `LICENSE` file. The licence and the name in its copyright line need confirming before the first release.
+MIT, copyright "The MumblingToad contributors". `package.json` says ISC today and changes with this work.
