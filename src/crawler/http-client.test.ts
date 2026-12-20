@@ -360,7 +360,8 @@ describe('fetchMetrics', () => {
             await res.text();
             const m = fetchMetrics(res)!;
             expect(m.ttfbMs).toBeGreaterThanOrEqual(90);
-            expect(m.totalMs - m.ttfbMs).toBeGreaterThanOrEqual(150);
+            // Lower bounds only: a busy machine can delay either reading, never shorten it.
+            expect(m.totalMs).toBeGreaterThanOrEqual(290);
         } finally {
             server.closeAllConnections();
             server.close();
