@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
-import type { AccessibilityResult, PageData, SocialTags } from '../crawler/types.js';
+import type { AccessibilityResult, SpellingResult, PageData, SocialTags } from '../crawler/types.js';
 import { accessibilityIssueId } from '../analysis/issues/accessibility.js';
 import { ISSUE_BY_ID } from '../analysis/issues/registry.js';
 import { countOf } from '../analysis/issues/types.js';
@@ -55,6 +55,20 @@ function socialLines(social: SocialTags | null): DetailField[] {
   if (!social) return [];
   const set = SOCIAL_LABELS.filter(([key]) => social[key] !== '').map(([key, name]) => ({ label: `  ${name}`, value: social[key] }));
   return [{ label: 'Social', value: set.length === 0 ? '(none)' : '' }, ...set];
+}
+
+/** The words no dictionary has, or why there are none; nothing for rows never checked. */
+function spellingLines(result: SpellingResult | null): DetailField[] {
+  if (!result) return [];
+  const { language, words, total, skipped } = result;
+  if (skipped === 'no-dictionary') return [{ label: 'Spelling', value: `Not checked: no dictionary for ${language}` }];
+  if (skipped) return [{ label: 'Spelling', value: `Not checked: the text doesn’t seem to be in the page’s language (${language})` }];
+  if (total === 0) return [{ label: 'Spelling', value: `No mistakes found (${language})` }];
+  return [
+    { label: 'Spelling', value: `${countOf(total, 'possible mistake')} (${language})`, color: 'yellow' },
+    ...words.map(({ word, count, suggestion }) => ({ label: '', value: `${word}${suggestion ? ` → ${suggestion}` : ''}${count > 1 ? ` (${count}×)` : ''}` })),
+    ...(total > words.length ? [{ label: '', value: `… ${total - words.length} more` }] : []),
+  ];
 }
 
 /** The accessibility rules the page breaks, each with its first elements; nothing for rows never checked. */
@@ -135,6 +149,7 @@ export function buildFields(page: PageData, chain?: RedirectChain, sitemaps?: re
         ...page.structured.errors.map((value) => ({ label: '', value, color: 'red' as const })),
       ]
       : []),
+    ...spellingLines(page.spelling),
     ...accessibilityLines(page.accessibility),
     ...socialLines(page.social),
     ...(page.custom

@@ -42,7 +42,8 @@ interface Found {
 export class SpellingChecker {
     private readonly dictionaries: Dictionaries;
     private readonly ignored: ReadonlySet<string>;
-    private readonly suggestions = new Map<string, string | null>();
+    /** By dictionary and word. */
+    private readonly suggestions = new Map<Dictionary, Map<string, string | null>>();
 
     constructor({ dictionaryFolder, ignore = [], warn = () => {} }: SpellingCheckerOptions) {
         this.dictionaries = new Dictionaries(dictionaryFolder, warn);
@@ -72,7 +73,7 @@ export class SpellingChecker {
         const words: SpellingWord[] = [];
         for (const [word, count] of counts) {
             if (words.length === MAX_WORDS) break;
-            words.push({ word, count, suggestion: this.suggest(dictionary, tag, word) });
+            words.push({ word, count, suggestion: this.suggest(dictionary, word) });
         }
         return { language: dictionary.language, total: counts.size, words };
     }
@@ -87,13 +88,11 @@ export class SpellingChecker {
         });
     }
 
-    private suggest(dictionary: Dictionary, tag: string, word: string): string | null {
-        const key = `${tag} ${word}`;
-        let suggestion = this.suggestions.get(key);
-        if (suggestion === undefined) {
-            if (this.suggestions.size >= MAX_CACHED_SUGGESTIONS) this.suggestions.clear();
-            this.suggestions.set(key, (suggestion = dictionary.suggest(word)));
-        }
+    private suggest(dictionary: Dictionary, word: string): string | null {
+        let known = this.suggestions.get(dictionary);
+        if (!known || known.size >= MAX_CACHED_SUGGESTIONS) this.suggestions.set(dictionary, (known = new Map()));
+        let suggestion = known.get(word);
+        if (suggestion === undefined) known.set(word, (suggestion = dictionary.suggest(word)));
         return suggestion;
     }
 }

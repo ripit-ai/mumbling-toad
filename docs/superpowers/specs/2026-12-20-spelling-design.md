@@ -30,7 +30,7 @@ Not goals: grammar, style, editing text, checking during typing.
 
 **Words:** letters, with inner apostrophes; hyphenated words are checked part by part. Skipped: shorter than 3 letters or longer than 40, next to a digit, underscore, `@`, or inside an address or file name; ALL CAPS; mixed case (`iPhone`); and capitalised words inside a sentence, which are mostly names. A capitalised word that starts a sentence or a block is checked when a lowercase word follows (`Recieve our mail`, not `Zofia Kowalski`), unless the page also has it capitalised inside a sentence. German capitalises all nouns, so there they are checked.
 
-**Language**, from `<html lang>`: `en-US` uses the American dictionary; `en`, `en-CA` and pages without a language accept American and British spellings; other English uses the British. Any other language needs its Hunspell files (`de.aff` and `de.dic`, or `de_AT`) in `dictionaries` next to the database. Without them the page isn't checked, and the log says so once per language.
+**Language**, from `<html lang>`: `en-US` uses the American dictionary; `en`, `en-CA` and pages without a language accept American and British spellings; other English uses the British. Any other language needs its Hunspell files (`de.aff` and `de.dic`, or `de_AT`) in `dictionaries` in the program's data folder, the same for every database. Without them the page isn't checked, and the log says so once per language.
 
 **A page in another language than it says**: with 20 or more different words and over 40% of them unknown, the page is taken to be in another language and reports nothing. The page detail says so.
 

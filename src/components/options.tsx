@@ -1,5 +1,6 @@
 import { basename } from 'node:path';
 import React, { useEffect, useState } from 'react';
+import { ignoreEntryError, MAX_IGNORED } from '../spelling/ignore.js';
 import { Box, Text, useInput } from 'ink';
 import { CrawlOptions } from '../crawler/types.js';
 import { cyclePreset } from '../crawler/user-agents.js';
@@ -69,11 +70,13 @@ const FIELDS: Record<FieldKey, FieldConfig> = {
   screenshots: { label: 'Screenshots', type: 'screenshots' },
   viewport: { label: 'Window size', type: 'viewport' },
   accessibility: { label: 'Accessibility (axe-core)', type: 'boolean' },
+  spelling: { label: 'Check spelling', type: 'boolean' },
+  spellingIgnore: { label: 'Ignored words', type: 'list' },
   customSearch: { label: 'Custom search', type: 'list' },
   customExtraction: { label: 'Custom extraction', type: 'list' },
 };
 
-type ListField = 'include' | 'exclude' | 'customSearch' | 'customExtraction';
+type ListField = 'include' | 'exclude' | 'spellingIgnore' | 'customSearch' | 'customExtraction';
 
 /** The rule name of a custom rule line (before its first colon). */
 const ruleName = (line: string) => line.slice(0, Math.max(0, line.indexOf(':'))).trim().toLowerCase();
@@ -81,6 +84,9 @@ const ruleName = (line: string) => line.slice(0, Math.max(0, line.indexOf(':')))
 /** The list editor's settings for each list field: the custom rules use their parsers and unique names. */
 function listEditorProps(field: ListField, options: CrawlOptions): Pick<React.ComponentProps<typeof PatternListEditor>, 'validate' | 'hint' | 'noun' | 'max'> {
   if (field === 'include' || field === 'exclude') return {};
+  if (field === 'spellingIgnore') {
+    return { noun: 'words', max: MAX_IGNORED, hint: 'Names and jargon the spelling check accepts, in any case', validate: ignoreEntryError };
+  }
   const parser = field === 'customSearch' ? parseSearchRule : parseExtractionRule;
   const otherList = field === 'customSearch' ? options.customExtraction : options.customSearch;
   return {
@@ -293,6 +299,7 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
       case 'crawlScope': return crawlScopeLabel(o.crawlScope);
       case 'include':
       case 'exclude': return `${o[key].length} pattern${o[key].length === 1 ? '' : 's'}`;
+      case 'spellingIgnore': return `${o[key].length} word${o[key].length === 1 ? '' : 's'}`;
       case 'customSearch':
       case 'customExtraction': return `${o[key].length} rule${o[key].length === 1 ? '' : 's'}`;
       default:

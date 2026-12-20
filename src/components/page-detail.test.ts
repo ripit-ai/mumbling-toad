@@ -111,6 +111,26 @@ describe('structured data in the page detail', () => {
     });
 });
 
+describe('spelling in the page detail', () => {
+    const spelling = (result: NonNullable<ReturnType<typeof makePage>['spelling']>) => {
+        const fields = buildFields(makePage('https://e.com/', { spelling: result }));
+        const at = fields.findIndex((f) => f.label === 'Spelling');
+        return fields.slice(at, at + 1 + result.words.length + (result.total > result.words.length ? 1 : 0));
+    };
+    it('lists the words with their corrections, or says why there are none', () => {
+        expect(spelling({ language: 'en', total: 3, words: [{ word: 'recieve', count: 2, suggestion: 'receive' }, { word: 'xqzy', count: 1, suggestion: null }] })).toEqual([
+            { label: 'Spelling', value: '3 possible mistakes (en)', color: 'yellow' },
+            { label: '', value: 'recieve → receive (2×)' },
+            { label: '', value: 'xqzy' },
+            { label: '', value: '… 1 more' },
+        ]);
+        expect(spelling({ language: 'en', total: 0, words: [] })[0]!.value).toBe('No mistakes found (en)');
+        expect(spelling({ language: 'fr', total: 0, words: [], skipped: 'no-dictionary' })[0]!.value).toBe('Not checked: no dictionary for fr');
+        expect(spelling({ language: 'en', total: 0, words: [], skipped: 'other-language' })[0]!.value).toBe('Not checked: the text doesn’t seem to be in the page’s language (en)');
+        expect(buildFields(makePage('https://e.com/')).some((f) => f.label === 'Spelling')).toBe(false);
+    });
+});
+
 describe('accessibility in the page detail', () => {
     it('lists each rule the page breaks, and says what was checked', () => {
         const accessibility = { engine: 'axe' as const, violations: [{ rule: 'link-name', count: 2, samples: ['<a href="/x">', '<a href="/y">'] }] };

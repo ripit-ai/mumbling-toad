@@ -63,62 +63,78 @@ const lettersOf = (aff: string): string => {
     return [...new Set([...listed, ...LETTERS])].filter((c) => /\p{L}/u.test(c)).join('');
 };
 
-/** Loads each dictionary when a page first needs it. */
+/** Languages reported as having no dictionary: more would be a site making them up. */
+const MAX_WARNINGS = 20;
+
+/**
+ * Loads each dictionary when a page first needs it. They are kept by dictionary, never by what a page calls its
+ * language: a site could name any number of regions, and a dictionary can take hundreds of megabytes.
+ */
 export class Dictionaries {
+    /** By file name, or by the English packages in use; null for one that can't be used. */
     private readonly loaded = new Map<string, Dictionary | null>();
-    private readonly english = new Map<string, Speller>();
-    /** Languages already warned about. */
+    private readonly bundledSpellers = new Map<string, Speller>();
     private readonly warned = new Set<string>();
+    private added: string[] | undefined;
 
     constructor(private readonly folder: string, private readonly warn: (message: string) => void) {}
 
     /** The dictionary for a page's `lang` value, or null (after one warning per language) when there is none. */
     for(tag: string): Dictionary | null {
-        let dictionary = this.loaded.get(tag);
-        if (dictionary === undefined) this.loaded.set(tag, (dictionary = this.load(tag)));
-        return dictionary;
-    }
-
-    private load(tag: string): Dictionary | null {
         const language = tag.split('-')[0]!;
         if (language === 'en') {
             const packages = ANY_ENGLISH.test(tag) ? ['dictionary-en', 'dictionary-en-gb'] : AMERICAN.test(tag) ? ['dictionary-en'] : ['dictionary-en-gb'];
-            return dictionaryOf('en', packages.map((p) => this.bundled(p)), LETTERS);
+            return this.once(packages.join(), () => dictionaryOf('en', packages.map((p) => this.bundled(p)), LETTERS));
         }
         const name = this.fileFor(tag, language);
-        if (!name) return this.missing(language, `no ${language} dictionary: to check these pages, add ${join(this.folder, `${language}.aff`)} and ${join(this.folder, `${language}.dic`)}`);
-        try {
-            const files = readFiles(join(this.folder, `${name}.aff`), join(this.folder, `${name}.dic`));
-            return dictionaryOf(language, [nspell(files)], lettersOf(files.aff));
-        } catch (err) {
-            return this.missing(language, `the ${language} dictionary ${join(this.folder, `${name}.aff`)} can't be used: ${err instanceof Error ? err.message : String(err)}`);
+        if (!name) {
+            this.warnOnce(language, `no ${language} dictionary: to check these pages, add ${join(this.folder, `${language}.aff`)} and ${join(this.folder, `${language}.dic`)}`);
+            return null;
         }
+        return this.once(name, () => {
+            try {
+                const files = readFiles(join(this.folder, `${name}.aff`), join(this.folder, `${name}.dic`));
+                return dictionaryOf(language, [nspell(files)], lettersOf(files.aff));
+            } catch (err) {
+                this.warnOnce(language, `the ${language} dictionary ${join(this.folder, `${name}.aff`)} can't be used: ${err instanceof Error ? err.message : String(err)}`);
+                return null;
+            }
+        });
+    }
+
+    private once(key: string, load: () => Dictionary | null): Dictionary | null {
+        let dictionary = this.loaded.get(key);
+        if (dictionary === undefined) this.loaded.set(key, (dictionary = load()));
+        return dictionary;
     }
 
     private bundled(name: string): Speller {
-        let speller = this.english.get(name);
+        let speller = this.bundledSpellers.get(name);
         if (!speller) {
             const folder = dirname(createRequire(import.meta.url).resolve(name));
-            this.english.set(name, (speller = nspell(readFiles(join(folder, 'index.aff'), join(folder, 'index.dic')))));
+            this.bundledSpellers.set(name, (speller = nspell(readFiles(join(folder, 'index.aff'), join(folder, 'index.dic')))));
         }
         return speller;
     }
 
     /** The added files' name for a language tag: that region's, the language's own, or another region's. Only names in the folder are ever used. */
     private fileFor(tag: string, language: string): string | null {
-        let names: string[];
-        try {
-            names = readdirSync(this.folder).filter((f) => /\.dic$/i.test(f)).map((f) => f.slice(0, -4)).sort();
-        } catch {
-            return null;
-        }
+        const names = (this.added ??= this.addedNames());
         const tagOf = (name: string) => name.toLowerCase().replaceAll('_', '-');
         return names.find((n) => tagOf(n) === tag) ?? names.find((n) => tagOf(n) === language) ?? names.find((n) => tagOf(n).startsWith(`${language}-`)) ?? null;
     }
 
-    private missing(language: string, message: string): null {
-        if (!this.warned.has(language)) this.warn(`Spelling: ${message}`);
+    private addedNames(): string[] {
+        try {
+            return readdirSync(this.folder).filter((f) => f.endsWith('.dic')).map((f) => f.slice(0, -'.dic'.length)).sort();
+        } catch {
+            return [];
+        }
+    }
+
+    private warnOnce(language: string, message: string): void {
+        if (this.warned.has(language) || this.warned.size >= MAX_WARNINGS) return;
         this.warned.add(language);
-        return null;
+        this.warn(`Spelling: ${message}`);
     }
 }

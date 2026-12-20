@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { MAX_PATTERNS, validatePattern } from '../crawler/scope.js';
+import { useTerminalSize } from '../hooks/use-terminal-size.js';
 import { sanitizeForTerminal } from '../utils.js';
 
 /**
@@ -25,6 +26,15 @@ export function applyPatternEdit(
   next[index] = value;
   return { list: next, error: null };
 }
+
+/** The entries [from, to) to show so that the selected one is in view, when only `rows` fit. */
+export function visibleRange(count: number, selected: number, rows: number): [number, number] {
+  const from = Math.max(0, Math.min(selected - Math.floor(rows / 2), count - rows));
+  return [from, Math.min(count, from + rows)];
+}
+
+/** Terminal rows the editor needs around its list: borders, title, hint, margins, key help and error. */
+const CHROME_ROWS = 12;
 
 /**
  * The text a keypress adds to the edit buffer: the whole input (a paste arrives as one multi-character
@@ -59,6 +69,9 @@ export const PatternListEditor: React.FC<PatternListEditorProps> = ({ title, pat
   const [editIndex, setEditIndex] = useState<number | null>(null);
   const [buffer, setBuffer] = useState('');
   const [error, setError] = useState<string | null>(null);
+
+  const rows = Math.max(5, (useTerminalSize().rows || 24) - CHROME_ROWS);
+  const [from, to] = visibleRange(list.length, editIndex ?? selected, rows);
 
   useInput((input, key) => {
     if (!isActive) return;
@@ -109,7 +122,8 @@ export const PatternListEditor: React.FC<PatternListEditorProps> = ({ title, pat
       {hint && <Text color="gray">{hint}</Text>}
       <Box flexDirection="column" marginY={1}>
         {list.length === 0 && editIndex === null && <Text color="gray">No {noun}.</Text>}
-        {list.map((p, i) => (
+        {from > 0 && <Text color="gray">  … {from} above</Text>}
+        {list.slice(from, to).map((p, at) => [p, from + at] as const).map(([p, i]) => (
           <Box key={i} flexDirection="column">
             {editIndex === i ? (
               <Text backgroundColor="blue" color="white">{sanitizeForTerminal(buffer)}_</Text>
@@ -121,6 +135,7 @@ export const PatternListEditor: React.FC<PatternListEditorProps> = ({ title, pat
             {editIndex === i && error && <Text color="red">{sanitizeForTerminal(error)}</Text>}
           </Box>
         ))}
+        {to < list.length && <Text color="gray">  … {list.length - to} below</Text>}
         {editIndex === list.length && (
           <Box flexDirection="column">
             <Text backgroundColor="blue" color="white">{sanitizeForTerminal(buffer)}_</Text>

@@ -1,5 +1,6 @@
 /** The settings file format: a flat JSON object of crawl options, every value checked. */
 import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
+import { ignoreEntryError, MAX_IGNORED } from '../spelling/ignore.js';
 import { validatePattern } from '../crawler/scope.js';
 import { MAX_SIDE, MIN_SIDE } from '../crawler/viewports.js';
 import type { CrawlOptions } from '../crawler/types.js';
@@ -44,6 +45,15 @@ const rules = (parser: (line: string) => object | string): Check => (key, value)
         if (typeof r === 'string') fail(`"${key}" entry ${i + 1}: ${r}`);
     });
 };
+const words: Check = (key, value) => {
+    if (!Array.isArray(value) || value.some((v) => typeof v !== 'string')) fail(`"${key}" must be a list of strings`);
+    const entries = value as string[];
+    if (entries.length > MAX_IGNORED) fail(`"${key}" has more than ${MAX_IGNORED} entries`);
+    entries.forEach((entry, i) => {
+        const error = ignoreEntryError(entry);
+        if (error) fail(`"${key}" entry ${i + 1}: ${error}`);
+    });
+};
 const viewport: Check = (key, value) => {
     const v = value as Record<string, unknown> | null;
     const presets = ['large-desktop', 'medium-desktop', 'small-desktop', 'large-mobile', 'small-mobile', 'custom'];
@@ -79,6 +89,8 @@ const CHECKS: Record<keyof CrawlOptions, Check> = {
     renderWaitMs: wholeNumber(0, 60_000),
     screenshots: oneOf('off', 'viewport', 'full-page'),
     accessibility: bool,
+    spelling: bool,
+    spellingIgnore: words,
     viewport,
     userAgent: text,
     robotsUserAgent: text,

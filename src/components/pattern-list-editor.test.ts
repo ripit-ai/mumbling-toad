@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyPatternEdit, typedText } from './pattern-list-editor.js';
+import { applyPatternEdit, typedText, visibleRange } from './pattern-list-editor.js';
 
 describe('applyPatternEdit', () => {
   it('rejects an invalid regex: list unchanged, error returned', () => {
@@ -46,6 +46,13 @@ describe('typedText (C1)', () => {
 describe('applyPatternEdit with a validator', () => {
   const validate = (value: string, others: readonly string[]) =>
     value.startsWith('bad') ? 'nope' : others.includes(value) ? 'taken' : null;
+
+  it('shows the part of a long list around the selected entry', () => {
+    expect(visibleRange(5, 0, 10)).toEqual([0, 5]);
+    expect(visibleRange(100, 0, 10)).toEqual([0, 10]);
+    expect(visibleRange(100, 50, 10)).toEqual([45, 55]);
+    expect(visibleRange(100, 99, 10)).toEqual([90, 100]);
+  });
 
   it('uses the validator instead of the regex check, with the other entries', () => {
     expect(applyPatternEdit(['a'], 1, '(', validate)).toEqual({ list: ['a', '('], error: null });

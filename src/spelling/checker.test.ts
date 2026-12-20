@@ -4,6 +4,7 @@ import { load } from 'cheerio';
 import { describe, expect, it } from 'vitest';
 import { tmpDir } from '../storage/test-helpers.js';
 import { SpellingChecker } from './checker.js';
+import { Dictionaries } from './dictionaries.js';
 
 const none = join(tmpDir(), 'none');
 const english = new SpellingChecker({ dictionaryFolder: none });
@@ -109,6 +110,17 @@ describe('SpellingChecker', () => {
         expect(warnings).toHaveLength(2);
         expect(warnings[0]).toContain(join(folder, 'fr.dic'));
         expect(warnings[1]).toMatch(/it\.aff|it dictionary/i);
+    });
+
+    it('loads an added dictionary once, whatever regions pages name', () => {
+        const folder = tmpDir();
+        writeFileSync(join(folder, 'de.aff'), 'SET UTF-8\n');
+        writeFileSync(join(folder, 'de.dic'), '1\nhallo\n');
+        const dictionaries = new Dictionaries(folder, () => {});
+        const first = dictionaries.for('de');
+        expect(first).not.toBeNull();
+        for (let i = 0; i < 50; i++) expect(dictionaries.for(`de-x${i}`)).toBe(first);
+        expect(dictionaries.for('en-x1')).toBe(dictionaries.for('en-gb'));
     });
 
     it('never looks outside the folder, whatever a page calls its language', () => {
