@@ -2,7 +2,7 @@ import { statSync } from 'node:fs';
 import React, { useEffect, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { useTerminalSize } from '../hooks/use-terminal-size.js';
-import { validateUrl, normalizeUrl } from '../utils.js';
+import { validateUrl, normalizeUrl, sanitizeForTerminal } from '../utils.js';
 import { gradientColor, splashLines, WORDMARK } from './splash.js';
 
 /** Splash animation step: the toad blinks for one step in BLINK_EVERY, and mumbles anew every MUMBLE_EVERY. */
@@ -53,6 +53,8 @@ interface PromptProps {
   initialValue?: string;
   isActive?: boolean;
   onValueChange?: (value: string) => void;
+  /** Shown under the input until the next key, e.g. why the last crawl didn't start. */
+  message?: string;
 }
 
 
@@ -65,9 +67,9 @@ function isFile(path: string): boolean {
   }
 }
 
-export const Prompt: React.FC<PromptProps> = ({ onSubmit, onSubmitFile, onOpenOptions, onOpenSessions, onQuit, initialValue = '', isActive = true, onValueChange }) => {
+export const Prompt: React.FC<PromptProps> = ({ onSubmit, onSubmitFile, onOpenOptions, onOpenSessions, onQuit, initialValue = '', isActive = true, onValueChange, message }) => {
   const [value, setValue] = useState(initialValue);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(message ?? null);
   const terminal = useTerminalSize();
   
   const termHeight = terminal.rows || 24;
@@ -148,7 +150,7 @@ export const Prompt: React.FC<PromptProps> = ({ onSubmit, onSubmitFile, onOpenOp
         </Box>
         {error && (
           <Box marginTop={1}>
-            <Text color="red">! {error}</Text>
+            <Text color="red">! {sanitizeForTerminal(error)}</Text>
           </Box>
         )}
         <Box marginTop={1}>

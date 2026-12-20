@@ -5,6 +5,7 @@ import { CrawlOptions } from '../crawler/types.js';
 import { cyclePreset } from '../crawler/user-agents.js';
 import { parseViewportSize, stepViewport, viewportLabel } from '../crawler/viewports.js';
 import { PatternListEditor, typedText } from './pattern-list-editor.js';
+import { authLabel } from '../credentials/spec.js';
 import { sanitizeForTerminal } from '../utils.js';
 import { useTerminalSize } from '../hooks/use-terminal-size.js';
 import { MAX_RULES, parseExtractionRule, parseSearchRule } from '../crawler/custom-rules.js';
@@ -383,6 +384,9 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
               </Box>
             );
           })}
+          {section === 'requests' && (
+            <Text color="gray" wrap="truncate-end">{'   '}Credentials: {sanitizeForTerminal(authLabel(currentOptions.auth))}</Text>
+          )}
           {section === 'browser' && currentOptions.renderJs && (
             <Text color="gray">{BROWSER_MEMORY_NOTE}</Text>
           )}

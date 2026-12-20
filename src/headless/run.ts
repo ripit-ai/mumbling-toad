@@ -142,8 +142,6 @@ async function crawl(job: HeadlessJob): Promise<number> {
     const { store, sessionId } = job;
     let latest: CrawlStats | null = null;
     let failed: Error | null = null;
-    // The engine logs these too, as information, which a headless run doesn't show.
-    for (const line of job.credentials?.description ?? []) job.stderr(line);
     const engine = new CrawlEngine(store, sessionId, {
         credentials: job.credentials ?? null,
         onPagesWritten: () => {},

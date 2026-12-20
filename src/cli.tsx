@@ -294,17 +294,17 @@ if (headless.headless) {
 }
 
 /** The crawl's credentials, accepted by the site; null when it has none or nothing is crawled. */
-async function headlessCredentials(): Promise<Credentials | null> {
+async function headlessCredentials(onDescribe: (line: string) => void): Promise<Credentials | null> {
 	if (plan.kind === 'new') {
 		const listUrls = loadedList?.urls;
 		return prepareCredentials({
-			auth: newOptions.auth, startUrl: listUrls?.[0] ?? normalizeUrl(plan.url!), userAgent: newOptions.userAgent, ...(listUrls ? { listUrls } : {}),
+			onDescribe, auth: newOptions.auth, startUrl: listUrls?.[0] ?? normalizeUrl(plan.url!), userAgent: newOptions.userAgent, ...(listUrls ? { listUrls } : {}),
 		});
 	}
 	if (plan.kind !== 'resume' && plan.kind !== 'restart') return null;
 	const session = store.sessions.get(plan.id)!;
 	return prepareCredentials({
-		auth: settings.authOverride ?? session.options.auth, startUrl: session.startUrl, userAgent: session.options.userAgent,
+		onDescribe, auth: settings.authOverride ?? session.options.auth, startUrl: session.startUrl, userAgent: session.options.userAgent,
 		...(session.mode === 'list' ? { listUrls: store.lists.urls(session.id) } : {}),
 	});
 }
@@ -331,7 +331,7 @@ async function runHeadlessCli(): Promise<number> {
 	let credentials: Credentials | null;
 	try {
 		// Before anything is created, changed or (on a restart) deleted.
-		credentials = await headlessCredentials();
+		credentials = await headlessCredentials(err);
 		if (plan.kind === 'new') {
 			if (loadedList) {
 				err(`${describeUrlList(loadedList)} from ${loadedList.source}`);

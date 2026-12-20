@@ -116,10 +116,11 @@ async function addCredentials(context: BrowserContext, page: Page, credentials: 
     const session = await context.newCDPSession(page);
     /** Frames showing a URL the credentials don't cover. */
     const foreign = new Set<string>();
+    const mark = (frameId: string, isForeign: boolean) => void (isForeign ? foreign.add(frameId) : foreign.delete(frameId));
+    // A new, blank or srcdoc frame belongs to the frame that made it.
+    session.on('Page.frameAttached', ({ frameId, parentFrameId }) => mark(frameId, foreign.has(parentFrameId)));
     session.on('Page.frameNavigated', ({ frame }) => {
-        // A blank or srcdoc frame is part of the page that made it.
-        if (/^https?:/i.test(frame.url) && !credentials.covers(frame.url)) foreign.add(frame.id);
-        else foreign.delete(frame.id);
+        mark(frame.id, /^https?:/i.test(frame.url) ? !credentials.covers(frame.url) : frame.parentId !== undefined && foreign.has(frame.parentId));
     });
     await session.send('Page.enable');
     session.on('Fetch.requestPaused', ({ requestId, request, frameId }) => {

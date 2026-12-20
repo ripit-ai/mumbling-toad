@@ -88,11 +88,12 @@ describe('Renderer with credentials', () => {
 
     it('tells the frames of a page apart', async () => {
         const frame = { headers: { 'content-type': 'text/html' } };
-        const own = await site({ '/api': {}, '/frame': { ...frame, body: calls('/api?own') }, '/api?own': {}, '/api?neighbour': {} });
+        const own = await site({ '/api': {}, '/frame': { ...frame, body: calls('/api?own') }, '/api?own': {}, '/api?neighbour': {}, '/api?blank': {} });
         // Another port is the same site, so Chromium runs this frame beside the page's own.
-        const neighbour = await site({ '/': { ...frame, body: calls(`${own.url}/api?neighbour`) } });
+        const neighbour = await site({ '/': { ...frame, body: `${calls(`${own.url}/api?neighbour`)}
+            <iframe srcdoc="<script>fetch('${own.url}/api?blank', { mode: 'no-cors' })</script>"></iframe>` } });
         await render(`${own.url}/`, `<iframe src="/frame"></iframe><iframe src="${neighbour.url}/"></iframe>`, auth);
-        expect(secrets(own).sort()).toEqual([['/api?neighbour', undefined], ['/api?own', 's3'], ['/frame', 's3']]);
+        expect(secrets(own).sort()).toEqual([['/api?blank', undefined], ['/api?neighbour', undefined], ['/api?own', 's3'], ['/frame', 's3']]);
     }, TIMEOUT);
 
     it('still blocks assets and reports script redirects', async () => {

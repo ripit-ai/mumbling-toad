@@ -21,6 +21,20 @@ describe('prepareCredentials', () => {
         expect(site.requests).toHaveLength(1);
         await expect(run('wrong')).rejects.toThrow('answered 403');
     });
+    it('says what goes where before it asks the site', async () => {
+        site = await locked();
+        const seen: string[] = [];
+        await prepareCredentials({
+            auth: { headers }, startUrl: `${site.url}/`, userAgent: 'bot', env: { S: 'right' },
+            onDescribe: (line) => seen.push(`${line} @${site!.requests.length}`),
+        });
+        expect(seen).toEqual([`Credentials for ${site.url}: X-Secret (from S) @0`]);
+    });
+    it('checks what it is given: a stored session may come from someone else\u2019s database', async () => {
+        const bad = { headers: { Host: 'x' } };
+        await expect(prepareCredentials({ auth: bad, startUrl: 'https://e.com/', userAgent: 'bot' })).rejects.toThrow('header "Host"');
+        await expect(prepareCredentials({ auth: 5 as never, startUrl: 'https://e.com/', userAgent: 'bot' })).rejects.toThrow('must be an object');
+    });
     it('checks a list\u2019s first covered URL, and warns when there is none', async () => {
         site = await locked();
         const run = (listUrls: string[]) =>
