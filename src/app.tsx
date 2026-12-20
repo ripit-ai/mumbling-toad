@@ -9,6 +9,8 @@ import { StatusBar, getHintsText, pauseToggleRefusal } from './components/status
 import { Table, type TableHandle } from './components/table.js';
 import { useRefreshVersion } from './components/refresh-version.js';
 import { Options, type OptionsSaving } from './components/options.js';
+import { installBrowser, probeBrowser } from './browser/install.js';
+import { BrowserPrompt } from './components/browser-prompt.js';
 import { Checking } from './components/checking.js';
 import { SessionsScreen } from './components/sessions-screen.js';
 import { maxPagesMessage, runtimeOverrides, type OptionsMode } from './components/options-mode.js';
@@ -93,9 +95,16 @@ interface AppProps {
   /** Where "save as my defaults" writes. */
   personalPath?: string;
   debugLevel?: DebugLevel;
+  /** Finds and downloads the browser that renders JavaScript. */
+  browser?: { probe: typeof probeBrowser; install: typeof installBrowser };
 }
 
-type AppState = 'idle' | 'prompting' | 'preparing' | 'checking' | 'crawling' | 'finished';
+const BROWSER = { probe: probeBrowser, install: installBrowser };
+
+type AppState = 'idle' | 'prompting' | 'preparing' | 'browser' | 'checking' | 'crawling' | 'finished';
+
+/** States before a crawl, with a screen of their own that has the keyboard. */
+const isDialog = (state: AppState): boolean => state === 'prompting' || state === 'preparing' || state === 'browser' || state === 'checking';
 
 /** An issue's title for the tab line's filter chain; an unknown id shows as itself. */
 const issueTitle = (id: string): string => ISSUE_BY_ID.get(id)?.title ?? id;
@@ -158,7 +167,7 @@ function initialFromLaunch(store: Store, launch: LaunchPlan, settings: Settings,
   if (!('id' in launch) || launch.kind === 'delete') {
     const initialUrl = launch.kind === 'new' ? (list?.urls[0] ?? launch.url) : undefined;
     return {
-      state: (!initialUrl ? 'prompting' : settings.options.auth ? 'checking' : 'crawling') as AppState,
+      state: (!initialUrl ? 'prompting' : settings.options.auth || settings.options.renderJs ? 'checking' : 'crawling') as AppState,
       sessionId: undefined,
       targetUrl: initialUrl,
       options: settings.options,
@@ -185,7 +194,7 @@ function initialFromLaunch(store: Store, launch: LaunchPlan, settings: Settings,
   };
 }
 
-export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_IN_SETTINGS, personalPath = personalConfigPath(), debugLevel }) => {
+export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_IN_SETTINGS, personalPath = personalConfigPath(), debugLevel, browser = BROWSER }) => {
   const { exit } = useApp();
   const terminal = useTerminalSize();
   const [initial] = useState(() => initialFromLaunch(store, launch, settings, list));
@@ -212,6 +221,10 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
   /** Where the credentials in `options` belong (a host, or LIST_SITE); null until a crawl uses them. */
   const credentialSiteRef = useRef<string | null>(initial.options.auth && initial.sessionId !== undefined ? siteOfSession(store.sessions.get(initial.sessionId)!) : null);
   const [checkDetails, setCheckDetails] = useState('');
+  /** The question about the missing browser, while state is `browser`; null while looking for it. */
+  const [browserQuestion, setBrowserQuestion] = useState<Omit<React.ComponentProps<typeof BrowserPrompt>, 'install'> | null>(null);
+  /** This crawl goes without the rendering its settings ask for: the next one asks again. */
+  const renderingSkippedRef = useRef(false);
   const checkRef = useRef<AbortController | null>(null);
   const [promptMessage, setPromptMessage] = useState<string | undefined>(undefined);
   const [promptValue, setPromptValue] = useState('');
@@ -447,6 +460,10 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
     setPageCount(0);
     setDataVersion(v => v + 1);
     setStartMode('new');
+    if (renderingSkippedRef.current) {
+      renderingSkippedRef.current = false;
+      setOptions(prev => ({ ...prev, renderJs: true }));
+    }
     setState('prompting');
   };
 
@@ -473,7 +490,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
     };
   }, []);
 
-  const mouseActive = state !== 'prompting' && state !== 'preparing' && state !== 'checking' && !optionsOpen && !promptOptionsOpen;
+  const mouseActive = !isDialog(state) && !optionsOpen && !promptOptionsOpen;
   useEffect(() => {
     if (mouseActive) {
       process.stdout.write('\x1b[?1003h\x1b[?1006h');
@@ -566,7 +583,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
        setMenu('custom-filter');
      }
      // While the search box or a menu is open, it owns the keyboard.
-   }, { isActive: state !== 'prompting' && state !== 'preparing' && state !== 'checking' && !optionsOpen && !detailPage && !textInputOpen });
+   }, { isActive: !isDialog(state) && !optionsOpen && !detailPage && !textInputOpen });
 
   /** Show `message` in the status bar for 3 s. */
   const flash = (message: string) => {
@@ -835,9 +852,36 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
 
   /** The next crawl from the prompt starts from this session's settings. */
   const adoptSessionOptions = (session: SessionRecord) => {
+    renderingSkippedRef.current = false;
     setOptions(session.options);
     setBaseSettings({ options: session.options, source: sessionSource(session.id) });
     credentialSiteRef.current = session.options.auth ? siteOfSession(session) : null;
+  };
+
+  /**
+   * With rendering on, make sure the browser is there before going on: ask to download a missing one.
+   * `onBack` gets a message when the browser is there but can't start, none when the person went back.
+   */
+  const withBrowser = (
+    renderJs: boolean,
+    canSkip: boolean,
+    onReady: (rendering: boolean) => void,
+    onBack: (message?: string) => void,
+  ) => {
+    if (!renderJs) {
+      onReady(false);
+      return;
+    }
+    const look = () => {
+      setBrowserQuestion(null);
+      setState('browser');
+      void browser.probe().then((found) => {
+        if (found.kind === 'ready') onReady(true);
+        else if (found.kind === 'broken') onBack(found.message);
+        else setBrowserQuestion({ canSkip, onInstalled: look, onSkip: () => onReady(false), onBack: () => onBack() });
+      });
+    };
+    look();
   };
 
   /**
@@ -903,16 +947,21 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
       setConsoleMessages(prev => [...prev, { timestamp: Date.now(), level: 'warn', message } as ConsoleMessage].slice(-100));
     }
     setPromptMessage(undefined);
+    withBrowser(options.renderJs, true, (rendering) =>
     withCredentials({ auth, startUrl, userAgent: options.userAgent, ...(newList ? { listUrls: newList.urls } : {}) }, () => {
+      if (options.renderJs && !rendering) {
+        renderingSkippedRef.current = true;
+        setOptions(prev => ({ ...prev, renderJs: false }));
+      }
       if (auth) credentialSiteRef.current = newList ? (boundTo ?? LIST_SITE) : siteOf(startUrl);
       setTargetList(newList);
       setTargetUrl(startUrl);
       setStats(prev => ({ ...prev, startTime: Date.now(), endTime: 0 }));
       setState('crawling');
-    }, refuse);
+    }, refuse), refuse);
   };
 
-  // A crawl from the command line that has credentials.
+  // A crawl from the command line that has something to check first.
   useEffect(() => {
     if (initial.state !== 'checking' || !initial.targetUrl) return;
     let url = initial.targetUrl;
@@ -1008,7 +1057,12 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
         if (message !== undefined) onCrawlError(new Error(message));
       }
     };
-    withCredentials({
+    const refused = (message?: string) => {
+      // The command line took the lock before the Options step; no engine will release it.
+      if (from === 'launch') store.sessions.releaseLock(id);
+      notStarted(message);
+    };
+    withBrowser(session.options.renderJs, false, () => withCredentials({
       auth: overrides.auth ?? session.options.auth, startUrl: session.startUrl, userAgent: session.options.userAgent,
       ...(session.mode === 'list' ? { listUrls: store.lists.urls(id) } : {}),
     }, () => {
@@ -1025,11 +1079,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
     } catch (err) {
       notStarted(err instanceof Error ? err.message : String(err));
     }
-    }, (message) => {
-      // The command line took the lock before the Options step; no engine will release it.
-      if (from === 'launch') store.sessions.releaseLock(id);
-      notStarted(message);
-    });
+    }, refused), refused);
   };
 
   /** A list file entered at the prompt: load it and start a list crawl, or say why not. */
@@ -1051,12 +1101,21 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
   const handleUrlSubmit = (url: string) => startNew(url);
 
   // After every hook: an early return above one would change the hook count when the width crosses MIN_WIDTH.
-  if (termWidth < MIN_WIDTH && state !== 'prompting' && state !== 'preparing' && state !== 'checking') {
+  if (termWidth < MIN_WIDTH && !isDialog(state)) {
     return (
       <Box padding={2}>
         <InkText color="yellow">
           Terminal too narrow ({termWidth} columns). Please resize to at least {MIN_WIDTH} columns.
         </InkText>
+      </Box>
+    );
+  }
+
+  if (state === 'browser') {
+    if (browserQuestion) return <BrowserPrompt {...browserQuestion} install={browser.install} />;
+    return (
+      <Box width="100%" height="100%" alignItems="center" justifyContent="center">
+        <InkText>Starting the browser…</InkText>
       </Box>
     );
   }
