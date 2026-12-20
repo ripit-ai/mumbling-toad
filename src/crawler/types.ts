@@ -249,6 +249,19 @@ export interface UncrawlableLinks {
   samples: string[];
 }
 
+/** One accessibility rule the page breaks (axe-core's rule name): how many elements, and the first few as (cut) HTML. */
+export interface AccessibilityViolation {
+  rule: string;
+  count: number;
+  samples: string[];
+}
+
+/** `axe`: axe-core ran in the rendered page. `html`: only the few rules that plain HTML can prove. */
+export interface AccessibilityResult {
+  engine: 'axe' | 'html';
+  violations: AccessibilityViolation[];
+}
+
 export interface AuditFields {
   titleCount: number | null;
   metaDescriptionCount: number | null;
@@ -277,6 +290,7 @@ export interface AuditFields {
   uncrawlableLinks: UncrawlableLinks | null;
   hreflang: HreflangEntry[] | null;
   structured: StructuredData | null;
+  accessibility: AccessibilityResult | null;
 }
 
 export const NO_AUDIT_FIELDS: AuditFields = {
@@ -305,6 +319,7 @@ export const NO_AUDIT_FIELDS: AuditFields = {
   uncrawlableLinks: null,
   hreflang: null,
   structured: null,
+  accessibility: null,
 };
 
 /** A persisted crawled page (SQLite-backed). */

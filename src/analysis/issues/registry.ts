@@ -1,3 +1,4 @@
+import { ACCESSIBILITY_ISSUES } from './accessibility.js';
 import { ARCHITECTURE_ISSUES } from './architecture.js';
 import { CANONICAL_ISSUES } from './canonicals.js';
 import { CONTENT_ISSUES } from './content.js';
@@ -38,6 +39,7 @@ export const ISSUES: readonly IssueDef[] = [
     ...HREFLANG_ISSUES,
     ...STRUCTURED_ISSUES,
     ...PERFORMANCE_ISSUES,
+    ...ACCESSIBILITY_ISSUES,
 ];
 
 export const ISSUE_BY_ID: ReadonlyMap<string, IssueDef> = new Map(ISSUES.map((d) => [d.id, d]));
@@ -60,6 +62,7 @@ export const CATEGORY_LABELS: Record<IssueCategory, string> = {
     hreflang: 'Hreflang',
     structured: 'Structured data',
     performance: 'Performance',
+    accessibility: 'Accessibility',
 };
 
 const PAGE_ISSUES = ISSUES.filter((d) => d.scope === 'page');
