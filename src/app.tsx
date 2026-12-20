@@ -25,7 +25,11 @@ import { kindCount, type CompareKind } from './storage/compare.js';
 
 /** While crawling, the Compare view's whole-session comparison is re-run at most this often. */
 const COMPARE_REFRESH_INTERVAL_MS = 10_000;
+/** The same for the Structure view, which counts every page of the open folders. */
+const STRUCTURE_REFRESH_INTERVAL_MS = 10_000;
 import { customColumns, customFilterFor, type CustomColumn } from './components/custom-view-model.js';
+import { newStructureMemory, StructureView } from './components/structure-view.js';
+import { MAX_FOLDER_ENTRIES } from './components/structure-view-model.js';
 import { IssuesView } from './components/issues-view.js';
 import { issueRows } from './components/issues-view-model.js';
 import {
@@ -727,6 +731,14 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
     [store, sessionId, menu],
   );
 
+  // The Structure view: its folder reader, new whenever the counts should be read again.
+  const structureVersion = useRefreshVersion(dataVersion, state === 'crawling', STRUCTURE_REFRESH_INTERVAL_MS);
+  const readFolder = useCallback(
+    (folder: string | null) => (sessionId === undefined ? { entries: [], total: 0 } : store.structure.children(sessionId, folder, MAX_FOLDER_ENTRIES)),
+    [store, sessionId, structureVersion],
+  );
+  const structureMemory = useMemo(newStructureMemory, [sessionId]);
+
   const openPageByUrl = (url: string) => {
     const page = sessionId === undefined ? undefined : store.pages.getByUrl(sessionId, url);
     if (page) setDetailPage(page);
@@ -735,6 +747,12 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
   /** Enter on an image: the Pages view, showing only the pages that use it (other filters cleared, sort kept). */
   const drillIntoImage = (imageUrl: string) => {
     setQuery(q => ({ ...clearFilters(q), imageUrl }));
+    setView('pages');
+  };
+
+  /** Enter on a folder: the Pages view, showing only what is in it (other filters cleared, sort kept). */
+  const drillIntoFolder = (folder: string) => {
+    setQuery(q => ({ ...clearFilters(q), folder }));
     setView('pages');
   };
 
@@ -1207,6 +1225,18 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
             isFocused={!optionsOpen && !textInputOpen && focusedPanel === 'table'}
             width={tableWidth}
             height={tableAvailableHeight}
+            onOpen={openPageByUrl}
+          />
+        )}
+        {view === 'structure' && (
+          <StructureView
+            key={sessionId}
+            read={readFolder}
+            memory={structureMemory}
+            isFocused={!optionsOpen && !textInputOpen && focusedPanel === 'table'}
+            width={tableWidth}
+            height={tableAvailableHeight}
+            onDrill={drillIntoFolder}
             onOpen={openPageByUrl}
           />
         )}
