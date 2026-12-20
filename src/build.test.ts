@@ -200,7 +200,7 @@ describe('credentials from the command line', () => {
     it('names a missing credentials file before anything is created', () => {
         const db = tmpFile();
         const missing = runCli(['https://e.com', '--headless', '--db', db, '--auth', '/nope/missing.json']);
-        expect([missing.status, missing.stderr]).toEqual([1, expect.stringContaining('/nope/missing.json: file not found')]);
+        expect([missing.status, missing.stderr]).toEqual([1, expect.stringContaining(`${resolve('/nope/missing.json')}: file not found`)]);
         expect(existsSync(db)).toBe(false);
         expect(runCli(['--help']).stdout).toContain('--auth <file.json>');
     });

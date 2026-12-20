@@ -163,10 +163,9 @@ describe('ManualRedirectHttpClient in a CheerioCrawler', () => {
     });
 
     it('does not download a large non-HTML body and reports its real content type', async () => {
-        // More than the system's network buffers hold, or the server could finish sending unread data.
-        const big = 'x'.repeat(32 * 1024 * 1024);
+        // A body that never ends: reading it would time out, and only the client can close the connection.
         const { byPath, failed, site } = await crawl(
-            { '/doc.pdf': { status: 404, headers: { 'content-type': 'application/pdf' }, body: big } },
+            { '/doc.pdf': { status: 404, headers: { 'content-type': 'application/pdf' }, body: 'x'.repeat(100_000), neverEnd: true } },
             ['/doc.pdf'],
         );
         expect(failed).toEqual([]);
