@@ -9,6 +9,8 @@ export interface Dictionary {
     language: string;
     /** Whether the language capitalises more than names, so that a capital doesn't mark one. */
     capitalisesNouns: boolean;
+    /** Whether the word is in the language's script: a Japanese word on an English page is no mistake. */
+    canRead(word: string): boolean;
     has(word: string): boolean;
     /** The most likely correction among the words one edit away, or null. */
     suggest(word: string): string | null;
@@ -22,8 +24,24 @@ const LETTERS = 'esianrtolcdugmphbyfvkwzxjq';
 
 type Speller = ReturnType<typeof nspell>;
 
-function dictionaryOf(language: string, spellers: Speller[], letters: string): Dictionary {
-    const has = (word: string) => spellers.some((s) => s.correct(word));
+const SCRIPTS = ['Latin', 'Cyrillic', 'Greek', 'Arabic', 'Hebrew', 'Armenian', 'Georgian', 'Devanagari', 'Bengali', 'Tamil', 'Telugu', 'Thai', 'Hangul']
+    .map((name) => new RegExp(`^[\\p{Script=${name}}\\p{M}']+$`, 'u'));
+const LATIN = SCRIPTS[0]!;
+/** Lines looked at to tell a dictionary's script. */
+const SCRIPT_SAMPLE = 200;
+
+/** The script most of a dictionary's words are in; undefined when it is none of SCRIPTS. */
+function scriptOf(dic: string): RegExp | undefined {
+    const words = dic.split('\n', 10 * SCRIPT_SAMPLE).map((line) => line.split(/[/\s]/, 1)[0]!).filter((w) => /\p{L}/u.test(w)).slice(-SCRIPT_SAMPLE);
+    return SCRIPTS.find((script) => words.filter((w) => script.test(w)).length > words.length / 2);
+}
+
+/** Both are right in British English; its dictionary has only `organise`. */
+const IZE = /iz(e|es|ed|er|ers|ing|able|ation|ations|ational)$/;
+
+function dictionaryOf(language: string, spellers: Speller[], letters: string, script: RegExp | undefined): Dictionary {
+    const known = (word: string) => spellers.some((s) => s.correct(word));
+    const has = (word: string) => known(word) || (language === 'en' && IZE.test(word) && known(word.replace(IZE, 'is$1')));
     /** Dictionaries mark the words that are correct but should not be offered, such as vulgar ones. */
     const offered = (word: string) => spellers.some((s) => {
         const flag = s.flags['NOSUGGEST'];
@@ -32,6 +50,7 @@ function dictionaryOf(language: string, spellers: Speller[], letters: string): D
     return {
         language,
         capitalisesNouns: CAPITALISED_NOUNS.has(language),
+        canRead: (word) => script?.test(word) ?? true,
         has,
         suggest: (word) => {
             for (const candidate of oneEditAway(word, letters)) if (candidate.length > 1 && offered(candidate)) return candidate;
@@ -56,6 +75,22 @@ function readFiles(aff: string, dic: string): { aff: string; dic: string } {
     const set = /^SET\s+(\S+)/m.exec(affBytes.toString('latin1'))?.[1] ?? 'UTF-8';
     const decoder = new TextDecoder(set.replace(/^ISO8859/i, 'ISO-8859').replace(/^microsoft-cp/i, 'windows-'));
     return { aff: decoder.decode(affBytes), dic: decoder.decode(readFileSync(dic)) };
+}
+
+/**
+ * A dictionary without the entries that are only parts of compounds. nspell doesn't build compounds, and when a word is
+ * listed a second time as such a part (`gehen/D` and `gehen/So`, as German ones do) it would refuse the word itself.
+ */
+function withoutCompoundParts(aff: string, dic: string): string {
+    const part = /^ONLYINCOMPOUND\s+(\S+)/m.exec(aff)?.[1];
+    // With AF, entries have the number of a set of flags instead of the flags.
+    if (!part || /^AF\s/m.test(aff)) return dic;
+    const type = /^FLAG\s+(\S+)/m.exec(aff)?.[1];
+    const flagsOf = (text: string) => (type === 'num' ? text.split(',') : type === 'long' ? (text.match(/../gsu) ?? []) : [...text]);
+    return dic.split('\n').filter((line) => {
+        const flags = /^[^/\s]+\/(\S+)/.exec(line)?.[1];
+        return !flags || !flagsOf(flags).includes(part);
+    }).join('\n');
 }
 
 const lettersOf = (aff: string): string => {
@@ -84,7 +119,7 @@ export class Dictionaries {
         const language = tag.split('-')[0]!;
         if (language === 'en') {
             const packages = ANY_ENGLISH.test(tag) ? ['dictionary-en', 'dictionary-en-gb'] : AMERICAN.test(tag) ? ['dictionary-en'] : ['dictionary-en-gb'];
-            return this.once(packages.join(), () => dictionaryOf('en', packages.map((p) => this.bundled(p)), LETTERS));
+            return this.once(packages.join(), () => dictionaryOf('en', packages.map((p) => this.bundled(p)), LETTERS, LATIN));
         }
         const name = this.fileFor(tag, language);
         if (!name) {
@@ -94,7 +129,7 @@ export class Dictionaries {
         return this.once(name, () => {
             try {
                 const files = readFiles(join(this.folder, `${name}.aff`), join(this.folder, `${name}.dic`));
-                return dictionaryOf(language, [nspell(files)], lettersOf(files.aff));
+                return dictionaryOf(language, [nspell({ aff: files.aff, dic: withoutCompoundParts(files.aff, files.dic) })], lettersOf(files.aff), scriptOf(files.dic));
             } catch (err) {
                 this.warnOnce(language, `the ${language} dictionary ${join(this.folder, `${name}.aff`)} can't be used: ${err instanceof Error ? err.message : String(err)}`);
                 return null;

@@ -62,6 +62,20 @@ describe('SpellingChecker', () => {
         for (const lang of ['en', 'en-CA', '']) expect(words('<p>the colour and the color</p>', lang)).toEqual([]);
     });
 
+    it('accepts both British endings, and typographic ligatures', () => {
+        expect(words('<p>we organize and organise, recognizing the optimization of our o\ufb03ce</p>', 'en-GB')).toEqual([]);
+        expect(words('<p>we orgnaize</p>', 'en-GB')).toEqual(['orgnaize']);
+    });
+
+    it('takes a capitalised word after a title, an initial, a colon or a line break for a name', () => {
+        for (const text of ['Dr. Kowalski said', 'Prof. Nowakowski said', 'J. Wojcik agreed', 'Photo: Kowalski takes it', 'Welcome to the<br>Kowalski bakery',
+            'Call <img src="x"> Nowakowski today', 'Ask <my-link>Wojcik today</my-link>']) expect(words(`<p>${text}</p>`), text).toEqual([]);
+    });
+
+    it('skips words in another script, and links to the page in another language', () => {
+        expect(words('<header>\u65e5\u672c\u8a9e \ud55c\uad6d\uc5b4 \u0627\u0644\u0639\u0631\u0628\u064a\u0629 \u0e44\u0e17\u0e22 <a hreflang="es" href="/es">espa\u00f1ol</a></header><p>\u043f\u0440\u0438\u0432\u0435\u0442 mistke</p>')).toEqual(['mistke']);
+    });
+
     it('treats object property names as words like any other', () => {
         expect(words('<p>the constructor of hasownproperty</p>')).toEqual(['hasownproperty']);
     });
@@ -95,6 +109,24 @@ describe('SpellingChecker', () => {
         expect(check(page('<p>Wir verkaufen hier schöne Schuhe und schöen Schuhee.</p>', 'de-AT'), checker)).toMatchObject({
             language: 'de', words: [{ word: 'und' }, { word: 'schöen', suggestion: 'schöne' }, { word: 'Schuhee', suggestion: 'Schuhe' }],
         });
+    });
+
+    it('checks a language in its own script', () => {
+        const folder = tmpDir();
+        writeFileSync(join(folder, 'ru.aff'), 'SET UTF-8\n');
+        writeFileSync(join(folder, 'ru.dic'), '2\n\u043f\u0440\u0438\u0432\u0435\u0442\n\u043c\u0438\u0440\n');
+        const checker = new SpellingChecker({ dictionaryFolder: folder });
+        expect(check(page('<p>\u043f\u0440\u0438\u0432\u0435\u0442 \u043c\u0438\u0440\u0440 shop</p>', 'ru'), checker).words.map((w) => w.word)).toEqual(['\u043c\u0438\u0440\u0440']);
+    });
+
+    it('accepts words a dictionary lists again as parts of compounds', () => {
+        for (const [flags, own, part] of [['', 'D', 'So'], ['FLAG long\n', 'DD', 'SSoo'], ['FLAG num\n', '1', '7,9']]) {
+            const folder = tmpDir();
+            const compound = flags === '' ? 'o' : flags!.includes('long') ? 'oo' : '9';
+            writeFileSync(join(folder, 'de.aff'), `SET UTF-8\n${flags}ONLYINCOMPOUND ${compound}\n`);
+            writeFileSync(join(folder, 'de.dic'), `3\ngehen/${own}\ngehen/${part}\nwir\n`);
+            expect(check(page('<p>wir gehen</p>', 'de'), new SpellingChecker({ dictionaryFolder: folder })).words).toEqual([]);
+        }
     });
 
     it('says once when a language has no dictionary or one that can’t be read', () => {
@@ -137,5 +169,8 @@ describe('SpellingChecker', () => {
         el.text('a mistke');
         expect(english.check(deep, '', '').words.map((w) => w.word)).toEqual(['mistke']);
         expect(words(`<p>${'a'.repeat(2_000_000)} ${"b'".repeat(500_000)} ${'a.'.repeat(500_000)}</p>`)).toEqual([]);
+        // Runs of tags or of the character that stands for one, each followed by a letter.
+        expect(words(`<p>a${'<i></i>'.repeat(300_000)}b</p>`)).toEqual([]);
+        expect(words(`<p>a${'\u2060'.repeat(2_000_000)}b ${'a\u2060.'.repeat(300_000)}</p>`)).toEqual([]);
     }, 20_000);
 });

@@ -17,6 +17,9 @@ const INLINE = new Set([
     'u', 'var', 'wbr',
 ]);
 
+/** Neither ends a sentence, unlike a block, nor can be inside a word, unlike an inline tag. Custom elements count too. */
+const GAPS = new Set(['br', 'img', 'input', 'picture', 'video', 'audio', 'canvas']);
+
 /** A language tag as dictionaries are looked up by: lowercase with hyphens. `en` when there is none or it isn't one. */
 export function languageTag(lang: string | undefined): string {
     const tag = (lang ?? '').trim().toLowerCase().replaceAll('_', '-');
@@ -35,20 +38,23 @@ export function textBlocks($: CheerioAPI, pageLanguage: string): string[] {
     };
     const skipped = (attribs: Record<string, string>, tag: string) =>
         SKIPPED.has(tag) || attribs['translate'] === 'no' || attribs['aria-hidden'] === 'true' || /(^|\s)notranslate(\s|$)/.test(attribs['class'] ?? '') ||
-        (attribs['lang'] ? primary(languageTag(attribs['lang'])) !== primary(pageLanguage) : false);
+        [attribs['lang'], attribs['hreflang']].some((lang) => lang && primary(languageTag(lang)) !== primary(pageLanguage));
 
+    /** One seam for any run of tags. */
+    const seam = () => {
+        if (parts[parts.length - 1] !== SEAM) parts.push(SEAM);
+    };
+    const edges = { block: endBlock, seam, gap: () => parts.push(' ') };
     // An entry is a node to read, or what to do at the end of one.
-    const open: (AnyNode | 'block' | 'seam')[] = $('body').first().contents().toArray().reverse();
+    const open: (AnyNode | keyof typeof edges)[] = $('body').first().contents().toArray().reverse();
     while (open.length > 0) {
         const node = open.pop()!;
-        if (node === 'block') endBlock();
-        else if (node === 'seam') parts.push(SEAM);
-        else if (node.type === 'text') parts.push(node.data);
+        if (typeof node === 'string') edges[node]();
+        else if (node.type === 'text') parts.push(node.data.replaceAll(SEAM, ''));
         else if ('attribs' in node) {
             const tag = node.tagName.toLowerCase();
-            const edge = INLINE.has(tag) ? 'seam' : 'block';
-            if (edge === 'block') endBlock();
-            else parts.push(SEAM);
+            const edge = INLINE.has(tag) ? 'seam' : GAPS.has(tag) || tag.includes('-') ? 'gap' : 'block';
+            edges[edge]();
             if (skipped(node.attribs, tag)) continue;
             open.push(edge);
             for (let i = node.children.length - 1; i >= 0; i--) open.push(node.children[i]!);

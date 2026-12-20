@@ -20,7 +20,9 @@ import {
   NO_AUDIT_FIELDS,
   type OnStatsUpdate, type OnCrawlComplete, type OnCrawlError, type CrawlOptions, type CrawlStats, type NewPage,
   type RedirectType,
+  SpellingResult,
 } from './types.js';
+import type { CheerioAPI } from 'cheerio';
 import { runExtractors } from './extractors/index.js';
 import { compileRules, type CompiledRules } from './custom-rules.js';
 import { runCustomRules } from './custom-extract.js';
@@ -354,6 +356,17 @@ export class CrawlEngine {
       return false;
     }
     return true;
+  }
+
+  /** Null when spelling isn't checked. A failure turns the check off rather than losing every page to it. */
+  private checkSpelling($: CheerioAPI, title: string, description: string): SpellingResult | null {
+    try {
+      return this.speller?.check($, title, description) ?? null;
+    } catch (err) {
+      this.speller = null;
+      this.callbacks.onLogMessage?.('WARNING', `Spelling: the check failed and is off for the rest of this crawl: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
   }
 
   /** The client that sends the crawl's requests; undefined for the default one. */
@@ -864,7 +877,7 @@ export class CrawlEngine {
         if (rendered?.accessibilityError) {
           this.callbacks.onLogMessage?.('WARNING', `accessibility check failed for ${request.url} (HTML checks only): ${rendered.accessibilityError}`);
         }
-        if (this.speller && decision.status < 300) fields.spelling = this.speller.check(page$, fields.title, fields.metaDescription);
+        if (decision.status < 300) fields.spelling = this.checkSpelling(page$, fields.title, fields.metaDescription);
         const extracted = extractLinks(ctx);
         const images = extractImages(ctx);
         // As every other redirect target: http(s) only, credentials dropped (null when unusable).

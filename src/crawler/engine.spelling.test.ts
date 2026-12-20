@@ -3,6 +3,7 @@ import { Store } from '../storage/store.js';
 import { tmpDir } from '../storage/test-helpers.js';
 import { startFixtureSite, type FixtureSite } from '../test-support/fixture-site.js';
 import { makeSession } from '../test-support/pages.js';
+import { SpellingChecker } from '../spelling/checker.js';
 import { CrawlEngine } from './engine.js';
 import type { CrawlOptions } from './types.js';
 
@@ -41,6 +42,15 @@ describe('CrawlEngine spelling', () => {
         expect(r.at('/gone').spelling).toBeNull();
         expect(r.logs).toHaveLength(1);
         expect(r.logs[0]).toMatch(/^WARNING Spelling: no fr dictionary/);
+    });
+
+    it('keeps the pages when the check itself fails, and says so once', async () => {
+        vi.spyOn(SpellingChecker.prototype, 'check').mockImplementation(() => { throw new Error('boom'); });
+        const r = await crawl({ spelling: true });
+        vi.restoreAllMocks();
+        expect(r.at('/')).toMatchObject({ fetchStatus: 'ok', spelling: null });
+        expect(r.at('/fr')).toMatchObject({ fetchStatus: 'ok', spelling: null });
+        expect(r.logs).toEqual(['WARNING Spelling: the check failed and is off for the rest of this crawl: boom']);
     });
 
     it('does nothing by default', async () => {

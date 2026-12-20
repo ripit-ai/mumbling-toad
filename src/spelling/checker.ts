@@ -18,10 +18,20 @@ const MAX_CACHED_SUGGESTIONS = 20_000;
 const WORD = /[\p{L}\p{M}]+(?:'[\p{L}\p{M}]+)*/gu;
 /** Part of an address, a file name, a code or a handle, or two pieces joined without a space. */
 const NOT_PROSE = new RegExp(`[\\p{N}_@/\\\\=<>{}~^|]|^[("']*#|[\\p{L}\\p{N}][.:][\\p{L}\\p{N}]|[\\p{L}\\p{M}]${SEAM}+[\\p{L}\\p{M}]`, 'u');
-const SENTENCE_END = /[.!?:\u2026]["')\]\u00bb\u201d]*$/;
+/** A colon doesn't count: a name often follows one ("Photo: ..."). */
+const SENTENCE_END = /[.!?\u2026]["')\]\u00bb\u201d]*$/;
+/** Their full stop doesn't end a sentence; nor does an initial's. */
+const ABBREVIATION = /^[("'\u201c]*(?:\p{Lu}|mr|mrs|ms|mx|dr|prof|rev|st|mt|jr|sr|vs|no|inc|ltd|co|corp|dept|e\.g|i\.e|etc|approx|ca|cf)\.$/iu;
 const CAPITALISED = /^\p{Lu}[^\p{Lu}]*$/u;
 
-const plain = (text: string) => text.normalize('NFC').replace(/[\u2019\u02bc\u2018]/g, "'").replace(/[\u00ad\u200b-\u200d]/g, '');
+const plain = (text: string) => text.normalize('NFKC').replace(/[\u2019\u02bc\u2018]/g, "'").replace(/[\u00ad\u200b-\u200d]/g, '');
+const withoutSeamsAround = (token: string): string => {
+    let from = 0;
+    let to = token.length;
+    while (from < to && token[from] === SEAM) from++;
+    while (to > from && token[to - 1] === SEAM) to--;
+    return token.slice(from, to);
+};
 const withoutPossessive = (word: string) => word.replace(/'s$/i, '');
 
 export interface SpellingCheckerOptions {
@@ -55,7 +65,7 @@ export class SpellingChecker {
         const dictionary = this.dictionaries.for(tag);
         if (!dictionary) return { language: tag.split('-')[0]!, total: 0, words: [], skipped: 'no-dictionary' };
 
-        const found = [title, description, ...textBlocks($, tag)].flatMap((block) => [...wordsOf(plain(block))]);
+        const found = [title, description, ...textBlocks($, tag)].flatMap((block) => [...wordsOf(plain(block))]).filter((f) => dictionary.canRead(f.word));
         const names = new Set(dictionary.capitalisesNouns ? [] : found.filter((f) => f.name).map((f) => withoutPossessive(f.word).toLowerCase()));
         const known = new Map<string, boolean>();
         const counts = new Map<string, number>();
@@ -103,7 +113,7 @@ function* wordsOf(block: string): Generator<Found> {
     /** A capitalised word that starts a sentence: what follows tells whether it is a name ("Zofia Kowalski"). */
     let first: string | null = null;
     for (const raw of block.split(/\s+/)) {
-        const token = raw.replace(/^\u2060+|\u2060+$/g, '');
+        const token = withoutSeamsAround(raw);
         const matches = NOT_PROSE.test(token) ? [] : (token.replaceAll(SEAM, '').match(WORD) ?? []);
         for (const word of matches) {
             const starts = sentenceStart;
@@ -121,7 +131,8 @@ function* wordsOf(block: string): Generator<Found> {
             sentenceStart = false;
             first = null;
         }
-        if (SENTENCE_END.test(token.replaceAll(SEAM, ''))) {
+        const text = token.replaceAll(SEAM, '');
+        if (SENTENCE_END.test(text) && !ABBREVIATION.test(text)) {
             sentenceStart = true;
             first = null;
         }

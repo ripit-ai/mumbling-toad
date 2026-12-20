@@ -9,6 +9,8 @@ onsite opensource plugin plugins podcast podcasting podcasts popup popups preord
 refund refundable remarketing resale responsive retargeting roadmap roadmaps scalable screenshot screenshots selfie selfies shareable signup signups sitemap sitemaps
 smartphone smartphones smartwatch smartwatches spam startup startups storefront storefronts stylesheet subdomain subdomains subfolder subscriber tablet telehealth
 timestamp timestamps toolkit tooltip tooltips touchscreen tradeshow typeface unboxing unsubscribe unsubscribed upcycled upcycling upload uploader uploads upsell upselling url urls
+personalization personalisation lifecycle lifecycles uptime integrations discoverable embeddable prebuilt pre frictionless natively reimagine reimagined countertop countertops
+codebase changelog hostname namespace serverless config repo async signin addon addons covid lockdown automations mins appt mgmt api apis rebranded ebike ebikes
 username usernames vape vaping vlog vlogger vlogs waitlist walkthrough webcam webcams webhook webhooks webinar webinars webmaster webpage webpages webshop website websites wellbeing
 whitepaper whitepapers widescreen wifi wishlist wishlists workflow workflows workspace workspaces yoy zipcode
 `.trim().split(/\s+/));

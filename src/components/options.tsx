@@ -82,10 +82,10 @@ type ListField = 'include' | 'exclude' | 'spellingIgnore' | 'customSearch' | 'cu
 const ruleName = (line: string) => line.slice(0, Math.max(0, line.indexOf(':'))).trim().toLowerCase();
 
 /** The list editor's settings for each list field: the custom rules use their parsers and unique names. */
-function listEditorProps(field: ListField, options: CrawlOptions): Pick<React.ComponentProps<typeof PatternListEditor>, 'validate' | 'hint' | 'noun' | 'max'> {
+function listEditorProps(field: ListField, options: CrawlOptions): Pick<React.ComponentProps<typeof PatternListEditor>, 'validate' | 'hint' | 'noun' | 'max' | 'words'> {
   if (field === 'include' || field === 'exclude') return {};
   if (field === 'spellingIgnore') {
-    return { noun: 'words', max: MAX_IGNORED, hint: 'Names and jargon the spelling check accepts, in any case', validate: ignoreEntryError };
+    return { noun: 'words', words: true, max: MAX_IGNORED, hint: 'Names and jargon the spelling check accepts, in any case', validate: ignoreEntryError };
   }
   const parser = field === 'customSearch' ? parseSearchRule : parseExtractionRule;
   const otherList = field === 'customSearch' ? options.customExtraction : options.customSearch;
