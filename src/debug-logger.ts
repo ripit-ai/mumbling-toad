@@ -38,7 +38,7 @@ export function initDebugLog(level: DebugLevel): void {
     const timestamp = new Date().toISOString();
     const separator = `[${timestamp}] [INFO] --- Debug logging started (level: ${level}) ---\n`;
     writeSync(fd, separator);
-  } catch (err) {
+  } catch {
     fd = null;
   }
 }
@@ -57,7 +57,7 @@ export function writeDebugLog(level: DebugLevel, message: string): void {
     const cleanMessage = message.replace(ANSI_REGEX, '');
     const formatted = `[${timestamp}] [${level.toUpperCase()}] ${cleanMessage}\n`;
     writeSync(fd, formatted);
-  } catch (err) {
+  } catch {
     // Silent failure - don't crash the app
   }
 }
@@ -72,7 +72,7 @@ export function closeDebugLog(): void {
     const separator = `[${timestamp}] [INFO] --- Debug logging ended ---\n`;
     writeSync(fd, separator);
     closeSync(fd);
-  } catch (err) {
+  } catch {
     // Silent failure
   }
 

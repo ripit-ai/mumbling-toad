@@ -363,6 +363,7 @@ app.waitUntilExit().then(() => {
 process.on('exit', () => {
 	try {
 		process.stdout.write('\x1b[?1003l\x1b[?1006l');
-	} catch (e) {
+	} catch {
+		// The terminal may already be gone; nothing left to restore.
 	}
 });

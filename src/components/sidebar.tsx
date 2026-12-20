@@ -96,7 +96,7 @@ const SCROLLBAR_WIDTH = 1;
 const TITLE_HEIGHT = 2;
 const BORDER_HEIGHT = 2;
 
-export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(({ stats, isFocused = false, availableHeight }, ref) => {
+export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar({ stats, isFocused = false, availableHeight }, ref) {
   const [scrollOffset, setScrollOffset] = useState(0);
 
   // The UI keeps its own clock: once a second while the run is timing, whatever the crawl is doing.
