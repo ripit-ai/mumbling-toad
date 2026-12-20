@@ -44,8 +44,18 @@ describe('CSV_COLUMNS', () => {
       'canonical', 'fetchStatus', 'crawlDepth',
       'redirectUrl', 'redirectType', 'outlinksCount',
       'inlinksCount', 'uniqueInlinksCount', 'screenshot',
-      'h1Second', 'h2', 'titleCount', 'metaDescriptionCount', 'h1Count', 'h2Count', 'linkScore', 'inSitemap', 'issues',
+      'h1Second', 'h2', 'titleCount', 'metaDescriptionCount', 'h1Count', 'h2Count', 'linkScore', 'inSitemap', 'schemaTypes', 'issues',
     ]);
+  });
+});
+
+describe('exportToCsv: structured data', () => {
+  it('writes the schema types joined, empty when there are none', () => {
+    const rows = parse(exportAndRead([
+      makePage('https://e.com/a', { structured: { types: ['Article', 'BreadcrumbList'], jsonLdBlocks: 2, errors: [], microdata: 0 } }),
+      makePage('https://e.com/b'),
+    ]));
+    expect(rows.map((r) => r['schemaTypes'])).toEqual(['Article, BreadcrumbList', '']);
   });
 });
 

@@ -14,7 +14,7 @@ export const CSV_COLUMNS: readonly string[] = [
   'canonical', 'fetchStatus', 'crawlDepth',
   'redirectUrl', 'redirectType', 'outlinksCount',
   'inlinksCount', 'uniqueInlinksCount', 'screenshot',
-  'h1Second', 'h2', 'titleCount', 'metaDescriptionCount', 'h1Count', 'h2Count', 'linkScore', 'inSitemap', 'issues',
+  'h1Second', 'h2', 'titleCount', 'metaDescriptionCount', 'h1Count', 'h2Count', 'linkScore', 'inSitemap', 'schemaTypes', 'issues',
 ];
 
 function toRecord(page: PageData, dbPath: string, sessionId: number, issues: string[]): Record<string, unknown> {
@@ -22,6 +22,7 @@ function toRecord(page: PageData, dbPath: string, sessionId: number, issues: str
     ...page,
     indexabilityReasons: page.indexabilityReasons.join('; '),
     screenshot: absoluteScreenshot(dbPath, sessionId, page) ?? '',
+    schemaTypes: page.structured?.types.join(', ') ?? '',
     issues: issues.join(';'),
   };
 }

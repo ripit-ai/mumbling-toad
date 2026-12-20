@@ -838,6 +838,10 @@ export class CrawlEngine {
             isInternal: isInternal(canonicalHeader, this.scope), position: edges.length,
           });
         }
+        // Hreflang alternates are edges too (code as anchor, html/header as rel): the analysis joins on them.
+        for (const h of fields.hreflang ?? []) {
+          edges.push({ toUrl: h.url, type: 'hreflang', anchor: h.code, rel: h.source, nofollow: false, isInternal: isInternal(h.url, this.scope), position: edges.length });
+        }
         if (redirect) {
           edges.push(this.redirectEdge(redirect.url, redirect.type === 'javascript' ? 'javascript-redirect' : 'meta-refresh', edges.length));
         }
@@ -874,7 +878,8 @@ export class CrawlEngine {
         // nofollow page queues none of its links and a nofollow/sponsored/ugc link is not queued (both are
         // still recorded as edges above); redirects, meta refreshes and script redirects are followed anyway.
         // Canonical targets (HTML and Link header) are queued whatever Respect meta robots says.
-        const canonicalTargets = edges.filter((e) => e.type === 'canonical' && e.toUrl !== url).map((e) => e.toUrl);
+        // Hreflang alternates are queued the same way: their checks need them crawled.
+        const canonicalTargets = edges.filter((e) => (e.type === 'canonical' || e.type === 'hreflang') && e.toUrl !== url).map((e) => e.toUrl);
         const urls = this.listMode ? [] : [...new Set(
           [...this.followableLinks(hyperlinks, fields, request).map((l) => l.url), ...canonicalTargets].filter((u) => this.inScope(u)),
         )];

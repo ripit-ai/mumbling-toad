@@ -247,6 +247,15 @@ ALTER TABLE pages ADD COLUMN custom_json TEXT;
 ALTER TABLE pages ADD COLUMN social_json TEXT;
 ALTER TABLE pages ADD COLUMN uncrawlable_json TEXT;
 `,
+    // Version 11: hreflang alternates (also stored as links of type hreflang) and structured data.
+    `
+ALTER TABLE pages ADD COLUMN hreflang_json TEXT;
+ALTER TABLE pages ADD COLUMN structured_json TEXT;
+-- The hreflang analysis looks up a page's alternates, its alternates' return links and their first canonical:
+-- partial indexes, so none of them scans a page's hyperlinks.
+CREATE INDEX links_hreflang ON links (session_id, from_url_id, to_url_id) WHERE type = 'hreflang';
+CREATE INDEX links_canonical ON links (session_id, from_url_id, position) WHERE type = 'canonical';
+`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

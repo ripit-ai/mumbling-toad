@@ -139,6 +139,18 @@ describe('compare', () => {
         expect(after).toEqual(expect.arrayContaining(['social-og-image-missing', 'links-uncrawlable']));
     });
 
+    it('leaves out hreflang and structured data issues when the baseline was crawled before those checks', () => {
+        const sd = { types: [], jsonLdBlocks: 0, errors: [], microdata: 0 };
+        put(base, '/a', { hreflang: null, structured: null });
+        put(cur, '/a', { hreflang: [{ code: 'fr', url: u('/fr'), source: 'html' as const }], structured: sd });
+        const before = store.compare.rows(cur, base, 'new-issues', 0, 50).map((r) => r.issueId);
+        expect(before).not.toContain('structured-none');
+        expect(before).not.toContain('hreflang-missing-self');
+        put(base, '/a', { hreflang: [], structured: { ...sd, types: ['WebPage'], jsonLdBlocks: 1 } });
+        const after = store.compare.rows(cur, base, 'new-issues', 0, 50).map((r) => r.issueId);
+        expect(after).toEqual(expect.arrayContaining(['structured-none', 'hreflang-missing-self']));
+    });
+
     it('previousSession picks the latest earlier session with the same start URL and mode, skipping running ones', () => {
         // Sessions are created running; these two have finished.
         store.sessions.update(base, { status: 'finished' });
