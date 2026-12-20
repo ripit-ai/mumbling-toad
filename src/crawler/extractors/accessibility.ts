@@ -6,41 +6,76 @@ import type { Extractor } from './index.js';
 export const ACCESSIBILITY_SAMPLES = 3;
 const MAX_SAMPLE = 150;
 
-type Node = Parameters<CheerioAPI['contains']>[0];
-
 /** The axe-core rules plain HTML can prove broken. Missing `alt` is left to the Images issues. */
 export const STATIC_RULES = ['html-has-lang', 'link-name', 'button-name', 'label', 'select-name'] as const;
 
-const UNSHOWN_TAGS = new Set(['template', 'noscript']);
+type AnyNode = Parameters<CheerioAPI['contains']>[0];
+
+/** What one element's check needs to know, worked out once for the whole page. */
+interface Seen {
+  attribs: Record<string, string>;
+  tag: string;
+  node: AnyNode;
+  children: Seen[];
+  /** Hidden by its own markup or an ancestor's. */
+  hidden: boolean;
+  /** The nearest `<label>` around it. */
+  label: Seen | null;
+  /** It holds text of its own. */
+  ownText: boolean;
+  /** There is text somewhere in it. */
+  hasText: boolean;
+  /** Its content gives it a name: text, or anything inside that names itself. */
+  named: boolean;
+  /** The same, leaving out what form fields hold (a select's options don't name its label). */
+  namedOutsideFields: boolean;
+}
+
+const NAMELESS_TAGS = new Set(['script', 'style', 'template', 'noscript']);
 const NOT_TEXT_FIELDS = new Set(['hidden', 'submit', 'button', 'reset', 'image']);
 const DISPLAY_NONE = /(?:^|;)\s*display\s*:\s*none/i;
 
 export const sampleOf = (html: string): string => html.replace(/\s+/g, ' ').trim().slice(0, MAX_SAMPLE);
 
-const filled = (value: string | undefined): boolean => value !== undefined && value.trim() !== '';
-
-/** Whether the element names itself (`aria-label`, `aria-labelledby`, `title`). */
-function namedByAttribute($: CheerioAPI, el: Node, ids: ReadonlyMap<string, Node>): boolean {
-  const node = $(el);
-  if (filled(node.attr('aria-label')) || filled(node.attr('title'))) return true;
-  return (node.attr('aria-labelledby') ?? '').split(/\s+/).some((id) => {
-    const target = ids.get(id);
-    return target !== undefined && (filled($(target).text()) || filled($(target).attr('aria-label')));
-  });
+/** cheerio's serializer recurses, so it can't write out elements nested thousands deep. */
+function htmlOf($: CheerioAPI, el: Seen): string {
+  try {
+    return sampleOf($.html(el.node));
+  } catch {
+    return `<${el.tag}>`;
+  }
 }
 
-/** Whether the element's content gives it a name: text, or anything inside that names itself. Skips what `skip` says. */
-function namedByContent($: CheerioAPI, el: Node, ids: ReadonlyMap<string, Node>, skip: ReadonlySet<string> = new Set()): boolean {
-  if (!('children' in el)) return false;
-  return el.children.some((child) => {
-    if (child.type === 'text') return filled(child.data);
-    if (!('tagName' in child)) return false;
-    const tag = child.tagName.toLowerCase();
-    if (tag === 'script' || tag === 'style' || skip.has(tag) || UNSHOWN_TAGS.has(tag)) return false;
-    const node = $(child);
-    if (node.attr('aria-hidden') === 'true') return false;
-    return filled(node.attr('alt')) || namedByAttribute($, child, ids) || namedByContent($, child, ids, skip);
-  });
+const filled = (value: string | undefined): boolean => value !== undefined && value.trim() !== '';
+
+/** The page's elements, parents before children. Loops, not recursion: a page can nest thousands deep. */
+function walk(root: AnyNode): Seen[] {
+  const out: Seen[] = [];
+  const open: { node: AnyNode; parent: Seen | null }[] = [{ node: root, parent: null }];
+  while (open.length > 0) {
+    const { node, parent } = open.pop()!;
+    let at = parent;
+    if ('attribs' in node) {
+      const { attribs } = node;
+      const tag = node.tagName.toLowerCase();
+      at = {
+        attribs, tag, node, children: [],
+        hidden: parent?.hidden === true || tag === 'template' || tag === 'noscript' || attribs['hidden'] !== undefined ||
+          attribs['aria-hidden'] === 'true' || DISPLAY_NONE.test(attribs['style'] ?? ''),
+        label: parent?.tag === 'label' ? parent : (parent?.label ?? null),
+        ownText: false, hasText: false, named: false, namedOutsideFields: false,
+      };
+      parent?.children.push(at);
+      out.push(at);
+    }
+    if (!('children' in node)) continue;
+    for (let i = node.children.length - 1; i >= 0; i--) {
+      const child = node.children[i]!;
+      if (child.type !== 'text') open.push({ node: child, parent: at });
+      else if (at && !at.ownText) at.ownText = filled(child.data);
+    }
+  }
+  return out;
 }
 
 /**
@@ -52,61 +87,57 @@ export const accessibilityExtractor: Extractor<{ accessibility: AccessibilityRes
   id: 'accessibility',
   extract: ({ $ }) => {
     const found = new Map<string, AccessibilityViolation>();
-    const report = (rule: (typeof STATIC_RULES)[number], el?: Node) => {
+    const report = (rule: (typeof STATIC_RULES)[number], el?: Seen) => {
       let violation = found.get(rule);
       if (!violation) found.set(rule, (violation = { rule, count: 0, samples: [] }));
       violation.count++;
-      if (el && violation.samples.length < ACCESSIBILITY_SAMPLES) violation.samples.push(sampleOf($.html(el)));
+      if (el && violation.samples.length < ACCESSIBILITY_SAMPLES) violation.samples.push(htmlOf($, el));
     };
 
-    const ids = new Map<string, Node>();
-    for (const el of $('[id]').toArray()) if (!ids.has($(el).attr('id')!)) ids.set($(el).attr('id')!, el);
+    const elements = walk($.root().get(0)!);
+    const ids = new Map<string, Seen>();
+    for (const el of elements) {
+      const { id } = el.attribs;
+      if (id !== undefined && !ids.has(id)) ids.set(id, el);
+    }
+    // Backwards: children before parents.
+    for (let i = elements.length - 1; i >= 0; i--) {
+      const el = elements[i]!;
+      el.hasText = el.ownText || el.children.some((c) => c.hasText);
+    }
+    const namesItself = ({ attribs }: Seen): boolean =>
+      filled(attribs['aria-label']) || filled(attribs['title']) ||
+      (attribs['aria-labelledby'] ?? '').split(/\s+/).some((id) => {
+        const target = ids.get(id);
+        return target !== undefined && (target.hasText || filled(target.attribs['aria-label']));
+      });
+    /** Whether a child whose content is `named` or not gives its parent a name. */
+    const gives = (child: Seen, named: boolean): boolean => !NAMELESS_TAGS.has(child.tag) && child.attribs['aria-hidden'] !== 'true' &&
+      (named || filled(child.attribs['alt']) || namesItself(child));
+    for (let i = elements.length - 1; i >= 0; i--) {
+      const el = elements[i]!;
+      el.named = el.ownText || el.children.some((c) => gives(c, c.named));
+      el.namedOutsideFields = el.ownText ||
+        el.children.some((c) => c.tag !== 'select' && c.tag !== 'textarea' && c.tag !== 'input' && gives(c, c.namedOutsideFields));
+    }
     /** Ids that a label with a name points to. */
     const labelled = new Set<string>();
-    for (const el of $('label[for]').toArray()) if (namedByContent($, el, ids)) labelled.add($(el).attr('for')!);
-
-    // Each element's answer is kept: pages can hold thousands of links under the same deep ancestors.
-    const unshown = new Map<Node, boolean>();
-    const isUnshown = (el: Node): boolean => {
-      const path: Node[] = [];
-      let at: Node | null = el;
-      let answer = false;
-      while (at && 'tagName' in at) {
-        const known = unshown.get(at);
-        if (known !== undefined) {
-          answer = known;
-          break;
-        }
-        path.push(at);
-        const node = $(at);
-        if (UNSHOWN_TAGS.has(at.tagName.toLowerCase()) || node.attr('hidden') !== undefined || node.attr('aria-hidden') === 'true' ||
-          DISPLAY_NONE.test(node.attr('style') ?? '')) {
-          answer = true;
-          break;
-        }
-        at = at.parent as Node | null;
-      }
-      for (const seen of path) unshown.set(seen, answer);
-      return answer;
-    };
-    const inNamedLabel = (el: Node) => {
-      const label = $(el).closest('label').get(0);
-      return label !== undefined && namedByContent($, label, ids, new Set(['select', 'textarea']));
-    };
-    const fieldNamed = (el: Node) => namedByAttribute($, el, ids) || labelled.has($(el).attr('id') ?? '') || inNamedLabel(el);
+    for (const el of elements) if (el.tag === 'label' && el.attribs['for'] !== undefined && el.named) labelled.add(el.attribs['for']);
+    const fieldNamed = (el: Seen) => namesItself(el) || labelled.has(el.attribs['id'] ?? '') || el.label?.namedOutsideFields === true;
 
     if (!filled($('html').attr('lang'))) report('html-has-lang');
-    for (const el of $('a[href], button, input, textarea, select').toArray()) {
-      const tag = el.tagName.toLowerCase();
-      const node = $(el);
-      if (isUnshown(el)) continue;
-      if (tag === 'a' || tag === 'button') {
-        if (tag === 'a' && node.attr('role') !== undefined && node.attr('role') !== 'link') continue;
-        if (!namedByAttribute($, el, ids) && !namedByContent($, el, ids)) report(tag === 'a' ? 'link-name' : 'button-name', el);
+    for (const el of elements) {
+      if (el.hidden) continue;
+      const { tag, attribs } = el;
+      if (tag === 'a') {
+        const isLink = attribs['href'] !== undefined && (attribs['role'] === undefined || attribs['role'] === 'link');
+        if (isLink && !namesItself(el) && !el.named) report('link-name', el);
+      } else if (tag === 'button') {
+        if (!namesItself(el) && !el.named) report('button-name', el);
       } else if (tag === 'select') {
         if (!fieldNamed(el)) report('select-name', el);
-      } else if (!NOT_TEXT_FIELDS.has((node.attr('type') ?? '').trim().toLowerCase())) {
-        if (!filled(node.attr('placeholder')) && !fieldNamed(el)) report('label', el);
+      } else if (tag === 'textarea' || (tag === 'input' && !NOT_TEXT_FIELDS.has((attribs['type'] ?? '').trim().toLowerCase()))) {
+        if (!filled(attribs['placeholder']) && !fieldNamed(el)) report('label', el);
       }
     }
     return { accessibility: { engine: 'html', violations: STATIC_RULES.flatMap((rule) => found.get(rule) ?? []) } };

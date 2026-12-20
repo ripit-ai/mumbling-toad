@@ -157,7 +157,7 @@ describe('CrawlEngine meta robots', () => {
                     : input.body,
                 clientRedirect: null,
                 screenshot: null,
-                screenshotError: null,
+                screenshotError: null, accessibility: null, accessibilityError: null,
             })),
             close: vi.fn(async () => {}),
         } satisfies RendererLike;

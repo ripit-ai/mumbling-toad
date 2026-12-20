@@ -121,6 +121,9 @@ export interface CrawlOptions {
   /** Screenshot capture mode (default: 'off') */
   screenshots: ScreenshotMode;
 
+  /** Run axe-core's accessibility rules in rendered pages; needs renderJs (default: false) */
+  accessibility: boolean;
+
   /** Browser viewport (default: medium desktop 1366x768) */
   viewport: Viewport;
 

@@ -56,8 +56,11 @@ describe('accessibilityExtractor', () => {
         expect(STATIC_RULES).toEqual(['html-has-lang', 'link-name', 'button-name', 'label', 'select-name']);
     });
 
-    it('gets through a page of many unnamed links', () => {
-        const { violations } = run(`<html lang="en">${'<div>'.repeat(50)}${'<a href="/x"></a><input id="q">'.repeat(5000)}</html>`);
-        expect(violations.map((v) => v.count)).toEqual([5000, 5000]);
-    });
+    // Each of these took time quadratic in the page's size when every element looked through its surroundings anew.
+    it.each([
+        ['links under deep ancestors', `${'<div>'.repeat(200)}${'<a href="/x"></a>'.repeat(20_000)}`, ['link-name 20000']],
+        ['fields in one label', `<label>${'<i></i><input>'.repeat(20_000)}</label>`, ['label 20000']],
+        ['links in links', '<a href="/x">'.repeat(3000), ['link-name 3000']],
+        ['references to one element', `<b id="t">${'<i></i>'.repeat(20_000)}</b>${'<input aria-labelledby="t">'.repeat(20_000)}`, ['label 20000']],
+    ])('gets through %s', (_name, body, expected) => expect(broken(body)).toEqual(expected), 3000);
 });

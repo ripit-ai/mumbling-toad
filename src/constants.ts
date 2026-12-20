@@ -73,6 +73,7 @@ export const DEFAULT_CRAWL_OPTIONS: CrawlOptions = {
   blockAssets: false,
   renderWaitMs: 5000,
   screenshots: "off",
+  accessibility: false,
   viewport: { preset: "medium-desktop", width: 1366, height: 768 },
   userAgent: "MumblingToad SEO Crawler/1.0",
   robotsUserAgent: "MumblingToad",

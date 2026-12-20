@@ -86,7 +86,7 @@ describe('CrawlEngine audit fields', () => {
         const fake = {
             crashes: 0,
             render: vi.fn(async (input: RenderInput) => ({
-                html: input.body.replace('x', 'x'.repeat(5_000)), clientRedirect: null, screenshot: null, screenshotError: null,
+                html: input.body.replace('x', 'x'.repeat(5_000)), clientRedirect: null, screenshot: null, screenshotError: null, accessibility: null, accessibilityError: null,
             })),
             close: vi.fn(async () => {}),
         } satisfies RendererLike;
@@ -108,7 +108,7 @@ describe('CrawlEngine audit fields', () => {
             crashes: 0,
             render: vi.fn(async (input: RenderInput) => ({
                 html: input.body.replace('<body>', '<body><h1>One</h1><h1>Two</h1><link rel="canonical" href="/r">'),
-                clientRedirect: null, screenshot: null, screenshotError: null,
+                clientRedirect: null, screenshot: null, screenshotError: null, accessibility: null, accessibilityError: null,
             })),
             close: vi.fn(async () => {}),
         } satisfies RendererLike;

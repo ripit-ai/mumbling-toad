@@ -38,6 +38,7 @@ import {
 } from './http-client.js';
 import {
   CONTEXT_CLOSE_TIMEOUT_MS,
+  DEFAULT_ACCESSIBILITY_TIMEOUT_MS,
   DEFAULT_NAVIGATION_TIMEOUT_MS,
   DEFAULT_POST_LOAD_GRACE_MS,
   RenderError,
@@ -324,11 +325,11 @@ export class CrawlEngine {
    */
   private async launchRenderer(): Promise<boolean> {
     const factory = this.tuning.rendererFactory ?? ((opts: RendererOptions) => Renderer.launch(opts));
-    const { userAgent, viewport, blockAssets, renderWaitMs, screenshots } = this.options;
+    const { userAgent, viewport, blockAssets, renderWaitMs, screenshots, accessibility } = this.options;
     let renderer: RendererLike;
     try {
       renderer = await factory({
-        userAgent, viewport, blockAssets, renderWaitMs, screenshots, ...(this.callbacks.credentials ? { credentials: this.callbacks.credentials } : {}),
+        userAgent, viewport, blockAssets, renderWaitMs, screenshots, accessibility, ...(this.callbacks.credentials ? { credentials: this.callbacks.credentials } : {}),
       });
     } catch (err) {
       const error = err instanceof Error ? err : new Error(String(err));
@@ -365,6 +366,9 @@ export class CrawlEngine {
     const { store, sessionId } = this;
     for (const line of this.callbacks.credentials?.description ?? []) this.callbacks.onLogMessage?.('INFO', line);
     for (const line of this.callbacks.credentials?.warnings ?? []) this.callbacks.onLogMessage?.('WARNING', line);
+    if (this.options.accessibility && !this.options.renderJs) {
+      this.callbacks.onLogMessage?.('WARNING', 'Accessibility checks with axe-core need JavaScript rendering: only the HTML checks run');
+    }
     const alreadyFetched = mode === 'resume' ? store.pages.countFetched(sessionId) : 0;
     const rm = new SqliteRequestManager(store, sessionId, {
       maxFetches: Math.max(0, this.options.maxPages - alreadyFetched),
@@ -425,7 +429,7 @@ export class CrawlEngine {
 
     const timeoutSecs = this.tuning.requestHandlerTimeoutSecs ?? 30;
     const renderSecs = this.options.renderJs
-      ? RENDER_BUDGET_SECS + this.options.renderWaitMs / 1000
+      ? RENDER_BUDGET_SECS + (this.options.renderWaitMs + (this.options.accessibility ? DEFAULT_ACCESSIBILITY_TIMEOUT_MS : 0)) / 1000
       : 0;
     this.throttle = this.options.autoThrottle ? new Throttle(this.options.maxConcurrency) : null;
     this.stats.throttle = null;
@@ -841,6 +845,10 @@ export class CrawlEngine {
         const page$ = rendered ? loadHtml(rendered.html) : $;
         const ctx = { $: page$, response, url: request.url, finalUrl: url, robotsToken: this.options.robotsUserAgent };
         const { metaRefreshUrl, ...fields } = runExtractors(ctx);
+        if (rendered?.accessibility) fields.accessibility = rendered.accessibility;
+        if (rendered?.accessibilityError) {
+          this.callbacks.onLogMessage?.('WARNING', `accessibility check failed for ${request.url} (HTML checks only): ${rendered.accessibilityError}`);
+        }
         const extracted = extractLinks(ctx);
         const images = extractImages(ctx);
         // As every other redirect target: http(s) only, credentials dropped (null when unusable).

@@ -10,7 +10,8 @@ import {
 } from 'playwright';
 import { mergeCookies } from '../credentials/http-client.js';
 import type { Credentials } from '../credentials/resolve.js';
-import type { ScreenshotMode, Viewport } from './types.js';
+import { runAxe } from './axe.js';
+import type { AccessibilityResult, ScreenshotMode, Viewport } from './types.js';
 import { isMobileViewport } from './viewports.js';
 
 export const CHROMIUM_MISSING_MESSAGE = 'Chromium is not installed: run "pnpm exec playwright install chromium"';
@@ -25,6 +26,8 @@ export const MAX_SCREENSHOT_HEIGHT = 16384;
 export const DEFAULT_NAVIGATION_TIMEOUT_MS = 30_000;
 /** Default time after `load` (on top of `renderWaitMs`) for the wait, screenshot and content. */
 export const DEFAULT_POST_LOAD_GRACE_MS = 30_000;
+/** Default time for axe-core, after everything else was read. */
+export const DEFAULT_ACCESSIBILITY_TIMEOUT_MS = 30_000;
 /** How long closing a render's context may take before it is abandoned. */
 export const CONTEXT_CLOSE_TIMEOUT_MS = 5_000;
 const SCREENSHOT_TIMEOUT_MS = 30_000;
@@ -46,6 +49,10 @@ export interface RendererOptions {
     blockAssets: boolean;
     renderWaitMs: number;
     screenshots: ScreenshotMode;
+    /** Run axe-core in the page. */
+    accessibility?: boolean;
+    /** Cap on axe-core. Default 30 000 ms. */
+    accessibilityTimeoutMs?: number;
     /** Added to the page's own requests, where they cover the URL. */
     credentials?: Credentials | null;
     /** Cap on the page load (to `load`). Default 30 000 ms. */
@@ -69,6 +76,9 @@ export interface RenderResult {
     clientRedirect: string | null;
     screenshot: Buffer | null;
     screenshotError: string | null;
+    /** Null when off or failed; a failure never fails the render. */
+    accessibility: AccessibilityResult | null;
+    accessibilityError: string | null;
 }
 
 /**
@@ -326,7 +336,17 @@ export class Renderer {
             deadlineMs,
             () => new RenderError('page', `render did not finish within ${deadlineMs} ms after load`),
         );
-        return { html, clientRedirect, screenshot, screenshotError };
+        let accessibility: AccessibilityResult | null = null;
+        let accessibilityError: string | null = null;
+        if (this.opts.accessibility) {
+            const budget = this.opts.accessibilityTimeoutMs ?? DEFAULT_ACCESSIBILITY_TIMEOUT_MS;
+            try {
+                accessibility = await withDeadline(runAxe(context, loaded), budget, () => new Error(`it did not finish within ${budget} ms`));
+            } catch (err) {
+                accessibilityError = message(err);
+            }
+        }
+        return { html, clientRedirect, screenshot, screenshotError, accessibility, accessibilityError };
     }
 
     /**
@@ -365,7 +385,7 @@ export class Renderer {
      * Network-idle wait, screenshot, then the DOM. The screenshot must finish `reserveMs` before
      * `deadlineAt`, so a slow one becomes a screenshot error and the DOM is still read in time.
      */
-    private async afterLoad(page: Page, deadlineAt: number, reserveMs: number): Promise<Omit<RenderResult, 'clientRedirect'>> {
+    private async afterLoad(page: Page, deadlineAt: number, reserveMs: number): Promise<Pick<RenderResult, 'html' | 'screenshot' | 'screenshotError'>> {
         await waitForNetworkIdle(page, this.opts.renderWaitMs);
 
         let screenshot: Buffer | null = null;

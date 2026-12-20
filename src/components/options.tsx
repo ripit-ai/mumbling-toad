@@ -68,6 +68,7 @@ const FIELDS: Record<FieldKey, FieldConfig> = {
   renderWaitMs: { label: 'Wait for network idle (ms)', type: 'number' },
   screenshots: { label: 'Screenshots', type: 'screenshots' },
   viewport: { label: 'Window size', type: 'viewport' },
+  accessibility: { label: 'Accessibility checks (axe-core)', type: 'boolean' },
   customSearch: { label: 'Custom search', type: 'list' },
   customExtraction: { label: 'Custom extraction', type: 'list' },
 };
