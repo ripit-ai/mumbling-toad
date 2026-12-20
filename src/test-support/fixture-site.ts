@@ -1,5 +1,11 @@
-import { createServer, type IncomingMessage } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer as createTlsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+
+/** The test certificates (see their README). */
+export const testCert = (name: string): string => join(import.meta.dirname, 'certs', name);
 
 export interface FixtureRoute {
     status?: number;
@@ -33,9 +39,11 @@ export function startFixtureSite(
     routes: Record<string, FixtureRoute | ((req: IncomingMessage) => FixtureRoute)>,
     /** Loopback address to listen on, e.g. `127.0.0.2` for a second host. */
     host = '127.0.0.1',
+    /** Serve https with the test certificate; `requireCert` refuses clients without one signed by the test CA. */
+    tls?: { requireCert?: boolean; maxVersion?: 'TLSv1.2' | 'TLSv1.3' },
 ): Promise<FixtureSite> {
     const requests: FixtureSite['requests'] = [];
-    const server = createServer((req, res) => {
+    const handler = (req: IncomingMessage, res: ServerResponse) => {
         const path = req.url ?? '/';
         const record: FixtureSite['requests'][number] = { path, headers: { ...req.headers }, at: Date.now() };
         requests.push(record);
@@ -59,14 +67,21 @@ export function startFixtureSite(
         };
         if (route.delayMs) setTimeout(send, route.delayMs);
         else send();
-    });
+    };
+    const server = tls
+        ? createTlsServer({
+            cert: readFileSync(testCert('server.pem')), key: readFileSync(testCert('server.key')), ca: readFileSync(testCert('ca.pem')),
+            requestCert: tls.requireCert === true, rejectUnauthorized: tls.requireCert === true,
+            ...(tls.maxVersion ? { maxVersion: tls.maxVersion } : {}),
+        }, handler)
+        : createServer(handler);
 
     return new Promise((resolve, reject) => {
         server.once('error', reject);
         server.listen(0, host, () => {
             const { port } = server.address() as AddressInfo;
             resolve({
-                url: `http://${host}:${port}`,
+                url: `${tls ? 'https' : 'http'}://${host}:${port}`,
                 requests,
                 close: () =>
                     new Promise<void>((done, fail) => {
