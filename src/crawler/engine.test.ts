@@ -242,10 +242,13 @@ describe('CrawlEngine (SQLite-backed)', () => {
     }, 20_000);
 
     it('stops writing when another process takes the session lock over', async () => {
+        // The slow pages answer once the engine has noticed, however slow the machine is.
+        let answer = () => {};
+        const after = new Promise<void>((resolve) => (answer = resolve));
         const routes: Record<string, FixtureRoute> = {
             '/': { body: '<a href="/slow1">1</a><a href="/slow2">2</a><a href="/later">3</a>' },
-            '/slow1': { body: '<a href="/x1">x</a>', delayMs: 800 },
-            '/slow2': { body: '<a href="/x2">x</a>', delayMs: 800 },
+            '/slow1': { body: '<a href="/x1">x</a>', after },
+            '/slow2': { body: '<a href="/x2">x</a>', after },
             '/later': { body: 'later' },
         };
         site = await startFixtureSite(routes);
@@ -279,6 +282,7 @@ describe('CrawlEngine (SQLite-backed)', () => {
         }
         expect(errors.some((e) => e.includes('lost session lock'))).toBe(true);
         // Let the slow requests finish: their results must not be written.
+        answer();
         await new Promise((r) => setTimeout(r, 1500));
         await Promise.race([run.catch(() => {}), new Promise((r) => setTimeout(r, 2000))]);
 

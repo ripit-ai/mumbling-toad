@@ -19,8 +19,10 @@ const work = mkdtempSync(join(tmpdir(), 'smoke test \u00e9 '));
 const home = join(work, 'home');
 mkdirSync(home);
 const system = windows ? join(process.env.SystemRoot, 'System32') : '/usr/bin:/bin';
+// PowerShell is on every Windows PATH, and Crawlee reads the memory in use through it.
+const path = windows ? `${system};${join(system, 'WindowsPowerShell', 'v1.0')}` : system;
 const env = {
-    PATH: system, HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home, TEMP: home, TMP: home, TMPDIR: home,
+    PATH: path, HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home, TEMP: home, TMP: home, TMPDIR: home,
     PLAYWRIGHT_BROWSERS_PATH: join(work, 'browsers'),
     ...(windows ? { SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec } : {}),
 };
