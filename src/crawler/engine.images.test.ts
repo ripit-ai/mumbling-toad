@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Store } from '../storage/store.js';
 import { tmpFile } from '../storage/test-helpers.js';
+import { startDeadHost } from '../test-support/dead-host.js';
 import { startFixtureSite, type FixtureRoute, type FixtureSite } from '../test-support/fixture-site.js';
 import { makeSession } from '../test-support/pages.js';
 import { CrawlEngine, type EngineCallbacks } from './engine.js';
@@ -127,8 +128,9 @@ describe('CrawlEngine images', () => {
     }, 20_000);
 
     it('records an image that fails to respond as a broken image', async () => {
-        const { images } = await crawl({ '/': html(`<img src="http://127.0.0.1:1/x.png">`) }, { crawlScope: 'subdomain' });
+        const dead = await startDeadHost();
+        const { images } = await crawl({ '/': html(`<img src="${dead.url}/x.png">`) }, { crawlScope: 'subdomain' }).finally(dead.close);
         // Another port is another origin, but the same host: in scope, so it is fetched (and fails).
-        expect(images.get('http://127.0.0.1:1/x.png')?.fetchStatus).toBe('network-error');
+        expect(images.get(`${dead.url}/x.png`)?.fetchStatus).toBe('network-error');
     }, 30_000);
 });

@@ -3,6 +3,7 @@ import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
 import { createListSession, createSession } from '../sessions/lifecycle.js';
 import { Store } from '../storage/store.js';
 import { tmpFile } from '../storage/test-helpers.js';
+import { startDeadHost } from '../test-support/dead-host.js';
 import { startFixtureSite, type FixtureRoute, type FixtureSite } from '../test-support/fixture-site.js';
 import { CrawlEngine, type EngineCallbacks } from './engine.js';
 import type { CrawlStats, CrawlOptions } from './types.js';
@@ -69,9 +70,10 @@ describe('CrawlEngine auto throttle', () => {
             onPagesWritten: vi.fn(), onStatsUpdate: vi.fn(), onCrawlComplete: vi.fn(), onCrawlError: vi.fn(),
             onLogMessage: (level, message) => logs.push(`${level} ${message}`),
         };
-        // Port 1 refuses connections: a host that never answers.
-        const session = createListSession(store, [`${site.url}/a`, 'http://127.0.0.1:1/gone', `${site.url}/b`], 'urls.txt', FAST);
-        await new CrawlEngine(store, session.id, callbacks, { maxRequestRetries: 1 }).start('new');
+        const dead = await startDeadHost();
+        const session = createListSession(store, [`${site.url}/a`, `${dead.url}/gone`, `${site.url}/b`], 'urls.txt', FAST);
+        await new CrawlEngine(store, session.id, callbacks, { maxRequestRetries: 1 }).start('new').finally(dead.close);
+        expect(store.pages.getByUrl(session.id, `${dead.url}/gone`)!.fetchStatus).toBe('network-error');
         expect(logs.filter((l) => l.includes('Server is struggling'))).toEqual([]);
     }, 30_000);
 

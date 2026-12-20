@@ -116,13 +116,17 @@ describe('CrawlEngine (SQLite-backed)', () => {
     it('measures response time after the request delay', async () => {
         site = await startFixtureSite({ '/': { body: '<html><head><title>x</title></head></html>' } });
         store = Store.open(tmpFile());
-        const sid = makeSession(store, `${site.url}/`, { requestDelayMs: 300, maxConcurrency: 1 });
+        const sid = makeSession(store, `${site.url}/`, { requestDelayMs: 1_000, maxConcurrency: 1 });
 
+        const started = Date.now();
         await new CrawlEngine(store, sid, callbacks().cb).start('new');
 
         const [row] = store.pages.window(sid, 0, 10);
         expect(row).toBeDefined();
-        expect(row!.responseTimeMs).toBeLessThan(300);
+        // The delay ran first, so the response time fits in what is left of the time up to the response. (An absolute
+        // limit fails on a busy machine, where the HTTP client alone can take a second to start.)
+        const timerSlackMs = 5;
+        expect(row!.responseTimeMs).toBeLessThanOrEqual(row!.crawledAt - started - 1_000 + timerSlackMs);
     }, 20_000);
 
     it('records a timed-out request as a network-error row', async () => {
