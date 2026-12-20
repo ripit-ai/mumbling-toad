@@ -47,6 +47,9 @@ describe('view state', () => {
         expect(filterChain({ statusClass: '4xx', indexable: true, search: 'blog', issueId: 'response-4xx' }, () => '4xx client error'))
             .toEqual(['4xx', 'Indexable', '"blog"', '4xx client error']);
         expect(filterChain({ imageUrl: 'https://e.com/a.png' }, (id) => id)).toEqual(['Image https://e.com/a.png']);
+        expect(filterChain({ folder: 'https://e.com/blog/' }, (id) => id)).toEqual(['In /blog/']);
+        expect(filterChain({ folder: 'https://e.com/' }, (id) => id)).toEqual(['In https://e.com/']);
+        expect(clearFilters({ folder: 'https://e.com/blog/', sort: 'url' })).toEqual({ sort: 'url' });
         expect(sortLabel({ sort: 'title', dir: 'desc' })).toBe('Title ↓');
         expect(sortLabel({})).toBeNull();
     });
@@ -58,7 +61,8 @@ describe('view state', () => {
         expect(viewForKey('3')).toBe('images');
         expect(viewForKey('4')).toBe('custom');
         expect(viewForKey('5')).toBe('compare');
-        expect(viewForKey('6')).toBeNull();
+        expect(viewForKey('6')).toBe('structure');
+        expect(viewForKey('7')).toBeNull();
     });
     it('lists the quick filters in spec order and sorts over every column, linkScore included', () => {
         expect(QUICK_FILTERS.map((f) => f.label)).toEqual(
@@ -81,6 +85,8 @@ describe('view state', () => {
             'Issues summary (Markdown)',
             'Custom search and extraction CSV',
             'Accessibility CSV',
+            'Site structure (HTML)',
+            'Link graph (GraphML)',
         ]);
     });
 

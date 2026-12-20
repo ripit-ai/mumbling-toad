@@ -1,7 +1,9 @@
 import fs from 'fs';
 import { iterateChains } from '../analysis/redirect-chains.js';
 import { exportToCsv, CSV_COLUMNS, EXPORT_BATCH_SIZE } from './csv.js';
+import { writeGraphml } from './graphml.js';
 import { exportToJson } from './json.js';
+import { structureHtml } from './structure-html.js';
 import {
   renderIssuesMarkdown, writeAccessibilityCsv, sitemapXml, writeBrokenLinksCsv, writeCompareCsv, writeCustomCsv, writeImagesCsv, writeIssuesCsv, writeRedirectsCsv, writeSitemapsCsv,
 } from './reports.js';
@@ -182,6 +184,22 @@ export function exportAccessibility(store: Store, sessionId: number, domain: str
   return path;
 }
 
+/** The site structure as a web page, to `<base>-structure.html`. */
+export function exportStructure(store: Store, sessionId: number, domain: string, outDir: string = process.cwd()): string {
+  flushedSession(store, sessionId);
+  const path = `${outDir}/${exportBaseName(domain)}-structure.html`;
+  fs.writeFileSync(path, structureHtml(store, sessionId));
+  return path;
+}
+
+/** The link graph, to `<base>-links.graphml`. */
+export function exportGraphml(store: Store, sessionId: number, domain: string, outDir: string = process.cwd()): string {
+  flushedSession(store, sessionId);
+  const path = `${outDir}/${exportBaseName(domain)}-links.graphml`;
+  writeGraphml(store, sessionId, path);
+  return path;
+}
+
 /** A comparison with session `baselineId`, to `<base>-compare.csv`: every change row, then every new and fixed issue row. */
 export function exportCompare(store: Store, sessionId: number, baselineId: number, domain: string, outDir: string = process.cwd()): string {
   flushedSession(store, sessionId);
@@ -203,10 +221,12 @@ export function exportIssuesSummary(store: Store, sessionId: number, domain: str
 
 /** A whole-session export: the `E` menu's choices and headless mode's `--export` ids. */
 export type ExportChoice =
-  | 'pages' | 'issues' | 'images' | 'sitemaps' | 'xml-sitemap' | 'broken-links' | 'redirects' | 'issues-summary' | 'custom' | 'accessibility';
+  | 'pages' | 'issues' | 'images' | 'sitemaps' | 'xml-sitemap' | 'broken-links' | 'redirects' | 'issues-summary' | 'custom' | 'accessibility'
+  | 'structure' | 'graphml';
 
 export const EXPORT_CHOICE_IDS: readonly ExportChoice[] = [
   'pages', 'issues', 'images', 'sitemaps', 'xml-sitemap', 'broken-links', 'redirects', 'issues-summary', 'custom', 'accessibility',
+  'structure', 'graphml',
 ];
 
 /** Write one whole-session export to `outDir`; the paths written (pages writes a CSV and a JSON file). */
@@ -230,6 +250,8 @@ export function exportChoice(
     case 'redirects': return [exportRedirects(store, sessionId, domain, outDir)];
     case 'issues-summary': return [exportIssuesSummary(store, sessionId, domain, outDir)];
     case 'accessibility': return [exportAccessibility(store, sessionId, domain, outDir)];
+    case 'structure': return [exportStructure(store, sessionId, domain, outDir)];
+    case 'graphml': return [exportGraphml(store, sessionId, domain, outDir)];
     case 'custom': return [exportCustom(store, sessionId, domain, outDir)];
   }
 }

@@ -9,6 +9,7 @@ import { CompareRepo } from './compare.js';
 import { IssueRepo } from './issues.js';
 import { LinkRepo } from './links.js';
 import { PageRepo } from './pages.js';
+import { StructureRepo } from './structure.js';
 import { SessionRepo } from './sessions.js';
 import { UrlRepo } from './urls.js';
 import { WriteBuffer } from './write-buffer.js';
@@ -28,6 +29,7 @@ export class Store {
         readonly lists: ListRepo,
         readonly custom: CustomRepo,
         readonly compare: CompareRepo,
+        readonly structure: StructureRepo,
     ) {}
 
     static open(path: string): Store {
@@ -38,6 +40,7 @@ export class Store {
         return new Store(
             path, db, new SessionRepo(db), urls, new PageRepo(db, urls, issues), buffer, new LinkRepo(db, urls), issues,
             new ImageRepo(db, urls), new SitemapRepo(db, urls), new ListRepo(db), new CustomRepo(db), new CompareRepo(db),
+            new StructureRepo(db),
         );
     }
 

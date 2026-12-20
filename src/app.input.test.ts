@@ -309,7 +309,7 @@ describe('App Issues view', () => {
             expect(stdout.lastFrame).toContain('No alt text');
             await press('\u001b[A');
             await press('\r');
-            expect(stdout.lastFrame).toContain('filter: Image https://e.com/logo.png');
+            expect(stdout.lastFrame).toContain('filter: Image https://e.com/logo.p');
             expect(stdout.lastFrame).toContain('Crawled Pages · 2 of 3 match');
             await press('x');
             expect(stdout.lastFrame).not.toContain('filter:');
@@ -442,6 +442,22 @@ describe('App exports', () => {
             expect(lines).toContain('response-4xx,issue,high,response,4xx client error,https://e.com/gone,404');
             expect(stdout.lastFrame).toContain(`Exported to ${name}`);
             expect(readdirSync(dir).filter((n) => n.endsWith('.json'))).toEqual([]);
+        } finally {
+            app.unmount();
+        }
+    });
+
+    it('e in the Structure view writes the structure page', async () => {
+        const id = makeSession(store);
+        seed(id);
+        const { stdout, app, press } = renderApp(id);
+        try {
+            await tick();
+            await press('6');
+            await press('e');
+            const [name] = readdirSync(dir);
+            expect(name).toMatch(/-structure\.html$/);
+            expect(stdout.lastFrame).toContain(`Exported to ${name}`);
         } finally {
             app.unmount();
         }
@@ -944,5 +960,98 @@ describe('App with credentials', () => {
         await press('s', path, '\r');
         await shows('Saved to');
         expect(JSON.parse(readFileSync(path, 'utf8')).auth.headers).toEqual(auth.headers);
+    });
+});
+
+describe('App Structure view', () => {
+    let store: Store;
+    let id: number;
+    let stdout: FakeStdout;
+    let stdin: FakeStdin;
+    let app: ReturnType<typeof render>;
+    const put = (...paths: string[]) => {
+        for (const path of paths) store.pages.upsert(id, makeNewPage(`https://e.com${path}`, { title: `T${path}` }));
+    };
+    beforeEach(async () => {
+        vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+        store = Store.open(':memory:');
+        id = makeSession(store);
+        put('/', '/about', '/blog/1', '/blog/2', '/blog/old/3', '/shop/1');
+        stdout = new FakeStdout();
+        stdin = new FakeStdin();
+        app = render(React.createElement(App, { store, launch: { kind: 'open', id } }), {
+            stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, exitOnCtrlC: false, patchConsole: false,
+        });
+        await tick();
+        await press('6');
+    });
+    afterEach(() => {
+        app.unmount();
+        vi.restoreAllMocks();
+        store.close();
+    });
+    const [UP, DOWN, RIGHT, LEFT] = ['\u001b[A', '\u001b[B', '\u001b[C', '\u001b[D'];
+    const press = async (...keys: string[]) => {
+        for (const key of keys) {
+            stdin.write(key);
+            await tick();
+        }
+    };
+    const screen = () => stdout.lastFrame;
+
+    it('opens on the site\u2019s folders, and opens and closes them', async () => {
+        expect(screen()).toContain('▾ https://e.com/');
+        expect(screen()).toMatch(/▸ blog\/ .* 3 /);
+        await press(DOWN, RIGHT);
+        expect(screen()).toContain('▾ blog/');
+        expect(screen()).toContain('▸ old/');
+        // Right on an open folder goes in; left goes up, then closes.
+        await press(RIGHT, RIGHT);
+        expect(screen()).toContain('▾ old/');
+        await press(LEFT, LEFT);
+        expect(screen()).toContain('▸ old/');
+        expect(screen()).toContain('https://e.com/blog/');
+        await press(LEFT);
+        expect(screen()).not.toContain('old/');
+        await press(' ');
+        expect(screen()).toContain('old/');
+    });
+
+    it('shows a folder\u2019s pages on Enter, and comes back to the same place', async () => {
+        await press(DOWN, RIGHT, '\r');
+        expect(screen()).toContain('filter: In /blog/');
+        expect(screen()).toContain('3 of 6 match');
+        await press('x', '6');
+        expect(screen()).not.toContain('filter:');
+        expect(screen()).toContain('▾ blog/');
+        await press(UP, '\r');
+        expect(screen()).toContain('6 of 6 match');
+    });
+
+    it('reads nothing again when it comes back to the same data', async () => {
+        await press(DOWN, RIGHT);
+        const read = vi.spyOn(store.structure, 'children');
+        await press('1', '6');
+        expect(screen()).toContain('▾ blog/');
+        expect(read).not.toHaveBeenCalled();
+    });
+
+    it('opens a page\u2019s detail on Enter', async () => {
+        await press('\u001b[F', '\r');
+        expect(screen()).toContain('T/about');
+    });
+
+    it('keeps open folders and the selection when the counts change', async () => {
+        await press(DOWN, DOWN);
+        expect(screen()).toContain('https://e.com/shop/');
+        await press(RIGHT);
+        // Now shop has more pages than blog, so it moves up.
+        put('/shop/2', '/shop/3', '/shop/4', '/shop/5');
+        await press('a');
+        for (let i = 0; i < 40 && !screen().includes('Analysis complete'); i++) await tick();
+        expect(screen()).toMatch(/▾ shop\/ .* 5 /);
+        expect(screen().indexOf('shop/')).toBeLessThan(screen().indexOf('blog/'));
+        await press('\r');
+        expect(screen()).toContain('filter: In /shop/');
     });
 });

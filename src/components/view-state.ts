@@ -1,8 +1,8 @@
 import { COLUMN_DEFINITIONS } from '../constants.js';
 import { isDefaultQuery, type PageQuery, type SortKey, type StatusClass } from '../storage/page-query.js';
 
-/** The app's top-level views: `1` Pages, `2` Issues, `3` Images. */
-export type View = 'pages' | 'issues' | 'images' | 'custom' | 'compare';
+/** The app's top-level views, on the keys `1` to `6`. */
+export type View = 'pages' | 'issues' | 'images' | 'custom' | 'compare' | 'structure';
 
 export type QuickFilter =
     | 'all' | '2xx' | '3xx' | '4xx' | '5xx' | 'no-response' | 'indexable' | 'non-indexable' | 'html' | 'non-html';
@@ -36,6 +36,8 @@ export const EXPORT_CHOICES: readonly { id: ExportChoice; label: string }[] = [
     { id: 'issues-summary', label: 'Issues summary (Markdown)' },
     { id: 'custom', label: 'Custom search and extraction CSV' },
     { id: 'accessibility', label: 'Accessibility CSV' },
+    { id: 'structure', label: 'Site structure (HTML)' },
+    { id: 'graphml', label: 'Link graph (GraphML)' },
 ];
 
 /** The flash after `e` in Pages: the row count is named when the query filters or sorts. */
@@ -85,7 +87,7 @@ export function nextSort(q: PageQuery, keys: readonly SortKey[] = SORT_KEYS): Pa
 
 /** `x`: clears the search, the quick filters, and the issue and image filters; keeps the sort. */
 export function clearFilters(q: PageQuery): PageQuery {
-    return omit(q, 'search', 'statusClass', 'indexable', 'html', 'issueId', 'imageUrl');
+    return omit(q, 'search', 'statusClass', 'indexable', 'html', 'issueId', 'imageUrl', 'folder');
 }
 
 /** Follow only makes sense when new rows land at the end: ascending crawl order (filters are fine). */
@@ -102,6 +104,11 @@ export function filterChain(q: PageQuery, issueTitle: (id: string) => string): s
     if (q.search !== undefined && q.search.trim() !== '') chain.push(`"${q.search}"`);
     if (q.issueId !== undefined) chain.push(issueTitle(q.issueId));
     if (q.imageUrl !== undefined) chain.push(`Image ${q.imageUrl}`);
+    if (q.folder !== undefined) {
+        // A folder goes by its path, which is what there is room for; an origin by itself.
+        const path = q.folder.replace(/^[^/]*:\/\/[^/]*/, '');
+        chain.push(`In ${path === '/' ? q.folder : path}`);
+    }
     return chain;
 }
 
@@ -113,9 +120,11 @@ export function sortLabel(q: PageQuery): string | null {
     return `${label} ${arrow}`;
 }
 
-/** `1` → Pages, `2` → Issues, `3` → Images. */
+const VIEW_KEYS: ReadonlyMap<string, View> = new Map([
+    ['1', 'pages'], ['2', 'issues'], ['3', 'images'], ['4', 'custom'], ['5', 'compare'], ['6', 'structure'],
+]);
 export function viewForKey(input: string): View | null {
-    return input === '1' ? 'pages' : input === '2' ? 'issues' : input === '3' ? 'images' : input === '4' ? 'custom' : input === '5' ? 'compare' : null;
+    return VIEW_KEYS.get(input) ?? null;
 }
 
 /** One keystroke in a one-line text input: backspace/delete drop the last character; control input is ignored. */

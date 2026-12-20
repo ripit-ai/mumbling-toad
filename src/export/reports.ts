@@ -87,8 +87,9 @@ export function writeSitemapsCsv(rows: Iterable<SitemapRecord>, path: string): v
   ]);
 }
 
-const escapeXml = (s: string): string =>
-  s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]!);
+/** Text for XML or HTML, as content or in a quoted attribute, without the characters XML can't hold. */
+export const escapeXml = (s: string): string =>
+  s.replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]!);
 
 /** A sitemap protocol document: a `urlset` of page URLs, or a `sitemapindex` of sitemap URLs. */
 export function sitemapXml(kind: 'urlset' | 'sitemapindex', locs: readonly string[]): string {

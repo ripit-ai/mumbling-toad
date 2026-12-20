@@ -48,6 +48,9 @@ export interface CrawlStats {
   /** Distribution of content types (e.g., {"text/html": 45, "application/pdf": 2}) */
   contentTypes: Record<string, number>;
 
+  /** Fetched pages by crawl depth (see `depthKey`), e.g. {"0": 1, "1": 12}. Stats saved before this existed lack it. */
+  depths?: Record<string, number>;
+
   /** Sum of all responseTimeMs values for crawled pages */
   totalResponseTimeMs: number;
 

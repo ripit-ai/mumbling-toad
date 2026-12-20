@@ -21,6 +21,7 @@ Built with [Crawlee](https://crawlee.dev) (`CheerioCrawler`) for crawling and [I
 - [Images](#images)
 - [Custom search and extraction](#custom-search-and-extraction)
 - [Comparing crawls](#comparing-crawls)
+- [Site structure](#site-structure)
 - [XML sitemaps](#xml-sitemaps)
 - [Analysis](#analysis)
 - [Issues](#issues)
@@ -124,7 +125,7 @@ Every crawl is stored in a SQLite database as a session, so crawls survive a qui
  / Search  F Filter  S Sort  1/2/3 View  p Pause  c Console  e Export  E Exports  q Back
 ```
 
-- **Tab line** (top): the current view (`1` Pages, `2` Issues, `3` Images, `4` Custom, `5` Compare) and, on the right, the active filters and sort. With a drill-down active it also shows the issue or image.
+- **Tab line** (top): the current view (`1` Pages, `2` Issues, `3` Images, `4` Custom, `5` Compare, `6` Structure) and, on the right, the active filters and sort. With a drill-down active it also shows the issue or image.
 
 - **Results table** (left): one row per crawled URL. Columns that don't fit are hidden; scroll sideways with ← and →. Columns, in priority order: URL, Status, Title, Indexable, Redirect To, Canonical, Time (ms), H1, Words, Meta Desc, Content Type, Depth, Inlinks, Score, Sitemap, HTML Size. Redirect To is the target of a redirect or meta refresh row; Inlinks is the number of hyperlinks pointing at the page, filled in by the [analysis](#analysis) (empty until it has run). While you're at the bottom of the table it follows new rows as they arrive.
 - **Statistics sidebar** (right, toggle with `s`): pages crawled, pages in queue, errors, elapsed time (excluding time spent paused; it counts every second during a crawl and, for a stopped or stored session, shows how long its last run took), pages per second, average response time, unique URLs found, indexable and non-indexable counts, and breakdowns by status code class (`2xx`, `3xx`, ...) and content type. Hiding it gives the table the full terminal width, so more columns fit.
@@ -133,6 +134,7 @@ Every crawl is stored in a SQLite database as a session, so crawls survive a qui
 - **Images view** (press `3`): one row per image URL, with its status, type, size and the pages that show it. See [Images](#images).
 - **Custom view** (press `4`): each page's custom search and extraction results. See [Custom search and extraction](#custom-search-and-extraction).
 - **Compare view** (press `5`, or `C` to choose the session): what changed since another crawl. See [Comparing crawls](#comparing-crawls).
+- **Structure view** (press `6`): the crawl as folders, with URL and issue counts. See [Site structure](#site-structure).
 - **Page detail**: press Enter on a row to see every field for that page, including its issues, link score, inlink counts and the [redirect chain](#redirects) it belongs to (a chain of more than 3 URLs shows its first and final URL). Tab switches between the Fields, Issues, Inlinks and Outlinks sections; the Inlinks list has a Status column with each linking page's status code. The Screenshot field shows the saved screenshot's path (or `—`), and `v` opens it in the system image viewer. The Issues section lists that page's issues with details. The lists show every edge type in their Type column (hyperlink, canonical, redirect, meta-refresh, javascript-redirect), while the Inlinks field counts hyperlinks only.
 - **Console panel**: press `c` to show crawler log messages and anything written to the console. It keeps the last 100 messages.
 
@@ -172,7 +174,7 @@ Sessions in use by another process show `(in use by <pid>)` and can't be resumed
 | `F` | Quick filter menu: All, 2xx, 3xx, 4xx, 5xx, No response, Indexable, Non-indexable, HTML, Non-HTML. One filter per kind (status, indexability, HTML) stacks with the search; All clears the quick filters |
 | `S` | Sort: each column ascending, then descending, then back to crawl order |
 | `x` | Clear the search, the quick filters and an Issues or Images drill-down (the sort stays). Esc does not clear the drill-down; it only closes the search box |
-| `1` / `2` / `3` / `4` / `5` | Pages view / [Issues view](#issues) / [Images view](#images) / [Custom view](#custom-search-and-extraction) / [Compare view](#comparing-crawls) |
+| `1` / `2` / `3` / `4` / `5` / `6` | Pages view / [Issues view](#issues) / [Images view](#images) / [Custom view](#custom-search-and-extraction) / [Compare view](#comparing-crawls) / [Structure view](#site-structure) |
 | `C` | Compare with another session of the database ([Comparing crawls](#comparing-crawls)) |
 | Enter (Issues view) | Drill down: the Pages view, showing only the pages that have the selected issue |
 | ↑ / ↓ (Issues view) | Select an issue; its description and fix show below the list |
@@ -185,8 +187,8 @@ Sessions in use by another process show `(in use by <pid>)` and can't be resumed
 | `a` | Run the [analysis](#analysis) again (when paused, finished, stopped or opened read-only; ignored while crawling) |
 | `c` | Toggle the console panel |
 | `o` | Show crawl options (read-only while a session is open; changes apply to the next session) |
-| `e` | Export the current view: in Pages, the rows matching the search, filters and sort as CSV and JSON; in Issues, every issue as CSV; in Images, every image as CSV |
-| `E` | Exports menu: the whole session as pages, issues, images, broken links, redirect chains or a Markdown summary (see [Exporting results](#exporting-results)) |
+| `e` | Export the current view: in Pages, the rows matching the search, filters and sort as CSV and JSON; in Issues, every issue as CSV; in Images, every image as CSV; in Structure, the [site structure](#site-structure) as a web page |
+| `E` | Exports menu: the whole session as pages, issues, images, broken links, redirect chains, a Markdown summary, the site structure, the link graph and more (see [Exporting results](#exporting-results)) |
 | `q` | Back to the URL prompt; a running crawl is stopped and saved (resume it from the sessions screen) |
 | Ctrl+C | Quit immediately |
 
@@ -305,7 +307,7 @@ mumbling-toad https://example.com --headless --compare-with previous --fail-on-n
 - **Output**: a progress line on stderr every 5 seconds (`pages 812 · queued 4,120 · errors 3 · 14/s`), plus the crawl's warnings and errors. At the end, a summary on stdout: the session and its page count, pages by status class, and issues of type *issue* by priority (counted per page), then one `Exported <path>` line per file.
 - **`--config <file.json>`**: crawl options as a JSON object with any of the Options screen's settings, by their names in the code (`maxPages`, `maxDepth`, `maxConcurrency`, `requestDelayMs`, `autoThrottle`, `respectRobotsTxt`, `respectMetaRobots`, `readSitemaps`, `crawlSitemapUrls`, `renderJs`, `blockAssets`, `renderWaitMs`, `screenshots`, `viewport`, `accessibility`, `userAgent`, `robotsUserAgent`, `include`, `exclude`, `crawlScope`, `customSearch`, `customExtraction`). The sides of `viewport` must be 200–4000 px. Unknown keys and bad values are refused before anything is written. Options can save such a file (see [Settings files](#settings-files)). On `--resume` and `--restart` only `maxPages`, `maxConcurrency` and `requestDelayMs` apply, as in the interface.
 - **`--max-pages <n>`**: Max Pages for this run, over the config file.
-- **`--export <list>`**: comma-separated, from `pages` (CSV and JSON), `issues`, `images`, `sitemaps`, `xml-sitemap`, `broken-links`, `redirects`, `issues-summary`, `custom`, `accessibility`, `compare` (needs `--compare-with`). Written after the analysis, to `--output-dir` (default: the current directory, which must exist). The files are the ones the `E` menu writes.
+- **`--export <list>`**: comma-separated, from `pages` (CSV and JSON), `issues`, `images`, `sitemaps`, `xml-sitemap`, `broken-links`, `redirects`, `issues-summary`, `custom`, `accessibility`, `structure`, `graphml`, `compare` (needs `--compare-with`). Written after the analysis, to `--output-dir` (default: the current directory, which must exist). The files are the ones the `E` menu writes.
 - **`--fail-on high|medium|low`**: exit 2 when a page has an issue of type *issue* at that priority or above.
 - **`--compare-with <id>|previous`**: after the summary, [compare](#comparing-crawls) the session with session `<id>`, or with `previous`, the latest earlier session of the same start URL (or list) that isn't running. Prints `Compared with session 12: 34 added · 5 removed · 120 changed · 40 new issues · 12 fixed`. With `previous` and no earlier session it says so on stderr and carries on. `--export compare` writes the comparison as `-compare.csv`.
 - **`--fail-on-new high|medium|low`** (with `--compare-with`): exit 2 when the comparison has new issues of type *issue* at that priority or above. With `--fail-on` too, either one is enough.
@@ -354,6 +356,27 @@ Compared with #12: +34 added · −5 removed · 120 changed · issues +40 new / 
 - **New** and **fixed issues**: a page's issue present in one session and not the other.
 
 `F` chooses what the view lists (changes, which is added, removed and changed together, is the default). Enter opens the page. `e` exports the comparison as `-compare.csv` (`kind`, `url`, `details`, `issue_id`, `issue`, `priority`: every change, then every issue row). The comparison is computed when shown, so it follows a crawl that is still running. Analysis-scope issues (duplicates, orphans, ...) compare only after both sessions were analysed. In headless mode, `--compare-with` does the same after a crawl (see [Headless mode](#headless-mode)).
+
+## Site structure
+
+Press `6` for the Structure view: the crawled URLs as folders, largest first, to see which part of a site is big or has the problems. Each row shows its share of the folder above, its URLs, how many are indexable, and its issues and warnings (a page with several counts once for each). A narrow table leaves out the share, then the indexable count; `s` hides the sidebar for more room. Every crawled URL counts, including redirects, errors and URLs blocked by robots.txt.
+
+| Key | Action |
+| --- | --- |
+| ↑ ↓ PgUp PgDn Home End | move |
+| → | open a folder; on an open one, go in |
+| ← | close a folder, or go to the one above |
+| Space | open or close a folder |
+| Enter | on a folder, show its pages in the Pages view, where filters, sorting and `e` work on them (`x` clears the folder); on a page, its detail |
+
+A URL's folder is everything up to its last `/`, not counting the query string, so `/blog` is a page and `/blog/` a folder; the folder's own page is listed in it as `./`. A folder lists up to 500 entries, and Enter on the last line shows them all in Pages. During a crawl the counts refresh every 10 seconds, less often when a crawl is so large that counting takes a while.
+
+The sidebar's **Crawl Depth** shows how many pages were fetched at each depth, with those past 10 together. It is left out while every page is at depth 0.
+
+Two exports carry the structure out of the terminal:
+
+- **Site structure (HTML)** (`e` in this view, the `E` menu, or `--export structure`): one web page, without scripts or outside requests, with the totals, the depths and the folder tree. It is meant to be read: it lists up to 200 entries per folder and about 20,000 altogether, and says where it left some out.
+- **Link graph (GraphML)** (`E` menu or `--export graphml`): for Gephi, yEd, Cytoscape and similar tools. Each crawled URL is a node (`label`, `url`, `title`, `status`, `depth`, `indexable`, `inlinks`, `linkScore`; the last two need the [analysis](#analysis)). Each pair of pages joined by internal links or a redirect is one edge (`type`, `weight`: how many links, `nofollow`: true when all of them are). Links to URLs that weren't crawled and a page's links to itself are left out.
 
 ## XML sitemaps
 
@@ -422,7 +445,7 @@ example-com-20261215-093012-issues.md
 ```
 
 - `e` exports the current view. In Pages that is the rows matching the search, quick filters, drill-down and sort, as `.csv` and `.json`; the status bar names the file and the row count. In Issues it is `-issues.csv`, in Images `-images.csv`.
-- `E` opens a menu of whole-session exports, ignoring the filters: **Full pages CSV + JSON** (`.csv`, `.json`), **All issues CSV** (`-issues.csv`), **Images CSV** (`-images.csv`, one row per image URL: `url`, `status`, `content_type`, `size_bytes`, `redirect_url`, `pages`, `no_alt`, `alt`), **Sitemaps CSV** (`-sitemaps.csv`, one row per sitemap read: `url`, `status`, `fetch_status`, `urls`, `size_bytes`, `index`, `parent`, `over_limit`, `error`), **XML sitemap (indexable pages)** (`-sitemap.xml`, the indexable 200 HTML pages; past 50,000 URLs, `-sitemap-1.xml`, `-sitemap-2.xml`, ... and a `-sitemap-index.xml` that places them at the site's root), **Broken links CSV** (`-broken-links.csv`, internal links to 4xx/5xx pages with their source pages), **Redirect chains CSV** (`-redirects.csv`, from the last analysis), **Issues summary (Markdown)** (`-issues.md`, counts by category), **Custom search and extraction CSV** (`-custom.csv`, one row per page with custom values: `url`, then one column per rule) and **Accessibility CSV** (`-accessibility.csv`, one row per page and [accessibility](#accessibility) rule it breaks: `url`, `rule`, `impact`, `wcag`, `problem`, `elements`, `sample`, `engine`, `help`).
+- `E` opens a menu of whole-session exports, ignoring the filters: **Full pages CSV + JSON** (`.csv`, `.json`), **All issues CSV** (`-issues.csv`), **Images CSV** (`-images.csv`, one row per image URL: `url`, `status`, `content_type`, `size_bytes`, `redirect_url`, `pages`, `no_alt`, `alt`), **Sitemaps CSV** (`-sitemaps.csv`, one row per sitemap read: `url`, `status`, `fetch_status`, `urls`, `size_bytes`, `index`, `parent`, `over_limit`, `error`), **XML sitemap (indexable pages)** (`-sitemap.xml`, the indexable 200 HTML pages; past 50,000 URLs, `-sitemap-1.xml`, `-sitemap-2.xml`, ... and a `-sitemap-index.xml` that places them at the site's root), **Broken links CSV** (`-broken-links.csv`, internal links to 4xx/5xx pages with their source pages), **Redirect chains CSV** (`-redirects.csv`, from the last analysis), **Issues summary (Markdown)** (`-issues.md`, counts by category), **Custom search and extraction CSV** (`-custom.csv`, one row per page with custom values: `url`, then one column per rule), **Accessibility CSV** (`-accessibility.csv`, one row per page and [accessibility](#accessibility) rule it breaks: `url`, `rule`, `impact`, `wcag`, `problem`, `elements`, `sample`, `engine`, `help`), **Site structure (HTML)** (`-structure.html`) and **Link graph (GraphML)** (`-links.graphml`), both described in [Site structure](#site-structure).
 
 - **CSV**: one row per page with `url`, `finalUrl`, `statusCode`, `title`, `isIndexable`, `indexabilityReasons` (joined with `; `), `metaDescription`, `h1`, `wordCount`, `responseTimeMs`, `contentType`, `canonical`, `fetchStatus`, `crawlDepth`, `redirectUrl`, `redirectType`, `outlinksCount`, `inlinksCount`, `uniqueInlinksCount`, `screenshot` (the absolute path of the page's [screenshot](#screenshots), empty when it has none), and the audit columns `h1Second`, `h2`, `titleCount`, `metaDescriptionCount`, `h1Count`, `h2Count`, `linkScore`, `inSitemap` (the number of sitemaps that list the page), `schemaTypes` (the page's structured data types, joined with `, `), `ttfbMs`, `htmlBytes` and `issues` (the page's issue ids joined with `;`). The inlink columns and `linkScore` are empty until the [analysis](#analysis) has run. Cells that start with `=`, `+`, `-` or `@` are escaped so spreadsheets don't run them as formulas.
 - **JSON**: `{ session, stats, pages }`, where `session` is the session's `id`, `startUrl`, `options`, `startedAt` and `endedAt`, `stats` is the same data the sidebar shows, and `pages` has every collected field. Each page carries `screenshotPath` (relative to the database's folder) and `screenshot` (absolute), both null without a screenshot.
@@ -635,7 +658,7 @@ src/
 │   └── types.ts          PageData, CrawlStats, CrawlOptions, callback types
 ├── components/           Ink components: table, sidebar, status bar, prompt,
 │                         options, page detail, console panel
-├── export/               CSV, JSON, issue, broken link, redirect and Markdown writers
+├── export/               CSV, JSON, issue, broken link, redirect, Markdown, structure and link graph writers
 ├── sessions/             Session lifecycle (create, resume, restart), launch plan, list formatting
 ├── storage/              SQLite store: schema, sessions, pages, images, queue, write buffer
 ├── hooks/                Mouse events, terminal size (re-renders on resize), the UI's own clock

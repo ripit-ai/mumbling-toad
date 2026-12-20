@@ -43,6 +43,24 @@ export function elapsedMs(stats: CrawlStats, now: number): number {
   return Math.max(0, (stats.endTime || now) - stats.startTime - stats.pausedDurationMs);
 }
 
+const DEPTH_BAR_WIDTH = 10;
+const EIGHTHS = ['', '▏', '▎', '▍', '▌', '▋', '▊', '▉'];
+
+/** One row per depth with a bar against the largest; none when every page is at depth 0, as in a list crawl. */
+function depthRows(depths: Record<string, number>): StatRow[] {
+  const entries = Object.entries(depths).sort(([a], [b]) => parseInt(a, 10) - parseInt(b, 10));
+  if (entries.every(([depth]) => depth === '0')) return [];
+  const most = Math.max(...entries.map(([, n]) => n));
+  return [
+    { type: 'label', label: 'Crawl Depth:', labelDim: true },
+    ...entries.map(([depth, n]): StatRow => {
+      const eighths = Math.max(1, Math.round((n / most) * DEPTH_BAR_WIDTH * 8));
+      const bar = '█'.repeat(Math.floor(eighths / 8)) + EIGHTHS[eighths % 8];
+      return { type: 'pair', label: `${depth.padEnd(3)} ${bar}`, value: String(n), valueColor: 'blue' };
+    }),
+  ];
+}
+
 export function buildStatRows(stats: CrawlStats, now: number): StatRow[] {
   const elapsed = elapsedMs(stats, now);
   const elapsedSeconds = elapsed / 1000;
@@ -89,6 +107,7 @@ export function buildStatRows(stats: CrawlStats, now: number): StatRow[] {
     rows.push({ type: 'pair', label: sanitizeForTerminal(type), value: String(count), valueColor: 'cyan' });
   }
 
+  rows.push(...depthRows(stats.depths ?? {}));
   return rows;
 }
 

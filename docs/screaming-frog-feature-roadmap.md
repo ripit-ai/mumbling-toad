@@ -99,7 +99,7 @@ Dependencies matter more than individual scores. The link graph and an issues en
 | ~~F34~~ | ~~JavaScript rendering~~ (done) | ~~Rendering: JavaScript, JavaScript tab~~ | 3 | L | — |
 | ~~F36~~ | ~~Accessibility checks~~ (done, except frames and manual review results) | ~~Accessibility tab (axe)~~ | 3 | L | F34 |
 | ~~F37~~ | ~~Authentication, custom headers, cookies~~ (done, except form login, digest and proxies) | ~~Authentication, HTTP Header config~~ | 3 | M | — |
-| F39 | Site structure view | Visualisations, crawl tree | 3 | M | F4 |
+| ~~F39~~ | ~~Site structure view~~ (done) | ~~Visualisations, crawl tree~~ | 3 | M | F4 |
 | F40 | Spelling and grammar | Spelling & Grammar | 3 | M | — |
 
 ## 5. Tier 0: Foundations
@@ -525,13 +525,15 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** M.
 
-### F39. Site structure view
+### ~~F39. Site structure view~~ (done)
 
 **Screaming Frog:** crawl tree and directory tree visualizations (force-directed graphs and tree graphs) and a "Site Structure" panel with depth counts.
 
 **Why:** Helps explain architecture problems to stakeholders.
 
 **How it fits:** Graph visualizations don't suit a terminal. A collapsible directory tree with page counts and issue counts per folder fits well (like `ncdu`). A depth histogram can go in the sidebar. For graphs, export to a format other tools can render (GraphML, or a self-contained HTML file).
+
+**Done:** the Structure view (`6`), crawl depth in the sidebar, and the `structure` (HTML) and `graphml` exports. Folders are read from the database one level at a time. See `src/storage/structure.ts`, `src/storage/graph.ts` and `src/components/structure-view.tsx`.
 
 **Effort:** M.
 
@@ -580,7 +582,7 @@ _Result: a credible technical audit tool._
 ~~F25 disk storage~~, ~~F21 saved crawls and comparison~~, ~~F26 hreflang~~, ~~F27 structured data~~.
 
 **Phase 5: Heavy features, by demand**
-~~F34 JS rendering~~, ~~F36 accessibility~~, ~~F37 authentication~~, F39 site structure, F40 spelling and grammar.
+~~F34 JS rendering~~, ~~F36 accessibility~~, ~~F37 authentication~~, ~~F39 site structure~~, F40 spelling and grammar.
 
 ## 11. Architecture changes these features need
 
