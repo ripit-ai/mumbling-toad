@@ -256,6 +256,11 @@ ALTER TABLE pages ADD COLUMN structured_json TEXT;
 CREATE INDEX links_hreflang ON links (session_id, from_url_id, to_url_id) WHERE type = 'hreflang';
 CREATE INDEX links_canonical ON links (session_id, from_url_id, position) WHERE type = 'canonical';
 `,
+    // Version 12: time to first byte and uncompressed HTML size.
+    `
+ALTER TABLE pages ADD COLUMN ttfb_ms INTEGER;
+ALTER TABLE pages ADD COLUMN html_bytes INTEGER;
+`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

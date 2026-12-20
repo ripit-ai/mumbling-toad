@@ -12,6 +12,8 @@ export function makeNewPage(url: string, over: Partial<NewPage> = {}): NewPage {
         errorMessage: null,
         contentType: 'text/html',
         responseTimeMs: 10,
+        ttfbMs: null,
+        htmlBytes: null,
         crawlDepth: 1,
         title: 't',
         metaDescription: '',

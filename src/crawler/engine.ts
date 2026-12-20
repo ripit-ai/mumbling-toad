@@ -32,7 +32,7 @@ import { ImpitHttpClient } from '@crawlee/impit-client';
 import { createScope, isInternal, passesPatterns, redirectFollow, type Scope } from './scope.js';
 import { listHosts, seedBatches } from './seeds.js';
 import {
-  fetchCapped, ManualRedirectHttpClient, ORIGINAL_CONTENT_TYPE_HEADER, originalContentType, type IHttpClient,
+  fetchCapped, fetchMetrics, ManualRedirectHttpClient, ORIGINAL_CONTENT_TYPE_HEADER, originalContentType, type IHttpClient,
 } from './http-client.js';
 import {
   CONTEXT_CLOSE_TIMEOUT_MS,
@@ -100,8 +100,18 @@ type Context = CheerioCrawlingContext;
 /** What became of a page's render: its result, or why the raw HTML is recorded instead. */
 type RenderOutcome = { result: RenderResult } | { failure: string };
 /** The row fields every handler path shares. */
-type RowBase = Pick<NewPage, 'url' | 'finalUrl' | 'statusCode' | 'errorMessage' | 'responseTimeMs' | 'crawlDepth' |
+type RowBase = Pick<NewPage, 'url' | 'finalUrl' | 'statusCode' | 'errorMessage' | 'responseTimeMs' | 'ttfbMs' | 'htmlBytes' | 'crawlDepth' |
   'redirectUrl' | 'redirectType' | 'outlinksCount' | 'crawledAt' | 'contentType'>;
+
+/** What the HTTP client measured for this response; without it, the time since the request delay ended. */
+function responseTimes(request: Context['request'], response: Response): Pick<NewPage, 'responseTimeMs' | 'ttfbMs' | 'htmlBytes'> {
+  const metrics = fetchMetrics(response);
+  return {
+    responseTimeMs: metrics?.totalMs ?? Date.now() - (request.userData.startTime as number),
+    ttfbMs: metrics?.ttfbMs ?? null,
+    htmlBytes: metrics?.htmlBytes ?? null,
+  };
+}
 
 /** A URL's host (with port), or '' when it doesn't parse. */
 function hostOf(url: string): string {
@@ -485,6 +495,8 @@ export class CrawlEngine {
           url,
           finalUrl,
           responseTimeMs: 0,
+          ttfbMs: null,
+          htmlBytes: null,
           crawlDepth: request.crawlDepth ?? 0,
           redirectUrl: null,
           redirectType: null,
@@ -771,7 +783,7 @@ export class CrawlEngine {
       finalUrl: url,
       statusCode: response.status,
       errorMessage: null,
-      responseTimeMs: Date.now() - (request.userData.startTime as number),
+      ...responseTimes(request, response),
       crawlDepth: request.crawlDepth ?? 0,
       redirectUrl: null,
       redirectType: null,
@@ -1094,7 +1106,7 @@ export class CrawlEngine {
       statusCode: response.status,
       contentType: originalContentType(response),
       sizeBytes: Number.isFinite(declared) && declared >= 0 ? declared : null,
-      responseTimeMs: Date.now() - (request.userData.startTime as number),
+      responseTimeMs: responseTimes(request, response).responseTimeMs,
       fetchStatus: response.status >= 400 ? 'http-error' : 'non-html',
     };
     if (decision.kind === 'redirect') {
@@ -1220,6 +1232,8 @@ export class CrawlEngine {
       errorMessage: null,
       contentType: '',
       responseTimeMs: 0,
+      ttfbMs: null,
+      htmlBytes: null,
       crawlDepth: -1,
       title: '',
       metaDescription: '',

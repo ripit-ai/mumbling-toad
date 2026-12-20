@@ -14,6 +14,8 @@ function page(url: string, over: Partial<NewPage> = {}): NewPage {
         errorMessage: null,
         contentType: 'text/html; charset=utf-8',
         responseTimeMs: 100,
+        ttfbMs: null,
+        htmlBytes: null,
         crawlDepth: 0,
         title: 't',
         metaDescription: '',
