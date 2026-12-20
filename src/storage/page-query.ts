@@ -4,7 +4,7 @@ export type StatusClass = '2xx' | '3xx' | '4xx' | '5xx' | 'none';
 
 export type SortKey =
     | 'seq' | 'url' | 'statusCode' | 'title' | 'isIndexable' | 'redirectUrl' | 'canonical' | 'responseTimeMs' | 'h1'
-    | 'wordCount' | 'metaDescription' | 'contentType' | 'crawlDepth' | 'inlinksCount' | 'linkScore' | 'inSitemap';
+    | 'wordCount' | 'metaDescription' | 'contentType' | 'crawlDepth' | 'inlinksCount' | 'linkScore' | 'inSitemap' | 'htmlBytes';
 
 /** What the Pages view shows: filters (all combined with AND) and a sort. `{}` is crawl order, unfiltered. */
 export interface PageQuery {
@@ -40,6 +40,7 @@ export const SORT_SQL: Record<SortKey, string> = {
     inlinksCount: 'p.inlinks_count',
     linkScore: 'p.link_score',
     inSitemap: 'in_sitemap',
+    htmlBytes: 'p.html_bytes',
 };
 
 const STATUS_SQL: Record<StatusClass, string> = {

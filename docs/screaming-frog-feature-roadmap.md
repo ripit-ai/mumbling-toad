@@ -94,7 +94,7 @@ Dependencies matter more than individual scores. The link graph and an issues en
 | ~~F28~~ | ~~Social meta tags~~ (done, except og:image size checks) | ~~Social tab (v25)~~ | 2 | S | — |
 | ~~F29~~ | ~~Uncrawlable links~~ (done) | ~~Find Uncrawlable Links (v24)~~ | 2 | S | F4 |
 | ~~F30~~ | ~~Auto throttle~~ (done) | ~~Auto Throttle Crawl Rate (v25)~~ | 2 | S | — |
-| F31 | Page size and response time issues | Response Times, page size columns | 2 | S | — |
+| ~~F31~~ | ~~Page size and response time issues~~ (done) | ~~Response Times, page size columns~~ | 2 | S | — |
 | F33 | JSON configuration file | JSON Config (v25) | 2 | S | — |
 | ~~F34~~ | ~~JavaScript rendering~~ (done) | ~~Rendering: JavaScript, JavaScript tab~~ | 3 | L | — |
 | F35 | Google Search Console, GA4, PageSpeed | API Access | 3 | L | F25 |
@@ -482,13 +482,13 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** S.
 
-### F31. Page size and response time issues
+### ~~F31. Page size and response time issues~~ (done)
 
 **Screaming Frog:** response time and size columns, with issues for slow responses and large HTML pages.
 
 **Why:** Cheap performance hints without a browser.
 
-**How it fits:** Record HTML size (body bytes) and time to first byte separately from total time. Today `responseTimeMs` is measured from the pre-navigation hook to the handler, so it includes the request delay. Fix that while here.
+**Done:** the HTTP client measures time to first byte and uncompressed HTML size for each page, and response time now stops when the download ends instead of after parsing. Two warnings in a Performance category: time to first byte over 1 second, and HTML over 2 MB (Googlebot's limit). Both values are in the page detail and exports, and HTML size is a sortable column. Rendering doesn't change them.
 
 **Effort:** S.
 
@@ -617,7 +617,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 Each phase is usable on its own.
 
 **Phase 1: Make what exists correct (Tier 0, about 1–2 weeks)**
-~~F1 options~~, ~~F2 include/exclude~~, ~~F2a crawl scope~~, F33 config file, ~~F3 redirect hops~~, F31 timing fix. (The canonical CSV column and the Options-restart fix are done.)
+~~F1 options~~, ~~F2 include/exclude~~, ~~F2a crawl scope~~, F33 config file, ~~F3 redirect hops~~, ~~F31 timing fix~~. (The canonical CSV column and the Options-restart fix are done.)
 
 **Phase 2: Link graph and issues (about 2–3 weeks)**
 ~~F4 link graph~~, ~~F5 analysis phase~~, F6 issues view, F16 filters and views, then the cheap checks: F7, F8, F9, F10, F11, F12, F13, F14, F15, F17.

@@ -2,7 +2,7 @@
  * Pure helpers for the results table: which window of rows to read, and how cells render.
  */
 import type { PageData } from '../crawler/types.js';
-import { sanitizeForTerminal } from '../utils.js';
+import { formatSize, sanitizeForTerminal } from '../utils.js';
 
 /** The rows to read for a scroll position: clamped so the window never runs past the data. */
 export function windowRange(total: number, scrollOffset: number, visibleRows: number): { offset: number; limit: number } {
@@ -37,6 +37,7 @@ export function formatCellText(page: PageData, colKey: string, width: number): s
     const n = page.inSitemap;
     return truncateCell(n === 0 ? 'No' : n === 1 ? 'Yes' : `Yes (${n})`, width);
   }
+  if (colKey === 'htmlBytes') return truncateCell(formatSize(page.htmlBytes), width);
   let text = String(page[colKey as keyof PageData] ?? '');
   if (colKey === 'url') {
     try {

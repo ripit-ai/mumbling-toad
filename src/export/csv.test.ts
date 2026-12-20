@@ -44,8 +44,18 @@ describe('CSV_COLUMNS', () => {
       'canonical', 'fetchStatus', 'crawlDepth',
       'redirectUrl', 'redirectType', 'outlinksCount',
       'inlinksCount', 'uniqueInlinksCount', 'screenshot',
-      'h1Second', 'h2', 'titleCount', 'metaDescriptionCount', 'h1Count', 'h2Count', 'linkScore', 'inSitemap', 'schemaTypes', 'issues',
+      'h1Second', 'h2', 'titleCount', 'metaDescriptionCount', 'h1Count', 'h2Count', 'linkScore', 'inSitemap', 'schemaTypes', 'ttfbMs', 'htmlBytes', 'issues',
     ]);
+  });
+});
+
+describe('exportToCsv: fetch measurements', () => {
+  it('writes raw numbers, empty when not recorded', () => {
+    const rows = parse(exportAndRead([
+      makePage('https://e.com/a', { ttfbMs: 120, htmlBytes: 4096 }),
+      makePage('https://e.com/b'),
+    ]));
+    expect(rows.map((r) => [r['ttfbMs'], r['htmlBytes']])).toEqual([['120', '4096'], ['', '']]);
   });
 });
 

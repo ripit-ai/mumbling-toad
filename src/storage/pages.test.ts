@@ -58,6 +58,13 @@ describe('UrlRepo / PageRepo', () => {
         }).id;
     });
 
+    it('sorts by HTML size, largest first', () => {
+        pages.upsert(sid, page('https://a.test/s', { htmlBytes: 10 }));
+        pages.upsert(sid, page('https://a.test/l', { htmlBytes: 9_000 }));
+        pages.upsert(sid, page('https://a.test/none'));
+        expect(pages.window(sid, 0, 10, { sort: 'htmlBytes', dir: 'desc' }).map((p) => p.htmlBytes)).toEqual([9_000, 10, null]);
+    });
+
     it('round-trips a render-error page with a javascript redirect and a screenshot path', () => {
         const p = page('https://a.test/js', {
             fetchStatus: 'render-error',

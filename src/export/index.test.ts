@@ -78,6 +78,13 @@ describe('exportResults', () => {
     expect(out.pages).toHaveLength(3);
   });
 
+  it('writes TTFB and HTML size on each JSON page', () => {
+    store.pages.upsert(sid, makeNewPage('https://example.com/sized', { ttfbMs: 120, htmlBytes: 4096 }));
+    const { jsonPath } = exportResults(store, sid, 'example.com', dir);
+    const pages = JSON.parse(readFileSync(jsonPath, 'utf8')).pages as { url: string }[];
+    expect(pages.find((p) => p.url.endsWith('/sized'))).toMatchObject({ ttfbMs: 120, htmlBytes: 4096 });
+  });
+
   it('includes rows still waiting in the write buffer', () => {
     seedPages(store, sid, 1, 'https://example.com');
     store.buffer.enqueue(() => {

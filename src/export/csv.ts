@@ -14,7 +14,7 @@ export const CSV_COLUMNS: readonly string[] = [
   'canonical', 'fetchStatus', 'crawlDepth',
   'redirectUrl', 'redirectType', 'outlinksCount',
   'inlinksCount', 'uniqueInlinksCount', 'screenshot',
-  'h1Second', 'h2', 'titleCount', 'metaDescriptionCount', 'h1Count', 'h2Count', 'linkScore', 'inSitemap', 'schemaTypes', 'issues',
+  'h1Second', 'h2', 'titleCount', 'metaDescriptionCount', 'h1Count', 'h2Count', 'linkScore', 'inSitemap', 'schemaTypes', 'ttfbMs', 'htmlBytes', 'issues',
 ];
 
 function toRecord(page: PageData, dbPath: string, sessionId: number, issues: string[]): Record<string, unknown> {
