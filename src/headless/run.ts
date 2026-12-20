@@ -40,9 +40,9 @@ export interface HeadlessJob {
 const RANK: Record<FailOn, number> = { low: 1, medium: 2, high: 3 };
 
 /** `pages 1,812 · queued 4,120 · errors 3 · 14/s`. */
-export function formatProgress(p: { pages: number; queued: number; errors: number; perSecond: number }): string {
+export function formatProgress(p: { pages: number; queued: number; errors: number; perSecond: number; throttled?: boolean }): string {
     const n = (v: number) => v.toLocaleString('en-US');
-    return `pages ${n(p.pages)} · queued ${n(p.queued)} · errors ${n(p.errors)} · ${n(Math.round(p.perSecond))}/s`;
+    return `pages ${n(p.pages)} · queued ${n(p.queued)} · errors ${n(p.errors)} · ${n(Math.round(p.perSecond))}/s${p.throttled ? ' · throttled' : ''}`;
 }
 
 /** Page-issue rows of type `issue`, by priority. */
@@ -161,7 +161,7 @@ async function crawl(job: HeadlessJob): Promise<number> {
         const s = latest as CrawlStats | null;
         const pages = s?.pagesCrawled ?? 0;
         const seconds = Math.max(1, (Date.now() - startedAt - (s?.pausedDurationMs ?? 0)) / 1000);
-        job.stderr(formatProgress({ pages, queued: s?.pagesInQueue ?? 0, errors: s?.errors ?? 0, perSecond: pages / seconds }));
+        job.stderr(formatProgress({ pages, queued: s?.pagesInQueue ?? 0, errors: s?.errors ?? 0, perSecond: pages / seconds, throttled: Boolean(s?.throttle) }));
     }, job.progressIntervalMs ?? 5_000);
     const onAbort = () => engine.abort();
     job.signal.addEventListener('abort', onAbort, { once: true });

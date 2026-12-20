@@ -204,6 +204,17 @@ describe('openDatabase', () => {
         db.close();
     });
 
+    it('upgrades a version 9 database to 10: social tags and uncrawlable links on pages', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        for (const m of MIGRATIONS.slice(0, 9)) raw.exec(m);
+        raw.exec('PRAGMA user_version = 9');
+        raw.close();
+        const db = openDatabase(p);
+        expect(db.prepare('PRAGMA table_info(pages)').all().map((r) => r['name'])).toEqual(expect.arrayContaining(['social_json', 'uncrawlable_json']));
+        db.close();
+    });
+
     it('upgrades a version 4 database to 5: image tables, and existing queue rows are not resources', () => {
         const p = tmpFile();
         const raw = new DatabaseSync(p);

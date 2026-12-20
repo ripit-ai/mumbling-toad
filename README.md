@@ -293,7 +293,7 @@ mumbling-toad https://example.com --headless --compare-with previous --fail-on-n
 
 - **What it runs**: a new crawl (a URL or `--list`), `--resume <id>`, `--restart <id>`, or, with `--open <id>`, only the exports and summary of a stored session.
 - **Output**: a progress line on stderr every 5 seconds (`pages 812 · queued 4,120 · errors 3 · 14/s`), plus the crawl's warnings and errors. At the end, a summary on stdout: the session and its page count, pages by status class, and issues of type *issue* by priority (counted per page), then one `Exported <path>` line per file.
-- **`--config <file.json>`**: crawl options as a JSON object with any of the Options screen's settings, by their names in the code (`maxPages`, `maxDepth`, `maxConcurrency`, `requestDelayMs`, `respectRobotsTxt`, `respectMetaRobots`, `readSitemaps`, `crawlSitemapUrls`, `renderJs`, `blockAssets`, `renderWaitMs`, `screenshots`, `viewport`, `userAgent`, `robotsUserAgent`, `include`, `exclude`, `crawlScope`, `customSearch`, `customExtraction`). Unknown keys and bad values are refused before anything is written. On `--resume` and `--restart` only `maxPages`, `maxConcurrency` and `requestDelayMs` apply, as in the interface.
+- **`--config <file.json>`**: crawl options as a JSON object with any of the Options screen's settings, by their names in the code (`maxPages`, `maxDepth`, `maxConcurrency`, `requestDelayMs`, `autoThrottle`, `respectRobotsTxt`, `respectMetaRobots`, `readSitemaps`, `crawlSitemapUrls`, `renderJs`, `blockAssets`, `renderWaitMs`, `screenshots`, `viewport`, `userAgent`, `robotsUserAgent`, `include`, `exclude`, `crawlScope`, `customSearch`, `customExtraction`). Unknown keys and bad values are refused before anything is written. On `--resume` and `--restart` only `maxPages`, `maxConcurrency` and `requestDelayMs` apply, as in the interface.
 - **`--max-pages <n>`**: Max Pages for this run, over the config file.
 - **`--export <list>`**: comma-separated, from `pages` (CSV and JSON), `issues`, `images`, `sitemaps`, `xml-sitemap`, `broken-links`, `redirects`, `issues-summary`, `custom`, `compare` (needs `--compare-with`). Written after the analysis, to `--output-dir` (default: the current directory, which must exist). The files are the ones the `E` menu writes.
 - **`--fail-on high|medium|low`**: exit 2 when a page has an issue of type *issue* at that priority or above.
@@ -371,7 +371,7 @@ Page issues (a title that is too long, a missing canonical, a URL with uppercase
 | Category | Issues | Examples |
 | --- | --- | --- |
 | Response codes | 8 | 4xx, 5xx, no response, redirect chains and loops |
-| Links | 2 | internal links to broken pages or redirects |
+| Links | 3 | internal links to broken pages or redirects; uncrawlable links (`<a>` without `href`, `javascript:` links, `onclick` navigation; the page detail shows up to 5) |
 | Sitemaps | 6 | in a sitemap but not linked, non-200 or non-indexable URLs in a sitemap, indexable pages in no sitemap, URLs in several sitemaps, sitemaps over 50,000 URLs or 50 MB (shown on the start page) |
 | Images | 6 | broken, missing or empty alt text, alt text over 100 characters, missing width/height, over 100 KB |
 | Page titles | 9 | missing, duplicate, too long or short (characters and pixels) |
@@ -383,6 +383,7 @@ Page issues (a title that is too long, a missing canonical, a URL with uppercase
 | Security | 11 | HTTP URLs, mixed content, forms on HTTP, missing security headers |
 | Architecture | 3 | crawl depth, orphan pages, single inlink |
 | Content | 5 | exact and near duplicate content (90% similar or more), low content (under 200 words), lorem ipsum placeholder text, soft 404 (a 200 page titled or headed "not found") |
+| Social | 7 | Open Graph title, description, image or URL missing, `og:url` not the canonical, X (Twitter) card missing or of an unknown type (indexable pages only; the page detail lists the tags under **Social**) |
 
 Duplicate content compares a page's **content text**: the body text without `nav`, `footer`, scripts and styles, so a shared menu and footer don't make pages look alike. Exact duplicates share an MD5 hash of that text. Near duplicates are found with MinHash signatures of 3-word shingles (computed while crawling, so sessions crawled before this version have none). Both look only at indexable pages fetched OK.
 
@@ -424,6 +425,7 @@ The screen has four sections in a left sidebar: **Crawl**, **Scope**, **Requests
 | --- | --- | --- |
 | Concurrency Limit | 5 | Applied. Maximum parallel requests. |
 | Request Delay (ms) | 200 | Applied. Wait before each request. |
+| Auto throttle | On | Applied. When the server answers 429 or 503, or stops answering, halve the parallel requests and add a delay (500 ms, doubling up to 10 s); after 20 good responses in a row and 10 s, step back toward the settings above. Each change is logged, the sidebar shows **Throttled** while it lasts, and headless progress lines end with `· throttled`. |
 | Max Pages | 10000 | Applied. The crawl stops after this many pages (image fetches don't count). |
 | Crawl Depth (0 = start only) | 10 | Applied. Links followed from the start URL; 0 crawls the start URL only. A redirect target counts as one level deeper. |
 | Respect robots.txt | on | Applied. Disallowed URLs are recorded as `blocked by robots.txt` rows without being requested. |

@@ -13,6 +13,8 @@ import { directivesExtractor } from './directives.js';
 import { metaRefreshExtractor } from './meta-refresh.js';
 import { securityExtractor } from './security.js';
 import { contentExtractor } from './content.js';
+import { socialExtractor } from './social.js';
+import { uncrawlableExtractor } from './uncrawlable.js';
 
 export interface ExtractContext {
   $: CheerioAPI;
@@ -52,6 +54,8 @@ export const EXTRACTORS: readonly Extractor<Partial<ExtractedFields>>[] = [
   metaRefreshExtractor,
   securityExtractor,
   contentExtractor,
+  socialExtractor,
+  uncrawlableExtractor,
 ];
 
 const DEFAULTS: ExtractedFields = {

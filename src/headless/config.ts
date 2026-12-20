@@ -60,6 +60,7 @@ const CHECKS: Record<keyof CrawlOptions, Check> = {
     respectRobotsTxt: bool,
     respectMetaRobots: bool,
     readSitemaps: bool,
+    autoThrottle: bool,
     crawlSitemapUrls: bool,
     renderJs: bool,
     blockAssets: bool,
