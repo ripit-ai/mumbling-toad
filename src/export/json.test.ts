@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
 import type { CrawlStats } from '../crawler/types.js';
@@ -61,7 +61,7 @@ describe('exportToJson', () => {
     const out = JSON.parse(readFileSync(path, 'utf8')) as { pages: Record<string, unknown>[] };
     expect(out.pages[0]).toMatchObject({
       screenshotPath: 'crawls.screenshots/1/ab.png',
-      screenshot: screenshotFile('/d/crawls.db', 7, 'https://example.com/a').absolute,
+      screenshot: screenshotFile(resolve('/d/crawls.db'), 7, 'https://example.com/a').absolute,
     });
     expect(out.pages[1]).toMatchObject({ screenshotPath: null, screenshot: null });
   });
@@ -71,8 +71,8 @@ describe('exportToJson', () => {
       makePage('https://example.com/a', { screenshotPath: '/etc/passwd' }),
       makePage('https://example.com/b', { screenshotPath: '../../secret.png' }),
     ]);
-    expect(out.pages[0]!['screenshot']).toBe(screenshotFile('/d/crawls.db', 7, 'https://example.com/a').absolute);
-    expect(out.pages[1]!['screenshot']).toBe(screenshotFile('/d/crawls.db', 7, 'https://example.com/b').absolute);
+    expect(out.pages[0]!['screenshot']).toBe(screenshotFile(resolve('/d/crawls.db'), 7, 'https://example.com/a').absolute);
+    expect(out.pages[1]!['screenshot']).toBe(screenshotFile(resolve('/d/crawls.db'), 7, 'https://example.com/b').absolute);
   });
 
   it('keeps every page field but the binary content signature, including the new ones', () => {

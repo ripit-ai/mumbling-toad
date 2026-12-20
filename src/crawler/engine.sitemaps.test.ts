@@ -175,7 +175,8 @@ describe('CrawlEngine XML sitemaps', () => {
         engine.abort();
         await done;
         const sitemapRequest = () => site.requests.find((r) => r.path === '/sitemap.xml')!;
-        for (let i = 0; i < 50 && sitemapRequest().writableFinished === undefined; i++) await new Promise((r) => setTimeout(r, 20));
+        const deadline = Date.now() + 15_000;
+        while (sitemapRequest().writableFinished === undefined && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
         // The connection was closed by the client (the response never finished on the server's side).
         expect(sitemapRequest().writableFinished).toBe(false);
     }, 20_000);

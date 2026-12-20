@@ -1,3 +1,6 @@
+import { readdirSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { browserFolder } from '../browser/install.js';
 import { Renderer } from '../crawler/renderer.js';
 
 /**
@@ -14,4 +17,13 @@ export async function requireChromium(): Promise<void> {
         screenshots: 'off',
     });
     await renderer.close();
+}
+
+/** Playwright's browser folder, and the headless shell in it. */
+export function installedBrowser(): { folder: string; executable: string } {
+    const shell = browserFolder();
+    if (!shell) throw new Error('No browser folder');
+    const name = readdirSync(shell, { recursive: true, encoding: 'utf8' }).find((f) => /^(chrome-)?headless[-_]shell(\.exe)?$/.test(basename(f)));
+    if (!name) throw new Error(`No headless shell in ${shell}`);
+    return { folder: dirname(shell), executable: join(shell, name) };
 }

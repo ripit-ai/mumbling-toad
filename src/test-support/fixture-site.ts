@@ -13,6 +13,8 @@ export interface FixtureRoute {
     headers?: Record<string, string | null>;
     body?: string | Buffer;
     delayMs?: number;
+    /** Answer only once this has resolved. */
+    after?: Promise<unknown>;
     /** Send the headers and `body`, then keep the response open without ever ending it. */
     neverEnd?: boolean;
 }
@@ -65,7 +67,8 @@ export function startFixtureSite(
             if (route.neverEnd) res.write(route.body ?? '');
             else res.end(route.body ?? '');
         };
-        if (route.delayMs) setTimeout(send, route.delayMs);
+        if (route.after) void route.after.then(send);
+        else if (route.delayMs) setTimeout(send, route.delayMs);
         else send();
     };
     const server = tls

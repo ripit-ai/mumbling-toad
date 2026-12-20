@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { join } from 'node:path';
 import { iterateChains } from '../analysis/redirect-chains.js';
 import { exportToCsv, CSV_COLUMNS, EXPORT_BATCH_SIZE } from './csv.js';
 import { writeGraphml } from './graphml.js';
@@ -55,8 +56,8 @@ export function exportResults(
 ): { csvPath: string; jsonPath: string } {
   const session = flushedSession(store, sessionId);
   const baseName = exportBaseName(domain);
-  const csvPath = `${outDir}/${baseName}.csv`;
-  const jsonPath = `${outDir}/${baseName}.json`;
+  const csvPath = join(outDir, `${baseName}.csv`);
+  const jsonPath = join(outDir, `${baseName}.json`);
 
   const pending = (
     store.db
@@ -92,7 +93,7 @@ export function exportResults(
 /** Every issue row of the session, to `<base>-issues.csv`. */
 export function exportIssues(store: Store, sessionId: number, domain: string, outDir: string = process.cwd()): string {
   flushedSession(store, sessionId);
-  const path = `${outDir}/${exportBaseName(domain)}-issues.csv`;
+  const path = join(outDir, `${exportBaseName(domain)}-issues.csv`);
   writeIssuesCsv(store.issues.iterateAll(sessionId, EXPORT_BATCH_SIZE), path);
   return path;
 }
@@ -100,7 +101,7 @@ export function exportIssues(store: Store, sessionId: number, domain: string, ou
 /** Every image URL of the session, to `<base>-images.csv`. */
 export function exportImages(store: Store, sessionId: number, domain: string, outDir: string = process.cwd()): string {
   flushedSession(store, sessionId);
-  const path = `${outDir}/${exportBaseName(domain)}-images.csv`;
+  const path = join(outDir, `${exportBaseName(domain)}-images.csv`);
   writeImagesCsv(store.images.iterate(sessionId, EXPORT_BATCH_SIZE), path);
   return path;
 }
@@ -108,7 +109,7 @@ export function exportImages(store: Store, sessionId: number, domain: string, ou
 /** Every sitemap read, to `<base>-sitemaps.csv`. */
 export function exportSitemaps(store: Store, sessionId: number, domain: string, outDir: string = process.cwd()): string {
   flushedSession(store, sessionId);
-  const path = `${outDir}/${exportBaseName(domain)}-sitemaps.csv`;
+  const path = join(outDir, `${exportBaseName(domain)}-sitemaps.csv`);
   writeSitemapsCsv(store.sitemaps.list(sessionId), path);
   return path;
 }
@@ -137,17 +138,17 @@ export function exportXmlSitemap(
     parts[parts.length - 1]!.push(url);
   }
   if (parts.length === 1) {
-    const path = `${outDir}/${base}-sitemap.xml`;
+    const path = join(outDir, `${base}-sitemap.xml`);
     fs.writeFileSync(path, sitemapXml('urlset', parts[0]!));
     return path;
   }
   const origin = new URL(startUrl).origin;
   const names = parts.map((urls, i) => {
     const name = `${base}-sitemap-${i + 1}.xml`;
-    fs.writeFileSync(`${outDir}/${name}`, sitemapXml('urlset', urls));
+    fs.writeFileSync(join(outDir, name), sitemapXml('urlset', urls));
     return name;
   });
-  const path = `${outDir}/${base}-sitemap-index.xml`;
+  const path = join(outDir, `${base}-sitemap-index.xml`);
   fs.writeFileSync(path, sitemapXml('sitemapindex', names.map((n) => `${origin}/${n}`)));
   return path;
 }
@@ -155,7 +156,7 @@ export function exportXmlSitemap(
 /** Internal links to 4xx/5xx pages, to `<base>-broken-links.csv`. */
 export function exportBrokenLinks(store: Store, sessionId: number, domain: string, outDir: string = process.cwd()): string {
   flushedSession(store, sessionId);
-  const path = `${outDir}/${exportBaseName(domain)}-broken-links.csv`;
+  const path = join(outDir, `${exportBaseName(domain)}-broken-links.csv`);
   writeBrokenLinksCsv(store.links.brokenLinks(sessionId, EXPORT_BATCH_SIZE), path);
   return path;
 }
@@ -163,7 +164,7 @@ export function exportBrokenLinks(store: Store, sessionId: number, domain: strin
 /** The redirect chains of the last analysis, to `<base>-redirects.csv`. */
 export function exportRedirects(store: Store, sessionId: number, domain: string, outDir: string = process.cwd()): string {
   flushedSession(store, sessionId);
-  const path = `${outDir}/${exportBaseName(domain)}-redirects.csv`;
+  const path = join(outDir, `${exportBaseName(domain)}-redirects.csv`);
   writeRedirectsCsv(iterateChains(store, sessionId, EXPORT_BATCH_SIZE), path);
   return path;
 }
@@ -171,7 +172,7 @@ export function exportRedirects(store: Store, sessionId: number, domain: string,
 /** The issue counts by category, as Markdown, to `<base>-issues.md`. */
 export function exportCustom(store: Store, sessionId: number, domain: string, outDir: string = process.cwd()): string {
   const session = flushedSession(store, sessionId);
-  const path = `${outDir}/${exportBaseName(domain)}-custom.csv`;
+  const path = join(outDir, `${exportBaseName(domain)}-custom.csv`);
   writeCustomCsv(store.custom.iterate(sessionId, EXPORT_BATCH_SIZE), customColumns(session.options).map((c) => c.name), path);
   return path;
 }
@@ -179,7 +180,7 @@ export function exportCustom(store: Store, sessionId: number, domain: string, ou
 /** The accessibility rules each page breaks, to `<base>-accessibility.csv`. */
 export function exportAccessibility(store: Store, sessionId: number, domain: string, outDir: string = process.cwd()): string {
   flushedSession(store, sessionId);
-  const path = `${outDir}/${exportBaseName(domain)}-accessibility.csv`;
+  const path = join(outDir, `${exportBaseName(domain)}-accessibility.csv`);
   writeAccessibilityCsv(store.pages.iterateAccessibility(sessionId, EXPORT_BATCH_SIZE), path);
   return path;
 }
@@ -187,7 +188,7 @@ export function exportAccessibility(store: Store, sessionId: number, domain: str
 /** The words in no dictionary across the site, to `<base>-spelling.csv`. */
 export function exportSpelling(store: Store, sessionId: number, domain: string, outDir: string = process.cwd()): string {
   flushedSession(store, sessionId);
-  const path = `${outDir}/${exportBaseName(domain)}-spelling.csv`;
+  const path = join(outDir, `${exportBaseName(domain)}-spelling.csv`);
   writeSpellingCsv(store.pages.iterateSpelling(sessionId, EXPORT_BATCH_SIZE), path);
   return path;
 }
@@ -195,7 +196,7 @@ export function exportSpelling(store: Store, sessionId: number, domain: string, 
 /** The site structure as a web page, to `<base>-structure.html`. */
 export function exportStructure(store: Store, sessionId: number, domain: string, outDir: string = process.cwd()): string {
   flushedSession(store, sessionId);
-  const path = `${outDir}/${exportBaseName(domain)}-structure.html`;
+  const path = join(outDir, `${exportBaseName(domain)}-structure.html`);
   fs.writeFileSync(path, structureHtml(store, sessionId));
   return path;
 }
@@ -203,7 +204,7 @@ export function exportStructure(store: Store, sessionId: number, domain: string,
 /** The link graph, to `<base>-links.graphml`. */
 export function exportGraphml(store: Store, sessionId: number, domain: string, outDir: string = process.cwd()): string {
   flushedSession(store, sessionId);
-  const path = `${outDir}/${exportBaseName(domain)}-links.graphml`;
+  const path = join(outDir, `${exportBaseName(domain)}-links.graphml`);
   writeGraphml(store, sessionId, path);
   return path;
 }
@@ -211,7 +212,7 @@ export function exportGraphml(store: Store, sessionId: number, domain: string, o
 /** A comparison with session `baselineId`, to `<base>-compare.csv`: every change row, then every new and fixed issue row. */
 export function exportCompare(store: Store, sessionId: number, baselineId: number, domain: string, outDir: string = process.cwd()): string {
   flushedSession(store, sessionId);
-  const path = `${outDir}/${exportBaseName(domain)}-compare.csv`;
+  const path = join(outDir, `${exportBaseName(domain)}-compare.csv`);
   function* rows() {
     for (const kind of ['changes', 'new-issues', 'fixed-issues'] as const) yield* store.compare.iterate(sessionId, baselineId, kind);
   }
@@ -222,7 +223,7 @@ export function exportCompare(store: Store, sessionId: number, baselineId: numbe
 /** The issue counts by category, as Markdown, to `<base>-issues.md`. */
 export function exportIssuesSummary(store: Store, sessionId: number, domain: string, outDir: string = process.cwd()): string {
   const session = flushedSession(store, sessionId);
-  const path = `${outDir}/${exportBaseName(domain)}-issues.md`;
+  const path = join(outDir, `${exportBaseName(domain)}-issues.md`);
   fs.writeFileSync(path, renderIssuesMarkdown(store.issues.counts(sessionId), { startUrl: session.startUrl, sessionId }));
   return path;
 }

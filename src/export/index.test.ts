@@ -43,11 +43,11 @@ describe('exportResults', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
     expect(exportResults(store, sid, 'https://my_site.com:8080', dir)).toEqual({
-      csvPath: `${dir}/my-site-com-8080-20250115-103000.csv`,
-      jsonPath: `${dir}/my-site-com-8080-20250115-103000.json`,
+      csvPath: join(dir, 'my-site-com-8080-20250115-103000.csv'),
+      jsonPath: join(dir, 'my-site-com-8080-20250115-103000.json'),
     });
     expect(exportResults(store, sid, 'http://SUB.Example.COM', dir).csvPath).toBe(
-      `${dir}/sub-example-com-20250115-103000.csv`,
+      join(dir, 'sub-example-com-20250115-103000.csv'),
     );
   });
 
@@ -56,7 +56,7 @@ describe('exportResults', () => {
     vi.setSystemTime(new Date('2025-01-15T10:30:00.000Z'));
     vi.spyOn(process, 'cwd').mockReturnValue(dir);
     expect(exportResults(store, sid, 'https://example.com').csvPath).toBe(
-      `${dir}/example-com-20250115-103000.csv`,
+      join(dir, 'example-com-20250115-103000.csv'),
     );
   });
 
@@ -180,7 +180,7 @@ describe('reports', () => {
     ];
     const suffixes = ['-issues.csv', '-broken-links.csv', '-redirects.csv', '-issues.md', '-images.csv'];
     paths.forEach((p, i) => {
-      expect(p.startsWith(`${dir}/e-com-20261216-`)).toBe(true);
+      expect(p.startsWith(join(dir, 'e-com-20261216-'))).toBe(true);
       expect(p.endsWith(suffixes[i]!)).toBe(true);
       expect(existsSync(p)).toBe(true);
     });

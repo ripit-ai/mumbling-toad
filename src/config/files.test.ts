@@ -1,5 +1,5 @@
 import { lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, normalize } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
 import { UsageError } from '../sessions/launch.js';
@@ -15,7 +15,7 @@ describe('resolveUserPath', () => {
         ['/x/a.json', '/x/a.json'],
         [' a.json ', '/w/a.json'],
     ])('%j → %s', (input, expected) => {
-        expect(resolveUserPath(input, '/home/u', '/w')).toBe(expected);
+        expect(resolveUserPath(input, '/home/u', '/w').replace(/^[A-Z]:/, '')).toBe(normalize(expected));
     });
 });
 

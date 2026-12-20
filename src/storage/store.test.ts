@@ -37,7 +37,8 @@ describe('Store', () => {
         store.close();
     });
 
-    it.skipIf(process.getuid?.() === 0)('deleteSession still deletes the rows and returns a warning when the screenshot folder cannot be removed', () => {
+    // Windows has no folder modes, and root ignores them.
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('deleteSession still deletes the rows and returns a warning when the screenshot folder cannot be removed', () => {
         const db = tmpFile();
         const store = Store.open(db);
         const id = store.sessions.create(input).id;

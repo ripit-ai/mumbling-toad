@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import React from 'react';
 import { render } from 'ink';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -48,7 +48,8 @@ class FakeStdin extends EventEmitter {
     unref(): void {}
 }
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 50));
+/** Long enough for a key to be handled and drawn; CI machines are slower. */
+const tick = () => new Promise((resolve) => setTimeout(resolve, process.env['CI'] ? 150 : 50));
 
 describe('App text input ownership', () => {
     let store: Store;
@@ -608,7 +609,7 @@ describe('App list mode', () => {
         stdin.write('\r');
         await until(() => store.sessions.list().length === 1);
         const session = store.sessions.list()[0]!;
-        expect(session).toMatchObject({ mode: 'list', listSource: path.split('/').pop() });
+        expect(session).toMatchObject({ mode: 'list', listSource: basename(path) });
         expect(store.lists.count(session.id)).toBe(2);
         app.unmount();
         await site.close();
@@ -960,6 +961,126 @@ describe('App with credentials', () => {
         await press('s', path, '\r');
         await shows('Saved to');
         expect(JSON.parse(readFileSync(path, 'utf8')).auth.headers).toEqual(auth.headers);
+    });
+});
+
+describe('App when rendering needs the browser', () => {
+    let store: Store;
+    let site: FixtureSite;
+    let stdout: FakeStdout;
+    let stdin: FakeStdin;
+    let app: ReturnType<typeof render>;
+    beforeEach(async () => {
+        vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+        store = Store.open(':memory:');
+        site = await startFixtureSite({ '/': { body: '<title>t</title>' } });
+    });
+    afterEach(async () => {
+        app.unmount();
+        vi.restoreAllMocks();
+        store.close();
+        await site.close();
+    });
+
+    const options = { ...DEFAULT_CRAWL_OPTIONS, requestDelayMs: 0, readSitemaps: false, respectRobotsTxt: false, renderJs: true };
+    type Browser = NonNullable<React.ComponentProps<typeof App>['browser']>;
+    type State = Awaited<ReturnType<Browser['probe']>>;
+    /** Probes answer with each of `states`, then with the last again. */
+    const fakeBrowser = (...states: State[]) => ({
+        probe: vi.fn<Browser['probe']>(() => Promise.resolve(states.length > 1 ? states.shift()! : states[0]!)),
+        install: vi.fn<Browser['install']>(() => Promise.resolve()),
+    });
+    const MISSING: State = { kind: 'missing' };
+    const READY: State = { kind: 'ready' };
+    const start = (browser: Browser, props: Partial<React.ComponentProps<typeof App>> = {}) => {
+        stdout = new FakeStdout();
+        stdin = new FakeStdin();
+        app = render(React.createElement(App, {
+            store, launch: { kind: 'new', url: `${site.url}/` }, personalPath: tmpFile('config.json'), browser,
+            settings: { options, source: 'client.json', fromFile: {}, authOverride: null }, ...props,
+        }), {
+            stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream,
+            debug: true, exitOnCtrlC: false, patchConsole: false,
+        });
+    };
+    const until = async (cond: () => boolean) => {
+        for (let i = 0; i < 100 && !cond(); i++) await tick();
+        expect(cond(), stdout.lastFrame).toBe(true);
+    };
+    const shows = (text: string) => until(() => stdout.lastFrame.includes(text));
+    const press = async (...keys: string[]) => {
+        for (const key of keys) {
+            await tick();
+            stdin.write(key);
+            await tick();
+        }
+    };
+
+    it('asks before a crawl from the command line, creating nothing until it is answered', async () => {
+        start(fakeBrowser(MISSING));
+        await shows('Download it now?');
+        expect(store.sessions.list()).toEqual([]);
+        expect(site.requests).toEqual([]);
+        await press('\u001b');
+        await shows('SEO Crawler Target');
+        expect(stdout.lastFrame).toContain(`${site.url}/`);
+        expect(store.sessions.list()).toEqual([]);
+    });
+
+    it('crawls without rendering on No, this time only', async () => {
+        const browser = fakeBrowser(MISSING);
+        start(browser);
+        await shows('Download it now?');
+        await press('n');
+        await until(() => store.sessions.get(1)?.status === 'finished');
+        expect(store.sessions.get(1)!.options.renderJs).toBe(false);
+        expect(store.pages.count(1)).toBe(1);
+        await press('q');
+        await shows('SEO Crawler Target');
+        await press(`${site.url}/`, '\r');
+        await shows('Download it now?');
+        expect(browser.install).not.toHaveBeenCalled();
+    });
+
+    it('downloads on Yes, then crawls with rendering', async () => {
+        const browser = fakeBrowser(MISSING, READY);
+        start(browser);
+        await shows('Download it now?');
+        await press('y');
+        await until(() => store.sessions.list().length === 1);
+        expect(browser.install).toHaveBeenCalledOnce();
+        expect(store.sessions.get(1)!.options.renderJs).toBe(true);
+    });
+
+    it('says what is wrong, offering no download, when the browser is there but cannot start', async () => {
+        start(fakeBrowser({ kind: 'broken', message: 'The browser needs system libraries' }));
+        await shows('The browser needs system libraries');
+        expect(stdout.lastFrame).toContain('SEO Crawler Target');
+        expect(stdout.lastFrame).not.toContain('Download it now?');
+        expect(store.sessions.list()).toEqual([]);
+    });
+
+    it('never looks for a browser when rendering is off', async () => {
+        const browser = fakeBrowser(MISSING);
+        start(browser, { settings: { options: { ...options, renderJs: false }, source: 'client.json', fromFile: {}, authOverride: null } });
+        await until(() => store.sessions.get(1)?.status === 'finished');
+        expect(browser.probe).not.toHaveBeenCalled();
+    });
+
+    it('leaves a rendered session alone when a restart goes back, and unlocks it', async () => {
+        const { id } = createSession(store, `${site.url}/`, options);
+        seedPages(store, id, 2);
+        store.sessions.update(id, { status: 'stopped' });
+        store.sessions.acquireLock(id);
+        start(fakeBrowser(MISSING), { launch: { kind: 'restart', id } });
+        await shows('Max Pages');
+        await press('\u001b');
+        await shows('[Y] Yes   [Esc] Back');
+        await press('\u001b');
+        await shows('[1] Pages');
+        expect(store.pages.count(id)).toBe(2);
+        expect(store.sessions.get(id)!.ownerPid).toBeNull();
+        expect(site.requests).toEqual([]);
     });
 });
 

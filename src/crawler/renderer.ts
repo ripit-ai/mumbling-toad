@@ -14,7 +14,7 @@ import { runAxe } from './axe.js';
 import type { AccessibilityResult, ScreenshotMode, Viewport } from './types.js';
 import { isMobileViewport } from './viewports.js';
 
-export const CHROMIUM_MISSING_MESSAGE = 'Chromium is not installed: run "pnpm exec playwright install chromium"';
+export const CHROMIUM_MISSING_MESSAGE = 'JavaScript rendering needs a browser that is not installed: run mumbling-toad --install-browser';
 
 export const CHROMIUM_SANDBOX_MESSAGE =
     'Chromium could not start its sandbox: enable it on this system (e.g. allow unprivileged user namespaces), or set MUMBLING_TOAD_NO_SANDBOX=1 to run Chromium without it';
@@ -39,6 +39,7 @@ const REDIRECT_LOAD_GRACE_MS = 1_000;
 // These match Playwright's error wording, checked against Playwright 1.63.0: re-check them when upgrading.
 const TARGET_CLOSED = /target page, context or browser has been closed|browser has been closed/i;
 const MISSING_EXECUTABLE = /executable doesn't exist/i;
+const MISSING_LIBRARIES = /missing dependencies to run browsers/i;
 const SANDBOX_FAILED = /sandboxing failed|no usable sandbox/i;
 const BLOCKED_RESOURCE_TYPES = new Set(['image', 'media', 'font']);
 const DROPPED_HEADERS = new Set(['content-encoding', 'content-length', 'transfer-encoding', 'set-cookie']);
@@ -421,20 +422,44 @@ export class Renderer {
     }
 }
 
-async function start(opts: RendererOptions): Promise<Running> {
+/** Why the browser did not start, in words that help; other errors unchanged. */
+export function launchFailure(err: unknown): Error {
+    const text = message(err);
+    if (MISSING_EXECUTABLE.test(text)) return new Error(CHROMIUM_MISSING_MESSAGE, { cause: err });
+    if (SANDBOX_FAILED.test(text)) return new Error(CHROMIUM_SANDBOX_MESSAGE, { cause: err });
+    if (MISSING_LIBRARIES.test(text)) return new Error(librariesMessage(text), { cause: err });
+    // The rest is the browser's whole command line and log.
+    const line = text.replace(/^browserType\.launch:\s*/, '').split('\n')[0]!.trim();
+    return new Error(`The browser could not start: ${line}`, { cause: err });
+}
+
+/** Playwright's boxed, many-line error as one line: its apt-get command, else the libraries it lists. */
+function librariesMessage(text: string): string {
+    const lines = text.replace(/[║╔╚╗╝═]/g, '').split('\n').map((l) => l.trim());
+    const base = 'The browser needs system libraries that are not installed';
+    const apt = /(?:sudo )?apt-get install [^<]+/.exec(lines.join(' '))?.[0].replace(/[\\\s]+/g, ' ').trim();
+    if (apt) return `${base}. Install them with: ${apt}`;
+    const listed = lines.slice(lines.indexOf('Missing libraries:') + 1).filter((l) => /^lib\S+$/.test(l));
+    return listed.length > 0 ? `${base}: ${listed.join(', ')}` : base;
+}
+
+/** Start the headless browser; rejects as `launchFailure` words it. */
+export async function launchBrowser(executablePath?: string): Promise<Browser> {
     try {
-        const browser = await chromium.launch({
+        return await chromium.launch({
             headless: true,
-            executablePath: opts.executablePath,
+            executablePath,
             chromiumSandbox: process.env['MUMBLING_TOAD_NO_SANDBOX'] !== '1',
         });
-        const gone = new Promise<void>((resolve) => browser.once('disconnected', () => resolve()));
-        return { browser, gone };
     } catch (err) {
-        if (MISSING_EXECUTABLE.test(message(err))) throw new Error(CHROMIUM_MISSING_MESSAGE, { cause: err });
-        if (SANDBOX_FAILED.test(message(err))) throw new Error(CHROMIUM_SANDBOX_MESSAGE, { cause: err });
-        throw err;
+        throw launchFailure(err);
     }
+}
+
+async function start(opts: RendererOptions): Promise<Running> {
+    const browser = await launchBrowser(opts.executablePath);
+    const gone = new Promise<void>((resolve) => browser.once('disconnected', () => resolve()));
+    return { browser, gone };
 }
 
 function documentHeaders(headers: Record<string, string>): Record<string, string> {
