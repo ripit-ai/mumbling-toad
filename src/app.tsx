@@ -130,6 +130,7 @@ const INITIAL_STATS: CrawlStats = {
   nonIndexableCount: 0,
   statusCodes: {},
   contentTypes: {},
+  depths: {},
   totalResponseTimeMs: 0,
   pausedDurationMs: 0,
 };

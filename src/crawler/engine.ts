@@ -50,7 +50,7 @@ import {
 import { decideResponse, MAX_RETRY_AFTER_MS } from './handle-response.js';
 import { canonicalizeUrl, normalizeUrl, resolveHttpUrl } from '../utils.js';
 import { HEARTBEAT_INTERVAL_MS } from '../storage/sessions.js';
-import { rebuildStats } from '../storage/stats.js';
+import { depthKey, rebuildStats } from '../storage/stats.js';
 import { screenshotFile } from '../storage/paths.js';
 import type { Store } from '../storage/store.js';
 import type { LinkInput } from '../storage/links.js';
@@ -140,6 +140,7 @@ function emptyStats(): CrawlStats {
     nonIndexableCount: 0,
     statusCodes: {},
     contentTypes: {},
+    depths: {},
     totalResponseTimeMs: 0,
     pausedDurationMs: 0,
   };
@@ -1321,6 +1322,8 @@ export class CrawlEngine {
       const mimeType = page.contentType.split(';')[0]!.trim().toLowerCase();
       s.contentTypes[mimeType] = (s.contentTypes[mimeType] || 0) + 1;
     }
+    const depth = depthKey(page.crawlDepth);
+    s.depths = { ...s.depths, [depth]: (s.depths?.[depth] ?? 0) + 1 };
   }
 
   /**

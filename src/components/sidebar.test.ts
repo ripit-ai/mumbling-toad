@@ -56,6 +56,25 @@ describe('buildStatRows', () => {
         expect(rows[at + 1]?.label).toBe('Content Types:');
     });
 
+    it('shows how many pages are at each depth, in order, with a bar against the largest', () => {
+        const rows = buildStatRows({ ...STATS, depths: { '11+': 1, '10': 5, '2': 100, '0': 1, '1': 50 } }, 0);
+        const at = rows.findIndex((r) => r.label === 'Crawl Depth:');
+        expect(rows.slice(at + 1).map((r) => [r.label, r.value])).toEqual([
+            ['0   ▏', '1'],
+            ['1   █████', '50'],
+            ['2   ██████████', '100'],
+            ['10  ▌', '5'],
+            ['11+ ▏', '1'],
+        ]);
+    });
+
+    it('leaves the depths out when every page is at depth 0, and for stats saved without them', () => {
+        const labels = (stats: CrawlStats) => buildStatRows(stats, 0).map((r) => r.label);
+        expect(labels({ ...STATS, depths: { '0': 40 } })).not.toContain('Crawl Depth:');
+        expect(labels({ ...STATS, depths: {} })).not.toContain('Crawl Depth:');
+        expect(labels(STATS)).not.toContain('Crawl Depth:');
+    });
+
     it('shows no time before a crawl has started', () => {
         expect(elapsedMs(STATS, 5_000_000)).toBe(0);
         expect(value(STATS, 'Pages/Second:', 5_000_000)).toBe('0.0');

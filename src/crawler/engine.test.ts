@@ -1,5 +1,6 @@
 import { CheerioCrawler } from 'crawlee';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { rebuildStats } from '../storage/stats.js';
 import { Store } from '../storage/store.js';
 import { tmpFile } from '../storage/test-helpers.js';
 import { startFixtureSite, type FixtureRoute, type FixtureSite } from '../test-support/fixture-site.js';
@@ -73,6 +74,9 @@ describe('CrawlEngine (SQLite-backed)', () => {
         expect(written.at(-1)).toBe(5);
         expect(completed).toHaveLength(1);
         expect(completed[0]!.pagesCrawled).toBe(5);
+        // The live count by depth and the one rebuilt from the rows agree.
+        expect(completed[0]!.depths).toEqual({ '0': 1, '1': 1, '2': 1, '3': 1, '4': 1 });
+        expect(rebuildStats(store, sid, 0).depths).toEqual(completed[0]!.depths);
         // The run's clock stops when it ends, and the saved stats keep where it stopped.
         expect(completed[0]!.endTime).toBeGreaterThanOrEqual(completed[0]!.startTime);
         expect(completed[0]!.startTime).toBeGreaterThan(0);

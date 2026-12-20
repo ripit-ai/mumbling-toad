@@ -1,6 +1,14 @@
 import type { CrawlStats } from '../crawler/types.js';
 import type { Store } from './store.js';
 
+/** Depths past this are counted together. */
+const MAX_LISTED_DEPTH = 10;
+
+/** The key of `CrawlStats.depths` a page at `depth` counts under. */
+export function depthKey(depth: number): string {
+    return depth > MAX_LISTED_DEPTH ? `${MAX_LISTED_DEPTH + 1}+` : String(depth);
+}
+
 /** Rebuild crawl statistics from the persisted page rows using grouped SQL queries. */
 export function rebuildStats(store: Store, sessionId: number, pendingInQueue: number): CrawlStats {
     const { db } = store;
@@ -46,6 +54,17 @@ export function rebuildStats(store: Store, sessionId: number, pendingInQueue: nu
         contentTypes[r.mime] = r.n;
     }
 
+    const depths: Record<string, number> = {};
+    for (const r of db
+        .prepare(
+            `SELECT crawl_depth AS depth, COUNT(*) AS n FROM pages
+             WHERE session_id = ? AND fetch_status != 'blocked-robots' AND crawl_depth >= 0 GROUP BY crawl_depth ORDER BY crawl_depth`,
+        )
+        .all(sessionId) as { depth: number; n: number }[]) {
+        const key = depthKey(r.depth);
+        depths[key] = (depths[key] ?? 0) + r.n;
+    }
+
     return {
         pagesCrawled,
         pagesInQueue: pendingInQueue,
@@ -60,6 +79,7 @@ export function rebuildStats(store: Store, sessionId: number, pendingInQueue: nu
         nonIndexableCount: totals['non_indexable'] ?? 0,
         statusCodes,
         contentTypes,
+        depths,
         totalResponseTimeMs: totals['total_ms'] ?? 0,
         pausedDurationMs: session.pausedDurationMs,
     };

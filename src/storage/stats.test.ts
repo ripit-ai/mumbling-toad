@@ -117,6 +117,18 @@ describe('rebuildStats', () => {
         expect(stats.startTime).toBe(session.startedAt);
     });
 
+    it('counts fetched pages by depth, those past 10 together', () => {
+        const at = (path: string, crawlDepth: number, over: Partial<NewPage> = {}) => store.pages.upsert(sid, page(`https://a.test/${path}`, { crawlDepth, ...over }));
+        at('', 0);
+        at('a', 1);
+        at('b', 1, { fetchStatus: 'redirect', statusCode: 301 });
+        at('ten', 10);
+        at('eleven', 11);
+        at('forty', 40);
+        at('blocked', -1, { fetchStatus: 'blocked-robots', statusCode: null });
+        expect(rebuildStats(store, sid, 0).depths).toEqual({ '0': 1, '1': 2, '10': 1, '11+': 2 });
+    });
+
     it('stops the clock of a stored session at the end of its last run', () => {
         // A run saved by this version records its own start and end.
         store.sessions.update(sid, { stats: { ...rebuildStats(store, sid, 0), startTime: 5_000, endTime: 65_000 } });
