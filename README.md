@@ -457,7 +457,7 @@ You can export mid-crawl (the files contain the pages crawled so far) and from a
 
 Open with Ctrl+O (URL prompt) to set them for a new crawl. `o` on the main screen shows them read-only: closing it never touches the crawl. When resuming or restarting a stored session only Concurrency Limit, Request Delay and Max Pages can be changed.
 
-The screen has four sections in a left sidebar: **Crawl**, **Scope**, **Requests** and **Browser**. Tab and Shift+Tab switch sections, ↑/↓ move between a section's fields, Enter edits or toggles, and ←/→ change values. The Browser fields are greyed out until JavaScript rendering is on, and once a crawl starts every field is locked except Concurrency Limit, Request Delay and Max Pages, which stay editable on resume and restart.
+The screen has six sections in a left sidebar: **Crawl**, **Scope**, **Requests** and **Browser**. Tab and Shift+Tab switch sections, ↑/↓ move between a section's fields, Enter edits or toggles, and ←/→ change values. The Browser fields are greyed out until JavaScript rendering is on, and once a crawl starts every field is locked except Concurrency Limit, Request Delay and Max Pages, which stay editable on resume and restart.
 
 | Option | Default | Status |
 | --- | --- | --- |
