@@ -90,12 +90,11 @@ Dependencies matter more than individual scores. The link graph and an issues en
 | ~~F24~~ | ~~Custom search and extraction~~ (done, except XPath) | ~~Custom Search, Custom Extraction~~ | 2 | M | — |
 | ~~F25~~ | ~~Disk-backed crawl storage~~ (done) | ~~Database storage mode~~ | 2 | L | — |
 | ~~F26~~ | ~~Hreflang checks~~ (done, except hreflang in XML sitemaps) | ~~Hreflang tab~~ | 2 | M | F5 |
-| F27 | Structured data extraction (phase 1 done: JSON-LD and Microdata types, parse errors; validation left) | Structured Data tab | 2 | M | — |
+| ~~F27~~ | ~~Structured data extraction~~ (done; validation left to Google's Rich Results Test, RDFa out of scope) | ~~Structured Data tab~~ | 2 | M | — |
 | ~~F28~~ | ~~Social meta tags~~ (done, except og:image size checks) | ~~Social tab (v25)~~ | 2 | S | — |
 | ~~F29~~ | ~~Uncrawlable links~~ (done) | ~~Find Uncrawlable Links (v24)~~ | 2 | S | F4 |
 | ~~F30~~ | ~~Auto throttle~~ (done) | ~~Auto Throttle Crawl Rate (v25)~~ | 2 | S | — |
 | F31 | Page size and response time issues | Response Times, page size columns | 2 | S | — |
-| F32 | Pagination | Pagination tab | 2 | S | F4 |
 | F33 | JSON configuration file | JSON Config (v25) | 2 | S | — |
 | ~~F34~~ | ~~JavaScript rendering~~ (done) | ~~Rendering: JavaScript, JavaScript tab~~ | 3 | L | — |
 | F35 | Google Search Console, GA4, PageSpeed | API Access | 3 | L | F25 |
@@ -346,7 +345,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 These turn MumblingToad from an ad-hoc crawler into something people can rely on for recurring audits.
 
-### F18. XML sitemap audit
+### ~~F18. XML sitemap audit~~ (done)
 
 **Screaming Frog:** crawls XML sitemaps (from robots.txt or a URL), and after Crawl Analysis reports URLs in the sitemap but not found by crawling (orphans), indexable URLs not in the sitemap, non-indexable URLs in the sitemap, URLs in multiple sitemaps, and sitemaps over 50,000 URLs or 50 MB. It also generates XML sitemaps from a crawl.
 
@@ -356,7 +355,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** M.
 
-### F19. List mode
+### ~~F19. List mode~~ (done)
 
 **Screaming Frog:** "List" mode crawls only a provided list of URLs (pasted, from a file, or from a sitemap) without following links.
 
@@ -366,7 +365,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** S.
 
-### F20. Headless CLI mode
+### ~~F20. Headless CLI mode~~ (done)
 
 **Screaming Frog:** full CLI with headless crawling, config files, chosen exports, and scheduling. Version 24 added sending exports by email and showing crawl changes in notifications.
 
@@ -381,7 +380,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** M.
 
-### F21. ~~Save, reopen~~ and compare crawls (save and reopen done)
+### ~~F21. Save, reopen and compare crawls~~ (done)
 
 **Screaming Frog:** crawls are saved (to a database in database storage mode) and can be reopened later. Compare mode diffs two crawls (new, removed and changed URLs, and issues that appeared or were fixed). Version 24 added automatic comparison for scheduled and CLI crawls.
 
@@ -391,7 +390,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** L (mostly F25).
 
-### F22. Duplicate and thin content
+### ~~F22. Duplicate and thin content~~ (done)
 
 **Screaming Frog:** exact duplicates (hash of page content), near duplicates (similarity at or above a threshold, 90% by default, computed with minhash), low content pages (under 200 words by default), Lorem Ipsum placeholder text, and soft 404 detection.
 
@@ -401,7 +400,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** M.
 
-### F23. Image checks
+### ~~F23. Image checks~~ (done, except background images and rendered-size checks)
 
 **Screaming Frog checks:** missing alt text, missing alt attribute, alt text over 100 characters, images over 100 KB, missing `width`/`height` attributes (layout shift), incorrectly sized images, background images (when rendering).
 
@@ -411,7 +410,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** M.
 
-### F24. Custom search and extraction
+### ~~F24. Custom search and extraction~~ (done, except XPath)
 
 **Screaming Frog:** Custom Search finds pages that contain (or don't contain) text or regex in the HTML. Custom Extraction pulls values out of pages with CSS selectors, XPath or regex into custom columns (for example, prices, author names, analytics IDs, schema types).
 
@@ -433,7 +432,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Status:** pages, URLs and the request queue are in SQLite (`node:sqlite`) as crawl sessions, with a custom crawlee request manager over the `queue` table so crawls resume. Edges and issues come with F4 and F6.
 
-### F26. Hreflang checks
+### ~~F26. Hreflang checks~~ (done, except hreflang in XML sitemaps)
 
 **Screaming Frog checks:** non-200 hreflang URLs, missing return links, inconsistent language and region return links, non-canonical return links, noindex return links, incorrect language or region codes, multiple entries for one language, missing self-reference, missing `x-default`. Hreflang can come from HTML, HTTP headers or the XML sitemap.
 
@@ -443,7 +442,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** M.
 
-### F27. Structured data extraction
+### ~~F27. Structured data extraction~~ (done; validation left to Google's Rich Results Test, RDFa out of scope)
 
 **Screaming Frog:** extracts JSON-LD, Microdata and RDFa, validates against Schema.org and Google rich result requirements, and reports parse errors, validation errors and warnings.
 
@@ -453,7 +452,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** M overall (S for phase 1).
 
-### F28. Social meta tags
+### ~~F28. Social meta tags~~ (done, except og:image size checks)
 
 **Screaming Frog:** the Social tab (v25) covers Open Graph and X (Twitter) Card tags, flagging missing tags, broken images and incorrectly sized images.
 
@@ -463,7 +462,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** S.
 
-### F29. Uncrawlable links
+### ~~F29. Uncrawlable links~~ (done)
 
 **Screaming Frog:** Version 24 added detection of common uncrawlable link types, shown in the Links tab with a "Pages With Uncrawlable Internal Outlinks" filter.
 
@@ -473,7 +472,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** S.
 
-### F30. Auto throttle
+### ~~F30. Auto throttle~~ (done)
 
 **Screaming Frog:** Version 25 added automatic throttling: the crawl slows down when the server returns 429 or 503, or connections fail, and speeds back up when it recovers.
 
@@ -490,16 +489,6 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 **Why:** Cheap performance hints without a browser.
 
 **How it fits:** Record HTML size (body bytes) and time to first byte separately from total time. Today `responseTimeMs` is measured from the pre-navigation hook to the handler, so it includes the request delay. Fix that while here.
-
-**Effort:** S.
-
-### F32. Pagination
-
-**Screaming Frog:** `rel="next"` and `rel="prev"` checks (non-200 URLs, sequence errors, pagination loops, URLs not in anchor tags).
-
-**Why:** Google no longer uses these tags for indexing, but they still help diagnose crawl paths on paginated listings. Lower priority than the rest of Tier 2.
-
-**How it fits:** Extract `link[rel=next|prev]` as edges; checks run in F5.
 
 **Effort:** S.
 
@@ -620,6 +609,8 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 | A built-in scheduler | Cron, systemd timers and CI already do this well; headless mode (F20) is enough. |
 | Desktop-style emailing of reports | Better handled by the CI or cron job that runs headless mode. |
 | Full Google rich result validation | A large, frequently changing rule set; link out to Google's Rich Results Test instead (see F27). |
+| RDFa extraction | Out of scope; F27 covers JSON-LD and Microdata. |
+| Pagination checks (`rel="next"`/`rel="prev"`, formerly F32) | Legacy; Google no longer uses these tags for indexing. |
 
 ## 10. Suggested roadmap
 
@@ -633,10 +624,10 @@ Each phase is usable on its own.
 _Result: a credible technical audit tool._
 
 **Phase 3: Workflows (about 3–4 weeks)**
-F19 list mode, F20 headless CLI, F18 sitemaps, F24 custom extraction, F28 social tags, F29 uncrawlable links, F30 auto throttle, F22 duplicates, F23 images.
+~~F19 list mode~~, ~~F20 headless CLI~~, ~~F18 sitemaps~~, ~~F24 custom extraction~~, ~~F28 social tags~~, ~~F29 uncrawlable links~~, ~~F30 auto throttle~~, ~~F22 duplicates~~, ~~F23 images~~.
 
 **Phase 4: Scale and history**
-~~F25 disk storage~~, F21 ~~saved crawls~~ and comparison, F26 hreflang, F27 structured data, F42 MCP server.
+~~F25 disk storage~~, ~~F21 saved crawls and comparison~~, ~~F26 hreflang~~, ~~F27 structured data~~, F42 MCP server.
 
 **Phase 5: Heavy features, by demand**
 ~~F34 JS rendering~~ (then F36 accessibility), F35 Google integrations, F37 authentication, F38–F41, F43.
