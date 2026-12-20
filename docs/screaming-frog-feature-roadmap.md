@@ -95,7 +95,7 @@ Dependencies matter more than individual scores. The link graph and an issues en
 | ~~F29~~ | ~~Uncrawlable links~~ (done) | ~~Find Uncrawlable Links (v24)~~ | 2 | S | F4 |
 | ~~F30~~ | ~~Auto throttle~~ (done) | ~~Auto Throttle Crawl Rate (v25)~~ | 2 | S | — |
 | ~~F31~~ | ~~Page size and response time issues~~ (done) | ~~Response Times, page size columns~~ | 2 | S | — |
-| F33 | JSON configuration file | JSON Config (v25) | 2 | S | — |
+| F33 | JSON configuration file (part 1 done: personal settings and config files; issue settings and export settings left) | JSON Config (v25) | 2 | S | — |
 | ~~F34~~ | ~~JavaScript rendering~~ (done) | ~~Rendering: JavaScript, JavaScript tab~~ | 3 | L | — |
 | F35 | Google Search Console, GA4, PageSpeed | API Access | 3 | L | F25 |
 | F36 | Accessibility checks | Accessibility tab (axe) | 3 | L | F34 |
@@ -492,13 +492,13 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** S.
 
-### F33. JSON configuration file
+### F33. JSON configuration file (part 1 done: personal settings and config files; issue settings and export settings left)
 
 **Screaming Frog:** saves and loads configuration profiles. Version 25 added JSON config, which AI assistants can edit.
 
 **Why:** Needed for repeatable crawls, headless mode, issue overrides and custom extractors.
 
-**How it fits:** A `mumbling-toad.config.json` (project) and `~/.config/mumbling-toad/config.json` (user), validated with zod (Crawlee 4 already depends on it). The Options screen reads and writes it. (The old bug where closing Options restarted the crawl is fixed: during a crawl Options is read-only, and only Max Pages, Concurrency and Request Delay can change when a session is resumed or restarted.)
+**How it fits:** Built: personal defaults in the platform's settings folder, and config files loaded with `--config` in the interface and headless. Options saves both. Settings come from one source at a time: a config file replaces the personal defaults. Validation is hand-written, in `src/config/`. Left: issue types, priorities and thresholds (part 2), and the export folder and filename pattern (part 3).
 
 **Effort:** S.
 

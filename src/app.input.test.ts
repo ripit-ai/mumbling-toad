@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import React from 'react';
 import { render } from 'ink';
@@ -649,5 +649,136 @@ describe('App list mode', () => {
         expect(store.sessions.list()[0]).toMatchObject({ mode: 'list', listSource: 'urls.txt', startUrl: `${site.url}/a` });
         app.unmount();
         await site.close();
+    });
+});
+
+describe('App saving settings from Options', () => {
+    let store: Store;
+    let dir: string;
+    let personalPath: string;
+    let stdout: FakeStdout;
+    let stdin: FakeStdin;
+    let app: ReturnType<typeof render>;
+    beforeEach(() => {
+        vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+        store = Store.open(':memory:');
+        dir = tmpDir();
+        personalPath = join(dir, 'personal', 'config.json');
+    });
+    afterEach(() => {
+        app.unmount();
+        vi.restoreAllMocks();
+        store.close();
+    });
+
+    const DOWN = '\u001b[B';
+    const RIGHT = '\u001b[C';
+    const ESC = '\u001b';
+    const CTRL_O = '\x0f';
+    const shows = async (text: string) => {
+        for (let i = 0; i < 100 && !stdout.lastFrame.includes(text); i++) await tick();
+        expect(stdout.lastFrame).toContain(text);
+    };
+    const press = async (...keys: string[]) => {
+        for (const key of keys) {
+            stdin.write(key);
+            await tick();
+        }
+    };
+    const open = async (launch: React.ComponentProps<typeof App>['launch'] = { kind: 'new' }, key = CTRL_O) => {
+        stdout = new FakeStdout();
+        stdin = new FakeStdin();
+        app = render(React.createElement(App, { store, launch, personalPath }), {
+            stdout: stdout as unknown as NodeJS.WriteStream,
+            stdin: stdin as unknown as NodeJS.ReadStream,
+            debug: true,
+            exitOnCtrlC: false,
+            patchConsole: false,
+        });
+        await tick();
+        await press(key);
+        await shows('Crawl Options');
+    };
+    /** Concurrency, Request Delay, then Auto throttle. */
+    const toggleAutoThrottle = () => press(DOWN, DOWN, RIGHT);
+
+    it('d saves what differs as the personal defaults; closing alone saves nothing', async () => {
+        await open();
+        await shows('Settings: built-in defaults');
+        expect(stdout.lastFrame).not.toContain('(edited)');
+        await toggleAutoThrottle();
+        await shows('Settings: built-in defaults (edited)');
+        await press(ESC);
+        expect(existsSync(personalPath)).toBe(false);
+        await press(CTRL_O);
+        await shows('Settings: built-in defaults (edited)');
+        await press('d');
+        await shows('Saved as your defaults');
+        await shows('Settings: your defaults');
+        expect(stdout.lastFrame).not.toContain('(edited)');
+        expect(JSON.parse(readFileSync(personalPath, 'utf8'))).toEqual({ autoThrottle: false });
+    });
+
+    it('s saves every setting to a file, asking before it replaces one', async () => {
+        const path = join(dir, 'client.json');
+        await open();
+        await toggleAutoThrottle();
+        await press('s', dir, '\r');
+        await shows('is a folder');
+        await press('s', path, ESC);
+        expect(existsSync(path)).toBe(false);
+        expect(stdout.lastFrame).toContain('Crawl Options');
+        await press('s', path, '\r');
+        await shows(`Saved to ${path}`);
+        await shows('Settings: client.json');
+        const saved = readFileSync(path, 'utf8');
+        expect(JSON.parse(saved)).toEqual({ ...DEFAULT_CRAWL_OPTIONS, autoThrottle: false });
+
+        await press(RIGHT, 's', path, '\r');
+        await shows('Replace client.json? y/N');
+        await press('n');
+        expect(readFileSync(path, 'utf8')).toBe(saved);
+        await press('s', path, '\r', 'y');
+        await shows(`Saved to ${path}`);
+        expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual(DEFAULT_CRAWL_OPTIONS);
+    });
+
+    it('refuses to save a bad value, and types d and s into a field being edited', async () => {
+        await open();
+        await press('\r', '\x7f', 'd', 's');
+        await shows('ds_');
+        await press('\x7f', '\x7f', '0', '\r', 'd');
+        await shows('"maxConcurrency" must be between 1 and 50');
+        expect(existsSync(personalPath)).toBe(false);
+    });
+
+    it('saves a stored session\u2019s settings to a file, never as the defaults', async () => {
+        const id = makeSession(store, 'https://e.com/', { maxPages: 77 });
+        seedPages(store, id, 1);
+        await open({ kind: 'open', id }, 'o');
+        await shows(`Settings: session ${id}`);
+        await press('d');
+        expect(existsSync(personalPath)).toBe(false);
+        const path = join(dir, 'from-session.json');
+        await press('s', path, '\r');
+        await shows(`Saved to ${path}`);
+        expect(JSON.parse(readFileSync(path, 'utf8')).maxPages).toBe(77);
+        await shows(`Settings: session ${id}`);
+        // Back at the prompt the next crawl starts from that session's settings, and says so.
+        await press(ESC, 'q', CTRL_O);
+        await shows(`Settings: session ${id}`);
+    });
+
+    it('adds no rows to Options: a 20-row terminal still shows the last line', async () => {
+        await open();
+        stdout.rows = 20;
+        stdout.emit('resize');
+        await tick();
+        const rows = () => stdout.lastFrame.split('\n').length;
+        const before = rows();
+        expect(before).toBeLessThanOrEqual(20);
+        await press('s', 'x'.repeat(300));
+        await shows('Save to file');
+        expect(rows()).toBeLessThanOrEqual(before);
     });
 });

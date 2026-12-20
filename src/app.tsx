@@ -1,3 +1,5 @@
+import { existsSync, statSync } from 'node:fs';
+import { basename } from 'node:path';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Box, useApp, useInput, Text as InkText } from 'ink';
 import { useTerminalSize } from './hooks/use-terminal-size.js';
@@ -6,9 +8,9 @@ import { Sidebar, type SidebarHandle } from './components/sidebar.js';
 import { StatusBar, getHintsText, pauseToggleRefusal } from './components/status-bar.js';
 import { Table, type TableHandle } from './components/table.js';
 import { useRefreshVersion } from './components/refresh-version.js';
-import { Options } from './components/options.js';
+import { Options, type OptionsSaving } from './components/options.js';
 import { SessionsScreen } from './components/sessions-screen.js';
-import { maxPagesMessage, runtimeOverrides } from './components/options-mode.js';
+import { maxPagesMessage, runtimeOverrides, type OptionsMode } from './components/options-mode.js';
 import { PageDetail } from './components/page-detail.js';
 import { ConsolePanel } from './components/console-panel.js';
 import { TabLine } from './components/tab-line.js';
@@ -42,7 +44,9 @@ import { hasFilters, isDefaultQuery, type PageQuery } from './storage/page-query
 import { ISSUE_BY_ID } from './analysis/issues/registry.js';
 import { CrawlEngine } from './crawler/engine.js';
 import type { CrawlStats, PageData, CrawlOptions, OnStatsUpdate, OnCrawlComplete, OnCrawlError } from './crawler/types.js';
-import { BUILT_IN_SETTINGS, type Settings } from './config/settings.js';
+import { resolveUserPath, saveConfigFile, savePersonalConfig } from './config/files.js';
+import { personalConfigPath } from './config/paths.js';
+import { BUILT_IN_SETTINGS, PERSONAL_SOURCE, sourceLabel, type Settings } from './config/settings.js';
 import type { Store } from './storage/store.js';
 import type { SessionRecord } from './storage/sessions.js';
 import { rebuildStats } from './storage/stats.js';
@@ -78,6 +82,8 @@ interface AppProps {
   list?: LoadedList;
   /** Settings for a new crawl, and where they came from. */
   settings?: Settings;
+  /** Where "save as my defaults" writes. */
+  personalPath?: string;
   debugLevel?: DebugLevel;
 }
 
@@ -126,6 +132,18 @@ function maxPagesNote(store: Store, id: number, kind: 'resume' | 'restart'): str
   return maxPagesMessage(id, session.options.maxPages);
 }
 
+const sessionSource = (id: number): string => `session ${id}`;
+
+/** Run a save; its error drops the leading path, which the person just typed or never chose. */
+function saving(path: string, save: () => void): void {
+  try {
+    save();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(message.startsWith(`${path}: `) ? message.slice(path.length + 2) : message, { cause: err });
+  }
+}
+
 /** Start-up state for a launch plan; an existing session is read once from the store. */
 function initialFromLaunch(store: Store, launch: LaunchPlan, settings: Settings, list?: LoadedList) {
   if (launch.kind === 'new' || launch.kind === 'list' || launch.kind === 'delete') {
@@ -135,6 +153,7 @@ function initialFromLaunch(store: Store, launch: LaunchPlan, settings: Settings,
       sessionId: undefined,
       targetUrl: initialUrl,
       options: settings.options,
+      source: settings.source,
       stats: INITIAL_STATS,
       pageCount: 0,
       pending: null as PendingStart | null,
@@ -151,12 +170,13 @@ function initialFromLaunch(store: Store, launch: LaunchPlan, settings: Settings,
     sessionId: session.id,
     targetUrl: session.startUrl,
     options: session.options,
+    source: sessionSource(session.id),
     stats: rebuildStats(store, session.id, countPending(store, session.id)),
     pageCount: store.pages.count(session.id),
   };
 }
 
-export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_IN_SETTINGS, debugLevel }) => {
+export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_IN_SETTINGS, personalPath = personalConfigPath(), debugLevel }) => {
   const { exit } = useApp();
   const terminal = useTerminalSize();
   const [initial] = useState(() => initialFromLaunch(store, launch, settings, list));
@@ -175,6 +195,8 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
   const [pageCount, setPageCount] = useState(initial.pageCount);
   const [dataVersion, setDataVersion] = useState(0);
   const [options, setOptions] = useState<CrawlOptions>(initial.options);
+  // What `options` started as, and where that came from: Options shows it, and whether it was edited since.
+  const [baseSettings, setBaseSettings] = useState<Pick<Settings, 'options' | 'source'>>({ options: initial.options, source: initial.source });
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [promptValue, setPromptValue] = useState('');
   const [promptOptionsOpen, setPromptOptionsOpen] = useState(false);
@@ -779,6 +801,31 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
     onMouseEvent: handleMouse,
   });
 
+  /** The next crawl from the prompt starts from this session's settings. */
+  const adoptSessionOptions = (session: SessionRecord) => {
+    setOptions(session.options);
+    setBaseSettings({ options: session.options, source: sessionSource(session.id) });
+  };
+
+  /** Saving from Options. Only before a crawl do the saved settings become the ones the next crawl starts from. */
+  const optionsSaving = (mode: OptionsMode): OptionsSaving => ({
+    label: (current) => sourceLabel(baseSettings, current),
+    saveDefaults: (current) => {
+      saving(personalPath, () => savePersonalConfig(personalPath, current));
+      setBaseSettings({ options: current, source: PERSONAL_SOURCE });
+    },
+    saveFile: (typed, current, replace) => {
+      const path = resolveUserPath(typed);
+      if (existsSync(path)) {
+        if (statSync(path).isDirectory()) throw new Error(`${path} is a folder`);
+        if (!replace) return 'exists';
+      }
+      saving(path, () => saveConfigFile(path, current));
+      if (mode === 'edit') setBaseSettings({ options: current, source: basename(path) });
+      return 'saved';
+    },
+  });
+
   /** Show a stored session read-only: no engine, no lock. */
   const openStored = (id: number) => {
     const session = store.sessions.get(id);
@@ -788,7 +835,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
     }
     setSessionId(session.id);
     setTargetUrl(session.startUrl);
-    setOptions(session.options);
+    adoptSessionOptions(session);
     setStats(rebuildStats(store, session.id, countPending(store, session.id)));
     setPageCount(store.pages.count(session.id));
     setDataVersion(v => v + 1);
@@ -801,7 +848,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
   const beginFromSessions = (kind: 'resume' | 'restart', id: number) => {
     const session = store.sessions.get(id);
     if (!session) return;
-    setOptions(session.options);
+    adoptSessionOptions(session);
     setPending({ kind, id, from: 'sessions', note: maxPagesNote(store, id, kind) });
     setSessionsOpen(false);
     setState('preparing');
@@ -836,7 +883,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
       const prepared = kind === 'resume' ? prepareResume(store, id, overrides) : prepareRestart(store, id, overrides, (warning) => console.warn(warning));
       setSessionId(prepared.id);
       setTargetUrl(prepared.startUrl);
-      setOptions(prepared.options);
+      adoptSessionOptions(prepared);
       setStats(rebuildStats(store, prepared.id, countPending(store, prepared.id)));
       setPageCount(store.pages.count(prepared.id));
       setDataVersion(v => v + 1);
@@ -900,6 +947,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
         isActive={true}
         mode="runtime-only"
         note={pending.note}
+        saving={optionsSaving('runtime-only')}
       />
     );
   }
@@ -926,6 +974,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
             setPromptOptionsOpen(false);
           }}
           isActive={promptOptionsOpen}
+          saving={optionsSaving('edit')}
         />
       );
     }
@@ -954,6 +1003,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
         onClose={() => setOptionsOpen(false)}
         isActive={optionsOpen}
         mode="read-only"
+        saving={optionsSaving('read-only')}
       />
     );
   }

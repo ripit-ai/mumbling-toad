@@ -4,7 +4,16 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
 import { UsageError } from '../sessions/launch.js';
 import { tmpDir } from '../storage/test-helpers.js';
-import { resolveSettings } from './settings.js';
+import { resolveSettings, sourceLabel } from './settings.js';
+
+describe('sourceLabel', () => {
+    it('says when the settings were edited, until the edit is undone', () => {
+        const settings = { options: DEFAULT_CRAWL_OPTIONS, source: 'your defaults' };
+        expect(sourceLabel(settings, { ...DEFAULT_CRAWL_OPTIONS })).toBe('your defaults');
+        expect(sourceLabel(settings, { ...DEFAULT_CRAWL_OPTIONS, include: ['/a/'] })).toBe('your defaults (edited)');
+        expect(sourceLabel(settings, { ...DEFAULT_CRAWL_OPTIONS, include: [] })).toBe('your defaults');
+    });
+});
 
 describe('resolveSettings', () => {
     let personalPath: string;

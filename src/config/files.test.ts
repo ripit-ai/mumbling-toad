@@ -4,9 +4,20 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
 import { UsageError } from '../sessions/launch.js';
 import { tmpDir } from '../storage/test-helpers.js';
-import { readConfigFile, saveConfigFile, savePersonalConfig } from './files.js';
+import { readConfigFile, resolveUserPath, saveConfigFile, savePersonalConfig } from './files.js';
 
 const EDITED = { ...DEFAULT_CRAWL_OPTIONS, maxPages: 50 };
+
+describe('resolveUserPath', () => {
+    it.each([
+        ['~/a.json', '/home/u/a.json'],
+        ['a.json', '/w/a.json'],
+        ['/x/a.json', '/x/a.json'],
+        [' a.json ', '/w/a.json'],
+    ])('%j → %s', (input, expected) => {
+        expect(resolveUserPath(input, '/home/u', '/w')).toBe(expected);
+    });
+});
 
 describe('settings files', () => {
     let dir: string;

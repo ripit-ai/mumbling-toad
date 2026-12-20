@@ -1,6 +1,7 @@
 /** Reading and writing settings files: config files a person names, and their personal settings. */
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import os from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
 import type { CrawlOptions } from '../crawler/types.js';
@@ -8,6 +9,12 @@ import { UsageError } from '../sessions/launch.js';
 import { parseConfig } from './parse.js';
 
 const fileError = (path: string, err: unknown): UsageError => new UsageError(`${path}: ${err instanceof Error ? err.message : String(err)}`);
+
+/** A path as typed in the interface, where no shell expands `~/`. */
+export function resolveUserPath(input: string, home: string = os.homedir(), cwd: string = process.cwd()): string {
+    const path = input.trim();
+    return path.startsWith('~/') ? join(home, path.slice(2)) : resolve(cwd, path);
+}
 
 /** The settings in a file; throws a UsageError naming the file when it can't be read or has a bad value. */
 export function readConfigFile(path: string): Partial<CrawlOptions> {

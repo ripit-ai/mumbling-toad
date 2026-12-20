@@ -351,7 +351,7 @@ async function runHeadlessCli(): Promise<number> {
 }
 
 process.stdout.write('\x1B[2J\x1B[3J\x1B[H');
-const app = render(<App store={store} launch={plan} list={loadedList} settings={settings} debugLevel={resolvedDebugLevel} />);
+const app = render(<App store={store} launch={plan} list={loadedList} settings={settings} personalPath={personalPath} debugLevel={resolvedDebugLevel} />);
 
 app.waitUntilExit().then(() => {
 	closeStore();
