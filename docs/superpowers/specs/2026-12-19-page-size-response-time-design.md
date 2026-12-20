@@ -62,3 +62,8 @@ configurable thresholds (F33); Core Web Vitals (F35).
 `ManualRedirectHttpClient` times each request and counts body bytes as they stream through, without buffering.
 It keeps the result in a `WeakMap` keyed by the `Response` it returns. crawlee passes that same object to the
 handler, which reads it through `fetchMetrics(response)`.
+
+Building the impit client takes tens of milliseconds, or up to a second on a busy machine, and happens on a
+session's first request. So that it doesn't count as a slow server, the client is built before the clock starts,
+by a send whose signal is already aborted: no request reaches the network. This applies only to impit itself, as
+another client might ignore the signal.

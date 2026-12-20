@@ -1,8 +1,12 @@
-import type { IncomingMessage } from 'node:http';
+import { createServer, type IncomingMessage } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { gzipSync } from 'node:zlib';
+import { ImpitHttpClient } from '@crawlee/impit-client';
 import { CheerioCrawler, Configuration, log, Session, SessionPool, type CheerioCrawlingContext } from 'crawlee';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { startFixtureSite, type FixtureRoute, type FixtureSite } from '../test-support/fixture-site.js';
 import {
+    fetchMetrics,
     isHtmlType,
     ManualRedirectHttpClient,
     MAX_ROBOTS_REDIRECTS,
@@ -316,5 +320,113 @@ describe('ManualRedirectHttpClient in a CheerioCrawler', () => {
         );
         expect(fetched.filter((p) => p === '/robots.txt' || p === '/r1')).toHaveLength(MAX_ROBOTS_REDIRECTS + 1);
         expect(fetched).toContain('/private');
+    });
+});
+
+describe('fetchMetrics', () => {
+    const sites: FixtureSite[] = [];
+    afterEach(async () => {
+        await Promise.all(sites.splice(0).map((s) => s.close()));
+    });
+    const site = async (routes: Record<string, FixtureRoute>) => {
+        const s = await startFixtureSite(routes);
+        sites.push(s);
+        return s;
+    };
+    const get = async (route: FixtureRoute) => {
+        const s = await site({ '/p': route });
+        return { s, res: await new ManualRedirectHttpClient().sendRequest(new Request(`${s.url}/p`)) };
+    };
+
+    it('counts uncompressed bytes of a gzipped, non-ASCII body', async () => {
+        const body = `<html><body>${'é'.repeat(50_000)}</body></html>`;
+        const { res } = await get({ headers: { 'content-encoding': 'gzip' }, body: gzipSync(body) });
+        expect(await res.text()).toBe(body);
+        expect(fetchMetrics(res)!.htmlBytes).toBe(Buffer.byteLength(body));
+    });
+
+    it('times the headers, then the end of the body', async () => {
+        const server = createServer((_req, res) => {
+            setTimeout(() => {
+                res.writeHead(200, { 'content-type': 'text/html' });
+                res.write('<p>');
+                setTimeout(() => res.end('x</p>'), 200);
+            }, 100);
+        });
+        await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+        try {
+            const { port } = server.address() as AddressInfo;
+            const res = await new ManualRedirectHttpClient().sendRequest(new Request(`http://127.0.0.1:${port}/`));
+            await res.text();
+            const m = fetchMetrics(res)!;
+            expect(m.ttfbMs).toBeGreaterThanOrEqual(90);
+            expect(m.totalMs - m.ttfbMs).toBeGreaterThanOrEqual(150);
+        } finally {
+            server.closeAllConnections();
+            server.close();
+        }
+    });
+
+    it.each<[string, FixtureRoute]>([
+        ['a redirect', { status: 301, headers: { location: '/x' } }],
+        ['a PDF', { headers: { 'content-type': 'application/pdf' }, body: '%PDF' }],
+    ])('has no size for %s', async (_name, route) => {
+        const m = fetchMetrics((await get(route)).res)!;
+        expect(m.htmlBytes).toBeNull();
+        expect(m.totalMs).toBe(m.ttfbMs);
+    });
+
+    it('handles an HTML response without a body', async () => {
+        const { res } = await get({ status: 204 });
+        expect(await res.text()).toBe('');
+        expect(res.status).toBe(204);
+        expect(fetchMetrics(res)!.htmlBytes).toBe(0);
+    });
+
+    it('measures a response without a content type', async () => {
+        const { res } = await get({ headers: { 'content-type': null }, body: '<p>x</p>' });
+        await res.text();
+        expect(fetchMetrics(res)!.htmlBytes).toBe(8);
+    });
+
+    it('cancelling the body stops the download', async () => {
+        // Aborting ends impit's download, as crawlee does when a body outlives the navigation timeout.
+        const s = await site({ '/p': { body: '<p>', neverEnd: true } });
+        const stop = new AbortController();
+        const res = await new ManualRedirectHttpClient().sendRequest(new Request(`${s.url}/p`), { signal: stop.signal });
+        await res.body!.cancel();
+        stop.abort();
+        await vi.waitFor(() => expect(s.requests[0]!.writableFinished).toBe(false), 4_000);
+    });
+
+    it('builds the client before the clock starts, once per session', async () => {
+        const calls: string[] = [];
+        class SlowStart extends ImpitHttpClient {
+            override async sendRequest(...args: Parameters<ImpitHttpClient['sendRequest']>) {
+                const warmUp = args[1]?.signal?.aborted === true;
+                calls.push(warmUp ? 'warm-up' : 'request');
+                if (warmUp) await new Promise((r) => setTimeout(r, 200));
+                return super.sendRequest(...args);
+            }
+        }
+        const s = await site({ '/p': html('p') });
+        const client = new ManualRedirectHttpClient(new SlowStart());
+        const session = new Session();
+        const started = performance.now();
+        const send = async () => {
+            const res = await client.sendRequest(new Request(`${s.url}/p`), { session });
+            return { m: fetchMetrics(res)!, elapsed: performance.now() - started, body: await res.text() };
+        };
+        const [first] = await Promise.all([send(), send()]);
+        await send();
+        expect(calls).toEqual(['warm-up', 'request', 'request', 'request']);
+        expect(s.requests).toHaveLength(3);
+        expect(first.m.ttfbMs).toBeLessThanOrEqual(first.elapsed - 200 + 5);
+    });
+
+    it('never sends the warm-up through another client', async () => {
+        const sendRequest = vi.fn(async () => new Response('<p>', { headers: { 'content-type': 'text/html' } }));
+        await new ManualRedirectHttpClient({ sendRequest }).sendRequest(new Request('https://e.test/'));
+        expect(sendRequest).toHaveBeenCalledTimes(1);
     });
 });
