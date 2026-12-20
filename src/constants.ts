@@ -1,10 +1,11 @@
+import packageJson from "../package.json" with { type: "json" };
 import type { CrawlOptions } from "./crawler/types.js";
 
 /** Application name */
 export const APP_NAME = "MumblingToad SEO Crawler";
 
-/** Application version */
-export const APP_VERSION = "1.0.0";
+/** Application version, from package.json (the build copies it in) */
+export const APP_VERSION: string = packageJson.version;
 
 /** Minimum terminal width required for the TUI (in columns) */
 export const MIN_TERMINAL_WIDTH = 100;

@@ -4,6 +4,8 @@ import { createInterface } from 'node:readline/promises';
 import { render } from 'ink';
 import meow from 'meow';
 import { App } from './app.js';
+import { installFromCommandLine, requireBrowser } from './browser/command.js';
+import { APP_VERSION } from './constants.js';
 import { parseDebugLevel, type DebugLevel } from './debug-logger.js';
 import { Store } from './storage/store.js';
 import { SessionLockedError } from './storage/sessions.js';
@@ -66,6 +68,8 @@ const cli = meow(`
 	                         priority or above: high, medium or low
 	  --debug, -d [level]    Enable debug logging to ./mumbling-toad-debug.log
 	                         Levels: debug, info, warning (default), error
+	  --install-browser      Download the browser JavaScript rendering needs, and exit
+	  --version              Show the version
 	  --help                 Show help
 
 	Examples
@@ -83,6 +87,7 @@ const cli = meow(`
 		},
 		db: { type: 'string' },
 		list: { type: 'string' },
+		installBrowser: { type: 'boolean' },
 		sessions: { type: 'boolean' },
 		// Ids are parsed as strings so a bare or non-numeric value is reported, not silently dropped.
 		resume: { type: 'string' },
@@ -101,6 +106,7 @@ const cli = meow(`
 		failOnNew: { type: 'string' },
 	},
 	importMeta: import.meta,
+	version: APP_VERSION,
 });
 
 function fail(message: string): never {
@@ -138,6 +144,7 @@ let plan: LaunchPlan;
 try {
 	plan = resolveLaunch(positional, {
 		list: listFlag,
+		installBrowser: cli.flags.installBrowser,
 		sessions: cli.flags.sessions,
 		resume: parseId(cli.flags.resume),
 		restart: parseId(cli.flags.restart),
@@ -148,6 +155,10 @@ try {
 } catch (err) {
 	if (err instanceof UsageError) fail(err.message);
 	throw err;
+}
+
+if (plan.kind === 'install-browser') {
+	process.exit(await installFromCommandLine(console.log, (line) => console.error(sanitizeForTerminal(line))));
 }
 
 if (plan.kind === 'new' && plan.url !== undefined) {
@@ -336,6 +347,9 @@ async function runHeadlessCli(): Promise<number> {
 	let credentials: Credentials | null;
 	try {
 		// Before anything is created, changed or (on a restart) deleted.
+		const rendered = plan.kind === 'new' ? newOptions.renderJs
+			: (plan.kind === 'resume' || plan.kind === 'restart') && store.sessions.get(plan.id)!.options.renderJs;
+		if (rendered) await requireBrowser();
 		credentials = await headlessCredentials(err);
 		if (plan.kind === 'new') {
 			if (loadedList) {

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   APP_NAME,
-  APP_VERSION,
   MIN_TERMINAL_WIDTH,
   COLUMN_DEFINITIONS,
 } from "./constants.js";
@@ -10,10 +9,6 @@ describe("constants", () => {
   describe("Application Metadata", () => {
     it("should have correct APP_NAME", () => {
       expect(APP_NAME).toBe("MumblingToad SEO Crawler");
-    });
-
-    it("should have correct APP_VERSION", () => {
-      expect(APP_VERSION).toBe("1.0.0");
     });
 
     it("should have correct MIN_TERMINAL_WIDTH", () => {

@@ -4,7 +4,11 @@ import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { installedBrowser, requireChromium } from './test-support/chromium.js';
+import { APP_VERSION, DEFAULT_CRAWL_OPTIONS } from './constants.js';
+import { createSession } from './sessions/lifecycle.js';
+import { Store } from './storage/store.js';
 import { tmpDir, tmpFile } from './storage/test-helpers.js';
+import { seedPages } from './test-support/pages.js';
 import { EXPORT_CHOICE_IDS } from './export/index.js';
 import { startFixtureSite, type FixtureSite } from './test-support/fixture-site.js';
 
@@ -46,6 +50,13 @@ describe('production build', () => {
         expect(run.stderr).not.toMatch(/ERR_MODULE_NOT_FOUND/);
         expect(run.status, run.stderr).toBe(0);
         expect(run.stdout).toMatch(/Usage/);
+    });
+
+    it('prints its version', () => {
+        const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string };
+        const run = runCli(['--version']);
+        expect([run.status, run.stdout]).toEqual([0, `${version}\n`]);
+        expect(APP_VERSION).toBe(version);
     });
 
     it('names a bad config file, without passing its control characters to the terminal', () => {
@@ -210,6 +221,46 @@ describe('spelling from the command line', () => {
         expect(status, output).toBe(0);
         expect(readFileSync(join(dir, readdirSync(dir)[0]!), 'utf8')).toContain('recieve,receive,1,1,en,');
     }, 60_000);
+});
+
+describe('the browser from the command line', () => {
+    const config = (options: object) => {
+        const path = tmpFile('render.json');
+        writeFileSync(path, JSON.stringify({ renderJs: true, readSitemaps: false, requestDelayMs: 0, ...options }));
+        return path;
+    };
+    const cli = (args: string[], browsers: string) =>
+        spawnSync(process.execPath, [join(outDir, 'cli.js'), ...args], { cwd: outDir, encoding: 'utf8', env: { ...env, PLAYWRIGHT_BROWSERS_PATH: browsers } });
+
+    it('--install-browser says so when there is nothing to do, and stands alone', () => {
+        const run = cli(['--install-browser'], installedBrowser().folder);
+        expect([run.status, run.stdout]).toEqual([0, 'The browser is already installed.\n']);
+        for (const [args, message] of [[['https://e.com'], "A URL can't be combined with --install-browser"], [['--sessions'], 'Use only one of --install-browser, --sessions']] as const) {
+            const refused = cli(['--install-browser', ...args], installedBrowser().folder);
+            expect([refused.status, refused.stderr.trim()]).toEqual([1, message]);
+        }
+    });
+
+    it('--headless without the browser stops before a session is created or cleared', () => {
+        const db = tmpFile();
+        const fresh = cli(['https://e.com', '--headless', '--db', db, '--config', config({})], tmpDir());
+        expect([fresh.status, fresh.stderr]).toEqual([1, expect.stringContaining('--install-browser')]);
+        const store = Store.open(db);
+        try {
+            expect(store.sessions.list()).toEqual([]);
+            const { id } = createSession(store, 'https://e.com/', { ...DEFAULT_CRAWL_OPTIONS, renderJs: true });
+            store.sessions.update(id, { status: 'stopped' });
+            seedPages(store, id, 2);
+            const restart = cli(['--headless', '--db', db, '--restart', String(id)], tmpDir());
+            expect([restart.status, restart.stderr]).toEqual([1, expect.stringContaining('--install-browser')]);
+            expect(store.pages.count(id)).toBe(2);
+            expect(store.sessions.get(id)?.ownerPid).toBeNull();
+            // Browsing and exporting need no browser.
+            expect(cli(['--headless', '--db', db, '--open', String(id)], tmpDir()).status).toBe(0);
+        } finally {
+            store.close();
+        }
+    });
 });
 
 describe('accessibility from the command line', () => {

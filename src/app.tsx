@@ -155,7 +155,7 @@ function saving(path: string, save: () => void): void {
 
 /** Start-up state for a launch plan; an existing session is read once from the store. */
 function initialFromLaunch(store: Store, launch: LaunchPlan, settings: Settings, list?: LoadedList) {
-  if (launch.kind === 'new' || launch.kind === 'list' || launch.kind === 'delete') {
+  if (!('id' in launch) || launch.kind === 'delete') {
     const initialUrl = launch.kind === 'new' ? (list?.urls[0] ?? launch.url) : undefined;
     return {
       state: (!initialUrl ? 'prompting' : settings.options.auth ? 'checking' : 'crawling') as AppState,
