@@ -91,4 +91,4 @@ A bundled browser, npm, Homebrew, winget, Docker, installers, single-file progra
 
 ## Licence
 
-MIT, copyright "The MumblingToad contributors". `package.json` says ISC today and changes with this work.
+MIT, copyright "ripit-ai". `package.json` says ISC today and changes with this work.

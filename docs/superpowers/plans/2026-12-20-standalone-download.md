@@ -14,7 +14,7 @@
 
 - Platforms: `macos-arm64`, `macos-x64`, `windows-x64`, `linux-x64`, `linux-arm64`. File names: `mumbling-toad-<version>-<platform>.tar.gz`, `.zip` on Windows.
 - Bundled Node: exactly `26.15.0`, from nodejs.org, checked against its `SHASUMS256.txt`, unmodified.
-- Licence: MIT. `LICENSE` reads `Copyright (c) 2026 The MumblingToad contributors`.
+- Licence: MIT. `LICENSE` reads `Copyright (c) 2026 ripit-ai`.
 - First release: `1.1.0`.
 - Browser install arguments: `install --only-shell --no-remove chromium`. Without `--no-remove`, Playwright deletes browsers it thinks no project uses.
 - Nothing is downloaded without the person asking for it. `--headless` never asks and never downloads.
