@@ -1,6 +1,7 @@
-/** `--config <file.json>`: crawl options for a headless run, checked before anything is written. */
+/** The settings file format: a flat JSON object of crawl options, every value checked. */
 import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
 import { validatePattern } from '../crawler/scope.js';
+import { MAX_SIDE, MIN_SIDE } from '../crawler/viewports.js';
 import type { CrawlOptions } from '../crawler/types.js';
 import { UsageError } from '../sessions/launch.js';
 import { duplicateNameError, MAX_RULES, parseExtractionRule, parseSearchRule } from '../crawler/custom-rules.js';
@@ -8,7 +9,7 @@ import { duplicateNameError, MAX_RULES, parseExtractionRule, parseSearchRule } f
 type Check = (key: string, value: unknown) => void;
 
 const fail = (message: string): never => {
-    throw new UsageError(`--config: ${message}`);
+    throw new UsageError(message);
 };
 
 const wholeNumber = (min: number, max?: number): Check => (key, value) => {
@@ -46,10 +47,10 @@ const viewport: Check = (key, value) => {
     const v = value as Record<string, unknown> | null;
     const presets = ['large-desktop', 'medium-desktop', 'small-desktop', 'large-mobile', 'small-mobile', 'custom'];
     const ok = typeof v === 'object' && v !== null && !Array.isArray(v) && typeof v['preset'] === 'string' && presets.includes(v['preset'])
-        && Number.isInteger(v['width']) && (v['width'] as number) >= 200 && (v['width'] as number) <= 10_000
-        && Number.isInteger(v['height']) && (v['height'] as number) >= 200 && (v['height'] as number) <= 10_000
+        && Number.isInteger(v['width']) && (v['width'] as number) >= MIN_SIDE && (v['width'] as number) <= MAX_SIDE
+        && Number.isInteger(v['height']) && (v['height'] as number) >= MIN_SIDE && (v['height'] as number) <= MAX_SIDE
         && Object.keys(v).every((k) => ['preset', 'width', 'height'].includes(k));
-    if (!ok) fail(`"${key}" must be { "preset": ${presets.join('|')}, "width": 200-10000, "height": 200-10000 }`);
+    if (!ok) fail(`"${key}" must be { "preset": ${presets.join('|')}, "width": ${MIN_SIDE}-${MAX_SIDE}, "height": ${MIN_SIDE}-${MAX_SIDE} }`);
 };
 
 const CHECKS: Record<keyof CrawlOptions, Check> = {
@@ -76,8 +77,21 @@ const CHECKS: Record<keyof CrawlOptions, Check> = {
     customExtraction: rules(parseExtractionRule),
 };
 
-/** The options a config file sets (a subset of CrawlOptions); throws a UsageError naming the first bad key. */
-export function parseConfig(json: string): Partial<CrawlOptions> {
+/**
+ * The options a settings file sets (a subset of CrawlOptions). Throws a UsageError that starts with `source`
+ * (the file, as the person knows it) and names the first bad key.
+ */
+export function parseConfig(json: string, source: string): Partial<CrawlOptions> {
+    try {
+        // Windows editors may start a file with a byte order mark, which JSON.parse refuses.
+        return parse(json.replace(/^\ufeff/, ''));
+    } catch (err) {
+        if (err instanceof UsageError) throw new UsageError(`${source}: ${err.message}`);
+        throw err;
+    }
+}
+
+function parse(json: string): Partial<CrawlOptions> {
     let parsed: unknown;
     try {
         parsed = JSON.parse(json);

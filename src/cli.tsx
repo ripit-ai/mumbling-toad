@@ -16,9 +16,8 @@ import {
 	sessionCounts,
 } from './sessions/lifecycle.js';
 import { formatSessionList } from './sessions/format.js';
-import { readFileSync } from 'node:fs';
 import type { CrawlOptions } from './crawler/types.js';
-import { parseConfig } from './headless/config.js';
+import { readConfigFile } from './config/files.js';
 import { resolveHeadless, type HeadlessSettings } from './headless/flags.js';
 import { runHeadless, type HeadlessJob } from './headless/run.js';
 import {
@@ -159,8 +158,7 @@ try {
 		throw new UsageError('Headless mode needs a URL, --list, --resume, --restart or --open');
 	}
 	if (cli.flags.config !== undefined) {
-		if (!existsSync(cli.flags.config)) throw new UsageError(`--config: file not found: ${cli.flags.config}`);
-		configOptions = parseConfig(readFileSync(cli.flags.config, 'utf8'));
+		configOptions = readConfigFile(cli.flags.config);
 	}
 } catch (err) {
 	if (err instanceof UsageError) fail(err.message);
