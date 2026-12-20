@@ -97,15 +97,10 @@ Dependencies matter more than individual scores. The link graph and an issues en
 | ~~F31~~ | ~~Page size and response time issues~~ (done) | ~~Response Times, page size columns~~ | 2 | S | — |
 | F33 | JSON configuration file (part 1 done: personal settings and config files; issue settings and export settings left) | JSON Config (v25) | 2 | S | — |
 | ~~F34~~ | ~~JavaScript rendering~~ (done) | ~~Rendering: JavaScript, JavaScript tab~~ | 3 | L | — |
-| F35 | Google Search Console, GA4, PageSpeed | API Access | 3 | L | F25 |
 | F36 | Accessibility checks | Accessibility tab (axe) | 3 | L | F34 |
 | F37 | Authentication, custom headers, cookies | Authentication, HTTP Header config | 3 | M | — |
-| F38 | Link position classification | Link Positions | 3 | M | F4 |
 | F39 | Site structure view | Visualisations, crawl tree | 3 | M | F4 |
 | F40 | Spelling and grammar | Spelling & Grammar | 3 | M | — |
-| F41 | AI features: embeddings, similarity, prompts | Embeddings, semantic similarity (v22), AI integrations | 3 | L | F22 |
-| F42 | MCP server | SEO Spider MCP (v24) | 3 | M | F20 |
-| F43 | Segments | Segments | 3 | M | F16 |
 
 ## 5. Tier 0: Foundations
 
@@ -510,16 +505,6 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Done:** fetch-then-render. The `CheerioCrawler` still fetches every URL (redirects, status codes, retries, robots.txt and scope unchanged); with *JavaScript rendering* on, each HTML response is then opened in headless Chromium through Playwright, with the fetched document served as the page so the server isn't hit twice, and the fields and links are extracted from the rendered DOM. Script and meta-refresh navigations are recorded as client-side redirects, not followed by the browser. The Options screen's Browser section sets rendering, asset blocking, the network-idle wait, window size and screenshots (viewport or full page, saved next to the database, opened from the page detail with `v`). A page that fails to render is a `render-error` row built from the raw HTML. Raw-versus-rendered comparison and JavaScript error reporting aren't built.
 
-### F35. Google Search Console, GA4 and PageSpeed Insights
-
-**Screaming Frog:** API integrations pull clicks, impressions and positions (Search Console), sessions (GA4), Core Web Vitals and Lighthouse scores (PageSpeed Insights), and URL Inspection results, as columns. They also find orphan pages that get traffic but have no internal links.
-
-**Why:** Connects technical issues to traffic, which helps prioritize them.
-
-**How it fits:** PageSpeed Insights is the easiest: it needs only an API key, but is rate limited, so run it as a post-crawl enrichment for selected pages. Search Console and GA4 need OAuth, which is awkward in a terminal (device code flow works). All are best as post-crawl enrichment stored with the crawl (F25).
-
-**Effort:** L.
-
 ### F36. Accessibility checks
 
 **Screaming Frog:** an Accessibility tab driven by the axe-core engine (WCAG 2.x checks).
@@ -537,16 +522,6 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 **Why:** Needed for staging sites, which is where pre-launch audits happen.
 
 **How it fits:** Basic auth and custom headers go in a pre-navigation hook. Cookies through Crawlee's session pool. Form login needs a browser or a scripted login request. Keep credentials out of exported files and logs.
-
-**Effort:** M.
-
-### F38. Link position classification
-
-**Screaming Frog:** classifies each link by position (navigation, header, sidebar, content, footer) using configurable rules over the link's DOM path.
-
-**Why:** "This page only gets links from the footer" is a useful internal-linking insight.
-
-**How it fits:** While extracting links (F4), walk up from the `a` element to find the nearest `nav`, `header`, `footer`, `aside` or `main`, with configurable selector overrides.
 
 **Effort:** M.
 
@@ -570,36 +545,6 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** M.
 
-### F41. AI features: embeddings, semantic similarity, prompts
-
-**Screaming Frog:** Version 22 added embeddings with semantic similarity analysis (similar pages above a configurable threshold, 0.95 by default) and a 2D content cluster diagram. It integrates with AI providers to run prompts against page content (for example, generating alt text or meta descriptions) and can find low-relevance content.
-
-**Why:** Helps find cannibalization, related pages for internal linking, and redirect targets in migrations.
-
-**How it fits:** Optional and provider-agnostic: send extracted main content to an embeddings API, store the vectors (F25), and compute cosine similarity in F5. Generated metadata suggestions are a natural export column. Costs money per page, so it should be opt-in with a page limit.
-
-**Effort:** L.
-
-### F42. MCP server
-
-**Screaming Frog:** Version 24 added an MCP server, so AI assistants can run crawls, query results and export data. Version 25 added JSON config and MCP debugging tools.
-
-**Why:** Lets users ask an assistant "what are the biggest issues on this site?" against real crawl data. MumblingToad is a Node app, so the official TypeScript MCP SDK fits naturally.
-
-**How it fits:** Build on headless mode (F20) and stored crawls (F25): tools such as `start_crawl`, `get_crawl_status`, `list_issues`, `get_pages(filter)`, `get_inlinks(url)`, `export`.
-
-**Effort:** M.
-
-### F43. Segments
-
-**Screaming Frog:** segments group URLs by rules (for example, URL contains `/blog/`, or a custom extraction value), and filters and reports can be broken down by segment.
-
-**Why:** Makes large-site audits readable ("40% of product pages are missing a description").
-
-**How it fits:** Segment rules in config. Store a segment field per page and add per-segment counts to the Issues view.
-
-**Effort:** M.
-
 ## 9. Not recommended
 
 | Feature | Reason |
@@ -611,6 +556,11 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 | Full Google rich result validation | A large, frequently changing rule set; link out to Google's Rich Results Test instead (see F27). |
 | RDFa extraction | Out of scope; F27 covers JSON-LD and Microdata. |
 | Pagination checks (`rel="next"`/`rel="prev"`, formerly F32) | Legacy; Google no longer uses these tags for indexing. |
+| Google Search Console, GA4 and PageSpeed Insights (formerly F35) | Dropped from the plan. |
+| Link position classification (formerly F38) | Dropped from the plan. |
+| AI features: embeddings, semantic similarity, prompts (formerly F41) | Dropped from the plan. |
+| MCP server (formerly F42) | Dropped from the plan. |
+| Segments (formerly F43) | Dropped from the plan. |
 
 ## 10. Suggested roadmap
 
@@ -627,10 +577,10 @@ _Result: a credible technical audit tool._
 ~~F19 list mode~~, ~~F20 headless CLI~~, ~~F18 sitemaps~~, ~~F24 custom extraction~~, ~~F28 social tags~~, ~~F29 uncrawlable links~~, ~~F30 auto throttle~~, ~~F22 duplicates~~, ~~F23 images~~.
 
 **Phase 4: Scale and history**
-~~F25 disk storage~~, ~~F21 saved crawls and comparison~~, ~~F26 hreflang~~, ~~F27 structured data~~, F42 MCP server.
+~~F25 disk storage~~, ~~F21 saved crawls and comparison~~, ~~F26 hreflang~~, ~~F27 structured data~~.
 
 **Phase 5: Heavy features, by demand**
-~~F34 JS rendering~~ (then F36 accessibility), F35 Google integrations, F37 authentication, F38–F41, F43.
+~~F34 JS rendering~~ (then F36 accessibility), F37 authentication, F39 site structure, F40 spelling and grammar.
 
 ## 11. Architecture changes these features need
 
