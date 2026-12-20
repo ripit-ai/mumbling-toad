@@ -20,7 +20,9 @@ import {
   NO_AUDIT_FIELDS,
   type OnStatsUpdate, type OnCrawlComplete, type OnCrawlError, type CrawlOptions, type CrawlStats, type NewPage,
   type RedirectType,
+  SpellingResult,
 } from './types.js';
+import type { CheerioAPI } from 'cheerio';
 import { runExtractors } from './extractors/index.js';
 import { compileRules, type CompiledRules } from './custom-rules.js';
 import { runCustomRules } from './custom-extract.js';
@@ -50,6 +52,8 @@ import {
 import { decideResponse, MAX_RETRY_AFTER_MS } from './handle-response.js';
 import { canonicalizeUrl, normalizeUrl, resolveHttpUrl } from '../utils.js';
 import { HEARTBEAT_INTERVAL_MS } from '../storage/sessions.js';
+import { SpellingChecker } from '../spelling/checker.js';
+import { defaultDictionaryFolder } from '../storage/paths.js';
 import { depthKey, rebuildStats } from '../storage/stats.js';
 import { screenshotFile } from '../storage/paths.js';
 import type { Store } from '../storage/store.js';
@@ -84,6 +88,8 @@ export interface EngineTuning {
   innerHttpClient?: IHttpClient;
   /** Test seam: launches the renderer when `renderJs` is on. Default `Renderer.launch`. */
   rendererFactory?: (opts: RendererOptions) => Promise<RendererLike>;
+  /** Where added spelling dictionaries are. Default `dictionaries` in the program's data folder. */
+  dictionaryFolder?: string;
 }
 
 const STATS_UI_INTERVAL_MS = 500;
@@ -206,6 +212,9 @@ export class CrawlEngine {
    * links; the scope's hosts are the listed hosts (for images); patterns, Max Depth and sitemaps don't apply.
    */
   private readonly listMode: boolean;
+
+  /** Set while the crawl checks spelling. */
+  private speller: SpellingChecker | null = null;
 
   constructor(
     private readonly store: Store,
@@ -349,6 +358,17 @@ export class CrawlEngine {
     return true;
   }
 
+  /** Null when spelling isn't checked. A failure turns the check off rather than losing every page to it. */
+  private checkSpelling($: CheerioAPI, title: string, description: string): SpellingResult | null {
+    try {
+      return this.speller?.check($, title, description) ?? null;
+    } catch (err) {
+      this.speller = null;
+      this.callbacks.onLogMessage?.('WARNING', `Spelling: the check failed and is off for the rest of this crawl: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+  }
+
   /** The client that sends the crawl's requests; undefined for the default one. */
   private baseClient(): IHttpClient | undefined {
     const { credentials } = this.callbacks;
@@ -369,6 +389,13 @@ export class CrawlEngine {
     for (const line of this.callbacks.credentials?.warnings ?? []) this.callbacks.onLogMessage?.('WARNING', line);
     if (this.options.accessibility && !this.options.renderJs) {
       this.callbacks.onLogMessage?.('WARNING', 'Accessibility checks with axe-core need JavaScript rendering: only the HTML checks run');
+    }
+    if (this.options.spelling) {
+      this.speller = new SpellingChecker({
+        dictionaryFolder: this.tuning.dictionaryFolder ?? defaultDictionaryFolder(),
+        ignore: this.options.spellingIgnore,
+        warn: (message) => this.callbacks.onLogMessage?.('WARNING', message),
+      });
     }
     const alreadyFetched = mode === 'resume' ? store.pages.countFetched(sessionId) : 0;
     const rm = new SqliteRequestManager(store, sessionId, {
@@ -850,6 +877,7 @@ export class CrawlEngine {
         if (rendered?.accessibilityError) {
           this.callbacks.onLogMessage?.('WARNING', `accessibility check failed for ${request.url} (HTML checks only): ${rendered.accessibilityError}`);
         }
+        if (decision.status < 300) fields.spelling = this.checkSpelling(page$, fields.title, fields.metaDescription);
         const extracted = extractLinks(ctx);
         const images = extractImages(ctx);
         // As every other redirect target: http(s) only, credentials dropped (null when unusable).

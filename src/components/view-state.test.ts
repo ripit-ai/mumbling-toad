@@ -87,6 +87,7 @@ describe('view state', () => {
             'Accessibility CSV',
             'Site structure (HTML)',
             'Link graph (GraphML)',
+            'Spelling CSV',
         ]);
     });
 

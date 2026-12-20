@@ -127,6 +127,12 @@ export interface CrawlOptions {
   /** Run axe-core's accessibility rules in rendered pages; needs renderJs (default: false) */
   accessibility: boolean;
 
+  /** Look for spelling mistakes in each page's text (default: false) */
+  spelling: boolean;
+
+  /** Words the spell check accepts, in any case; at most 1,000 entries */
+  spellingIgnore: string[];
+
   /** Browser viewport (default: medium desktop 1366x768) */
   viewport: Viewport;
 
@@ -255,6 +261,23 @@ export interface UncrawlableLinks {
   samples: string[];
 }
 
+/** A word no dictionary has, how often the page uses it, and a likely correction. */
+export interface SpellingWord {
+  word: string;
+  count: number;
+  suggestion: string | null;
+}
+
+export interface SpellingResult {
+  /** The language checked against (its primary code). */
+  language: string;
+  /** Different unknown words; `words` holds the first 50. */
+  total: number;
+  words: SpellingWord[];
+  /** Why the page was not checked: no dictionary for its language, or text in another language than it says. */
+  skipped?: 'no-dictionary' | 'other-language';
+}
+
 /** One accessibility rule the page breaks (axe-core's rule name): how many elements, and the first few as (cut) HTML. */
 export interface AccessibilityViolation {
   rule: string;
@@ -297,6 +320,8 @@ export interface AuditFields {
   hreflang: HreflangEntry[] | null;
   structured: StructuredData | null;
   accessibility: AccessibilityResult | null;
+  /** Null when spelling wasn't checked: the option was off, or the page didn't load. */
+  spelling: SpellingResult | null;
 }
 
 export const NO_AUDIT_FIELDS: AuditFields = {
@@ -326,6 +351,7 @@ export const NO_AUDIT_FIELDS: AuditFields = {
   hreflang: null,
   structured: null,
   accessibility: null,
+  spelling: null,
 };
 
 /** A persisted crawled page (SQLite-backed). */

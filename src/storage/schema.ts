@@ -265,6 +265,10 @@ ALTER TABLE pages ADD COLUMN html_bytes INTEGER;
     `
 ALTER TABLE pages ADD COLUMN accessibility_json TEXT;
 `,
+    // Version 14: possible spelling mistakes.
+    `
+ALTER TABLE pages ADD COLUMN spelling_json TEXT;
+`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

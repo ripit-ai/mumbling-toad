@@ -38,6 +38,7 @@ export const EXPORT_CHOICES: readonly { id: ExportChoice; label: string }[] = [
     { id: 'accessibility', label: 'Accessibility CSV' },
     { id: 'structure', label: 'Site structure (HTML)' },
     { id: 'graphml', label: 'Link graph (GraphML)' },
+    { id: 'spelling', label: 'Spelling CSV' },
 ];
 
 /** The flash after `e` in Pages: the row count is named when the query filters or sorts. */

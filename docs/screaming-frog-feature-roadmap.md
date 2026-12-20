@@ -100,7 +100,7 @@ Dependencies matter more than individual scores. The link graph and an issues en
 | ~~F36~~ | ~~Accessibility checks~~ (done, except frames and manual review results) | ~~Accessibility tab (axe)~~ | 3 | L | F34 |
 | ~~F37~~ | ~~Authentication, custom headers, cookies~~ (done, except form login, digest and proxies) | ~~Authentication, HTTP Header config~~ | 3 | M | — |
 | ~~F39~~ | ~~Site structure view~~ (done) | ~~Visualisations, crawl tree~~ | 3 | M | F4 |
-| F40 | Spelling and grammar | Spelling & Grammar | 3 | M | — |
+| ~~F40~~ | ~~Spelling and grammar~~ (done, except grammar) | ~~Spelling & Grammar~~ | 3 | M | — |
 
 ## 5. Tier 0: Foundations
 
@@ -537,13 +537,15 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** M.
 
-### F40. Spelling and grammar
+### ~~F40. Spelling and grammar~~ (done, except grammar)
 
 **Screaming Frog:** checks page text for spelling and grammar errors in many languages.
 
 **Why:** Useful for content teams, but noisy (brand names, jargon).
 
 **How it fits:** Spelling with a Hunspell dictionary package and a site-specific ignore list. Grammar would need LanguageTool or similar.
+
+**Done:** the `spelling` option checks each page with `nspell` and the American and British Hunspell dictionaries, with an ignore list and a CSV of words across the site. Grammar is left out: it needs a LanguageTool server, or sending the site's text to a public one. See `src/spelling/`.
 
 **Effort:** M.
 
@@ -582,7 +584,7 @@ _Result: a credible technical audit tool._
 ~~F25 disk storage~~, ~~F21 saved crawls and comparison~~, ~~F26 hreflang~~, ~~F27 structured data~~.
 
 **Phase 5: Heavy features, by demand**
-~~F34 JS rendering~~, ~~F36 accessibility~~, ~~F37 authentication~~, ~~F39 site structure~~, F40 spelling and grammar.
+~~F34 JS rendering~~, ~~F36 accessibility~~, ~~F37 authentication~~, ~~F39 site structure~~, ~~F40 spelling~~ (no grammar).
 
 ## 11. Architecture changes these features need
 

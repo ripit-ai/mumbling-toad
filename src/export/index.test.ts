@@ -312,6 +312,29 @@ describe('accessibility export', () => {
   });
 });
 
+describe('spelling export', () => {
+  it('writes a row per word across the pages, the most widespread first', () => {
+    const store = Store.open(':memory:');
+    const sid = makeSession(store, 'https://e.com/');
+    const page = (path: string, words: [string, number, string | null][], language = 'en') =>
+      store.pages.upsert(sid, makeNewPage(`https://e.com${path}`, { spelling: { language, total: words.length, words: words.map(([word, count, suggestion]) => ({ word, count, suggestion })) } }));
+    page('/a', [['teh', 2, 'the'], ['acmee', 1, null]]);
+    page('/b', [['acmee', 3, null], ['constructorr', 1, 'constructor']]);
+    page('/c', [['teh', 1, 'tee']], 'fr');
+    store.pages.upsert(sid, makeNewPage('https://e.com/unchecked'));
+    const [path] = exportChoice(store, sid, 'spelling', 'e.com', tmpDir());
+    expect(path).toMatch(/-spelling\.csv$/);
+    expect(readFileSync(path!, 'utf8').trim().split('\n')).toEqual([
+      'word,suggestion,pages,occurrences,language,example_url',
+      'acmee,,2,4,en,https://e.com/a',
+      'constructorr,constructor,1,1,en,https://e.com/b',
+      'teh,the,1,2,en,https://e.com/a',
+      'teh,tee,1,1,fr,https://e.com/c',
+    ]);
+    store.close();
+  });
+});
+
 describe('compare export', () => {
   it('writes every change row, then every issue row', () => {
     const store = Store.open(':memory:');

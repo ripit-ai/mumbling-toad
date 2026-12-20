@@ -28,6 +28,8 @@ describe('parseConfig', () => {
         ['{"autoThrottle": 1}', /"autoThrottle" must be true or false/],
         ['{"crawlScope": "everything"}', /"crawlScope" must be one of subdomain, domain/],
         ['{"include": "/blog/"}', /"include" must be a list of strings/],
+        ['{"spellingIgnore": "acme"}', /"spellingIgnore" must be a list of strings/],
+        ['{"spellingIgnore": ["acme", "42"]}', /"spellingIgnore" entry 2: .*letter/],
         ['{"exclude": ["("]}', /"exclude" pattern "\(":/],
         ['{"viewport": {"preset": "custom", "width": 0, "height": 600}}', /"viewport"/],
         ['{"userAgent": ""}', /"userAgent" must be a non-empty string/],

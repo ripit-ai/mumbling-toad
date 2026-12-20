@@ -31,6 +31,7 @@ Built with [Crawlee](https://crawlee.dev) (`CheerioCrawler`) for crawling and [I
 - [Crawl scope](#crawl-scope)
 - [JavaScript rendering](#javascript-rendering)
 - [Accessibility](#accessibility)
+- [Spelling](#spelling)
 - [How the crawler behaves](#how-the-crawler-behaves)
 - [Debug logging](#debug-logging)
 - [Development](#development)
@@ -201,7 +202,7 @@ Sessions in use by another process show `(in use by <pid>)` and can't be resumed
 | ↑ / ↓, PgUp / PgDn | Scroll the Fields section, or move through an Inlinks or Outlinks list (as many rows per page as the terminal height allows) |
 | Enter | On an Inlinks or Outlinks row, open that page's detail (or show "Not crawled") |
 | `v` | Open the page's screenshot in the system image viewer (only when it has one; shows "Opened screenshot", or a message with the path when there is no viewer) |
-| Tab / Shift+Tab | Options: switch between the Crawl, Scope, Requests and Browser sections |
+| Tab / Shift+Tab | Options: switch between the sections (Crawl, Scope, Requests, Browser, Content, Custom) |
 | ↑ / ↓ | Options: move between the section's fields |
 | Enter | Options: toggle an on/off option, start editing a value, or save the edit |
 | ← / → | Options: change the value. Cycles the User-Agent presets, Crawl scope, Screenshots and Window size; toggles on/off options |
@@ -305,9 +306,9 @@ mumbling-toad https://example.com --headless --compare-with previous --fail-on-n
 
 - **What it runs**: a new crawl (a URL or `--list`), `--resume <id>`, `--restart <id>`, or, with `--open <id>`, only the exports and summary of a stored session.
 - **Output**: a progress line on stderr every 5 seconds (`pages 812 · queued 4,120 · errors 3 · 14/s`), plus the crawl's warnings and errors. At the end, a summary on stdout: the session and its page count, pages by status class, and issues of type *issue* by priority (counted per page), then one `Exported <path>` line per file.
-- **`--config <file.json>`**: crawl options as a JSON object with any of the Options screen's settings, by their names in the code (`maxPages`, `maxDepth`, `maxConcurrency`, `requestDelayMs`, `autoThrottle`, `respectRobotsTxt`, `respectMetaRobots`, `readSitemaps`, `crawlSitemapUrls`, `renderJs`, `blockAssets`, `renderWaitMs`, `screenshots`, `viewport`, `accessibility`, `userAgent`, `robotsUserAgent`, `include`, `exclude`, `crawlScope`, `customSearch`, `customExtraction`). The sides of `viewport` must be 200–4000 px. Unknown keys and bad values are refused before anything is written. Options can save such a file (see [Settings files](#settings-files)). On `--resume` and `--restart` only `maxPages`, `maxConcurrency` and `requestDelayMs` apply, as in the interface.
+- **`--config <file.json>`**: crawl options as a JSON object with any of the Options screen's settings, by their names in the code (`maxPages`, `maxDepth`, `maxConcurrency`, `requestDelayMs`, `autoThrottle`, `respectRobotsTxt`, `respectMetaRobots`, `readSitemaps`, `crawlSitemapUrls`, `renderJs`, `blockAssets`, `renderWaitMs`, `screenshots`, `viewport`, `accessibility`, `spelling`, `spellingIgnore`, `userAgent`, `robotsUserAgent`, `include`, `exclude`, `crawlScope`, `customSearch`, `customExtraction`). The sides of `viewport` must be 200–4000 px. Unknown keys and bad values are refused before anything is written. Options can save such a file (see [Settings files](#settings-files)). On `--resume` and `--restart` only `maxPages`, `maxConcurrency` and `requestDelayMs` apply, as in the interface.
 - **`--max-pages <n>`**: Max Pages for this run, over the config file.
-- **`--export <list>`**: comma-separated, from `pages` (CSV and JSON), `issues`, `images`, `sitemaps`, `xml-sitemap`, `broken-links`, `redirects`, `issues-summary`, `custom`, `accessibility`, `structure`, `graphml`, `compare` (needs `--compare-with`). Written after the analysis, to `--output-dir` (default: the current directory, which must exist). The files are the ones the `E` menu writes.
+- **`--export <list>`**: comma-separated, from `pages` (CSV and JSON), `issues`, `images`, `sitemaps`, `xml-sitemap`, `broken-links`, `redirects`, `issues-summary`, `custom`, `accessibility`, `structure`, `graphml`, `spelling`, `compare` (needs `--compare-with`). Written after the analysis, to `--output-dir` (default: the current directory, which must exist). The files are the ones the `E` menu writes.
 - **`--fail-on high|medium|low`**: exit 2 when a page has an issue of type *issue* at that priority or above.
 - **`--compare-with <id>|previous`**: after the summary, [compare](#comparing-crawls) the session with session `<id>`, or with `previous`, the latest earlier session of the same start URL (or list) that isn't running. Prints `Compared with session 12: 34 added · 5 removed · 120 changed · 40 new issues · 12 fixed`. With `previous` and no earlier session it says so on stderr and carries on. `--export compare` writes the comparison as `-compare.csv`.
 - **`--fail-on-new high|medium|low`** (with `--compare-with`): exit 2 when the comparison has new issues of type *issue* at that priority or above. With `--fail-on` too, either one is enough.
@@ -415,7 +416,7 @@ Page issues (a title that is too long, a missing canonical, a URL with uppercase
 | URLs | 9 | uppercase, underscores, parameters, spaces, too long |
 | Security | 11 | HTTP URLs, mixed content, forms on HTTP, missing security headers |
 | Architecture | 3 | crawl depth, orphan pages, single inlink |
-| Content | 5 | exact and near duplicate content (90% similar or more), low content (under 200 words), lorem ipsum placeholder text, soft 404 (a 200 page titled or headed "not found") |
+| Content | 6 | exact and near duplicate content (90% similar or more), low content (under 200 words), lorem ipsum placeholder text, soft 404 (a 200 page titled or headed "not found"); possible [spelling](#spelling) mistakes, when checked |
 | Social | 7 | Open Graph title, description, image or URL missing, `og:url` not the canonical, X (Twitter) card missing or of an unknown type (indexable pages only; the page detail lists the tags under **Social**) |
 | Hreflang | 8 | alternates that redirect, error or are noindex or canonicalised, missing return links (each judged only when the alternate was crawled; not in list mode), invalid codes (not ISO 639-1 / 3166-1 or `x-default`), missing self-reference, missing `x-default`, one code with several URLs (from `<link rel="alternate" hreflang>` and the `Link` header; internal alternates are crawled, and the page detail's Outlinks lists them as `hreflang`) |
 | Structured data | 3 | JSON-LD that doesn't parse, JSON-LD without `@type`, no structured data on an indexable page (the page detail lists the JSON-LD `@type` and Microdata types, and the pages CSV has them as `schemaTypes`; validating them against Schema.org or Google's rich results is left to Google's Rich Results Test) |
@@ -445,7 +446,7 @@ example-com-20261215-093012-issues.md
 ```
 
 - `e` exports the current view. In Pages that is the rows matching the search, quick filters, drill-down and sort, as `.csv` and `.json`; the status bar names the file and the row count. In Issues it is `-issues.csv`, in Images `-images.csv`.
-- `E` opens a menu of whole-session exports, ignoring the filters: **Full pages CSV + JSON** (`.csv`, `.json`), **All issues CSV** (`-issues.csv`), **Images CSV** (`-images.csv`, one row per image URL: `url`, `status`, `content_type`, `size_bytes`, `redirect_url`, `pages`, `no_alt`, `alt`), **Sitemaps CSV** (`-sitemaps.csv`, one row per sitemap read: `url`, `status`, `fetch_status`, `urls`, `size_bytes`, `index`, `parent`, `over_limit`, `error`), **XML sitemap (indexable pages)** (`-sitemap.xml`, the indexable 200 HTML pages; past 50,000 URLs, `-sitemap-1.xml`, `-sitemap-2.xml`, ... and a `-sitemap-index.xml` that places them at the site's root), **Broken links CSV** (`-broken-links.csv`, internal links to 4xx/5xx pages with their source pages), **Redirect chains CSV** (`-redirects.csv`, from the last analysis), **Issues summary (Markdown)** (`-issues.md`, counts by category), **Custom search and extraction CSV** (`-custom.csv`, one row per page with custom values: `url`, then one column per rule), **Accessibility CSV** (`-accessibility.csv`, one row per page and [accessibility](#accessibility) rule it breaks: `url`, `rule`, `impact`, `wcag`, `problem`, `elements`, `sample`, `engine`, `help`), **Site structure (HTML)** (`-structure.html`) and **Link graph (GraphML)** (`-links.graphml`), both described in [Site structure](#site-structure).
+- `E` opens a menu of whole-session exports, ignoring the filters: **Full pages CSV + JSON** (`.csv`, `.json`), **All issues CSV** (`-issues.csv`), **Images CSV** (`-images.csv`, one row per image URL: `url`, `status`, `content_type`, `size_bytes`, `redirect_url`, `pages`, `no_alt`, `alt`), **Sitemaps CSV** (`-sitemaps.csv`, one row per sitemap read: `url`, `status`, `fetch_status`, `urls`, `size_bytes`, `index`, `parent`, `over_limit`, `error`), **XML sitemap (indexable pages)** (`-sitemap.xml`, the indexable 200 HTML pages; past 50,000 URLs, `-sitemap-1.xml`, `-sitemap-2.xml`, ... and a `-sitemap-index.xml` that places them at the site's root), **Broken links CSV** (`-broken-links.csv`, internal links to 4xx/5xx pages with their source pages), **Redirect chains CSV** (`-redirects.csv`, from the last analysis), **Issues summary (Markdown)** (`-issues.md`, counts by category), **Custom search and extraction CSV** (`-custom.csv`, one row per page with custom values: `url`, then one column per rule), **Accessibility CSV** (`-accessibility.csv`, one row per page and [accessibility](#accessibility) rule it breaks: `url`, `rule`, `impact`, `wcag`, `problem`, `elements`, `sample`, `engine`, `help`), **Site structure (HTML)** (`-structure.html`) and **Link graph (GraphML)** (`-links.graphml`), both described in [Site structure](#site-structure), and **Spelling CSV** (`-spelling.csv`, see [Spelling](#spelling)).
 
 - **CSV**: one row per page with `url`, `finalUrl`, `statusCode`, `title`, `isIndexable`, `indexabilityReasons` (joined with `; `), `metaDescription`, `h1`, `wordCount`, `responseTimeMs`, `contentType`, `canonical`, `fetchStatus`, `crawlDepth`, `redirectUrl`, `redirectType`, `outlinksCount`, `inlinksCount`, `uniqueInlinksCount`, `screenshot` (the absolute path of the page's [screenshot](#screenshots), empty when it has none), and the audit columns `h1Second`, `h2`, `titleCount`, `metaDescriptionCount`, `h1Count`, `h2Count`, `linkScore`, `inSitemap` (the number of sitemaps that list the page), `schemaTypes` (the page's structured data types, joined with `, `), `ttfbMs`, `htmlBytes` and `issues` (the page's issue ids joined with `;`). The inlink columns and `linkScore` are empty until the [analysis](#analysis) has run. Cells that start with `=`, `+`, `-` or `@` are escaped so spreadsheets don't run them as formulas.
 - **JSON**: `{ session, stats, pages }`, where `session` is the session's `id`, `startUrl`, `options`, `startedAt` and `endedAt`, `stats` is the same data the sidebar shows, and `pages` has every collected field. Each page carries `screenshotPath` (relative to the database's folder) and `screenshot` (absolute), both null without a screenshot.
@@ -456,7 +457,7 @@ You can export mid-crawl (the files contain the pages crawled so far) and from a
 
 Open with Ctrl+O (URL prompt) to set them for a new crawl. `o` on the main screen shows them read-only: closing it never touches the crawl. When resuming or restarting a stored session only Concurrency Limit, Request Delay and Max Pages can be changed.
 
-The screen has four sections in a left sidebar: **Crawl**, **Scope**, **Requests** and **Browser**. Tab and Shift+Tab switch sections, ↑/↓ move between a section's fields, Enter edits or toggles, and ←/→ change values. The Browser fields are greyed out until JavaScript rendering is on, and once a crawl starts every field is locked except Concurrency Limit, Request Delay and Max Pages, which stay editable on resume and restart.
+The screen has six sections in a left sidebar: **Crawl**, **Scope**, **Requests**, **Browser**, **Content** and **Custom**. Tab and Shift+Tab switch sections, ↑/↓ move between a section's fields, Enter edits or toggles, and ←/→ change values. The Browser fields are greyed out until JavaScript rendering is on, and once a crawl starts every field is locked except Concurrency Limit, Request Delay and Max Pages, which stay editable on resume and restart.
 
 | Option | Default | Status |
 | --- | --- | --- |
@@ -475,6 +476,8 @@ The screen has four sections in a left sidebar: **Crawl**, **Scope**, **Requests
 | Screenshots | Off | Applied (Browser). Off, Viewport or Full page. |
 | Window size | Medium desktop 1366×768 | Applied (Browser). ←/→ step through the presets; on Custom, Enter edits `WIDTHxHEIGHT` (200–4000 px each side). |
 | Accessibility (axe-core) | off | Applied (Browser). Run axe-core in every rendered page (see [Accessibility](#accessibility)). |
+| Check spelling | off | Applied (Content). Look for spelling mistakes in each page's text (see [Spelling](#spelling)). |
+| Ignored words | none | Applied (Content). Names and jargon the spelling check accepts, in any case; at most 1,000. |
 | User-Agent | `MumblingToad SEO Crawler/1.0` | Applied to every request, robots.txt included. ←/→ cycles presets (MumblingToad, Googlebot Smartphone/Desktop, Bingbot, Chrome Desktop). |
 | robots.txt User-Agent | `MumblingToad` | Applied. The token matched against robots.txt groups; each preset sets its own. |
 | Include patterns (regex) | none | Applied. When any are set, only URLs matching one are crawled. |
@@ -598,6 +601,18 @@ axe-core and the HTML checks can disagree about the same page, so a comparison l
 
 Automated checks find only part of all accessibility problems, so a page without any isn't proven accessible. Content inside iframes, AAA rules, menus or dialogs that need a click, and what axe-core marks for manual review are not reported.
 
+## Spelling
+
+Turn on **Check spelling** (Options → **Content**, or `"spelling": true` in `--config`) to look for spelling mistakes in each page's title, meta description and text. It is made to raise few false alarms, so it doesn't find every mistake.
+
+- **Where to see them:** the issue **Possible spelling mistakes** (a low-priority warning, so it never fails `--fail-on`), the page detail (`recieve → receive (2×)`), and the **Spelling CSV** (`E` menu or `--export spelling`), which lists each word once: `word`, `suggestion`, `pages`, `occurrences`, `language`, `example_url`. Up to 50 words are kept per page.
+- **Names and jargon:** the words at the top of the CSV are on the most pages, so they are mostly names. Add them to **Ignored words**, where a whole column can be pasted (or `spellingIgnore`, a list of strings) and crawl again. A [settings file](#settings-files) keeps the list for the next crawls.
+- **Not checked:** navigation, footers, code, addresses, select lists, text marked `translate="no"`, words in capitals or mixed case, words with digits, web addresses and file names. Capitalised words are taken for names, except where one starts a sentence and a lowercase word follows.
+- **Language:** read from `<html lang>`. `en-US` is checked against American spelling; `en`, `en-CA` and pages without a language accept American and British; other English is checked against British, with `-ize` as well as `-ise`. A page whose text doesn't seem to be in its language reports nothing, and its detail says so.
+- **Other languages** need a Hunspell dictionary, as LibreOffice uses: put its two files, for example `de.aff` and `de.dic` (or `de_AT.aff` and `de_AT.dic`), in the folder `dictionaries` next to the default [database](#sessions-and-databases) (Linux: `~/.local/share/mumbling-toad/dictionaries/`), whatever `--db` says. Without them those pages aren't checked, and the log says so once per language. Support depends on the dictionary: compound words, as in German, are often reported, French takes about 600 MB of memory, and the common Italian and Portuguese dictionaries are too large: the crawl stands still for several seconds trying, then goes on without them.
+
+Grammar isn't checked.
+
 ## How the crawler behaves
 
 - **Scope**: links are followed only on hosts inside the [crawl scope](#crawl-scope) (the start host and its www twin by default, or the whole registered domain) and only when they pass the include/exclude patterns. Hosts outside the scope are never contacted for pages. With [JavaScript rendering](#javascript-rendering) on, the browser's own asset requests (scripts, styles, API calls, images) may go to any host; scope governs only the pages the crawl queues and fetches.
@@ -659,6 +674,7 @@ src/
 ├── components/           Ink components: table, sidebar, status bar, prompt,
 │                         options, page detail, console panel
 ├── export/               CSV, JSON, issue, broken link, redirect, Markdown, structure and link graph writers
+├── spelling/             Spelling check: dictionaries, which text and words to check
 ├── sessions/             Session lifecycle (create, resume, restart), launch plan, list formatting
 ├── storage/              SQLite store: schema, sessions, pages, images, queue, write buffer
 ├── hooks/                Mouse events, terminal size (re-renders on resize), the UI's own clock

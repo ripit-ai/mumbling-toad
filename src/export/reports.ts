@@ -4,7 +4,7 @@ import type { RedirectChain } from '../analysis/redirect-chains.js';
 import { CATEGORY_LABELS, compareIssues, ISSUE_BY_ID } from '../analysis/issues/registry.js';
 import type { IssueCategory, IssueDef } from '../analysis/issues/types.js';
 import { AXE_RULES } from '../analysis/issues/axe-rules.js';
-import type { AccessibilityResult } from '../crawler/types.js';
+import type { AccessibilityResult, SpellingResult } from '../crawler/types.js';
 import type { ImageRow } from '../storage/images.js';
 import type { CustomRow } from '../storage/custom.js';
 import type { CompareRow } from '../storage/compare.js';
@@ -58,6 +58,25 @@ export function writeImagesCsv(rows: Iterable<ImageRow>, path: string): void {
 /** One row per page with custom values: its URL, then each rule's raw value (a search's match count). */
 export function writeCustomCsv(rows: Iterable<CustomRow>, names: readonly string[], path: string): void {
   writeCsv(rows, path, ['url', ...names], (r) => [r.url, ...names.map((n) => r.values[n] ?? '')]);
+}
+
+/** One row per word and language, with the suggestion of its first page; the most widespread words first. */
+export function writeSpellingCsv(pages: Iterable<{ url: string; result: SpellingResult }>, path: string): void {
+  const words = new Map<string, SpellingResult['words'][number] & { pages: number; language: string; url: string }>();
+  for (const { url, result } of pages) {
+    for (const { word, count, suggestion } of result.words) {
+      const key = `${result.language} ${word}`;
+      const seen = words.get(key);
+      if (seen) {
+        seen.pages++;
+        seen.count += count;
+      } else words.set(key, { word, count, suggestion, pages: 1, language: result.language, url });
+    }
+  }
+  const rows = [...words.values()].sort((a, b) => b.pages - a.pages || (a.word < b.word ? -1 : a.word > b.word ? 1 : 0));
+  writeCsv(rows, path, ['word', 'suggestion', 'pages', 'occurrences', 'language', 'example_url'], (r) => [
+    r.word, r.suggestion ?? '', r.pages, r.count, r.language, r.url,
+  ]);
 }
 
 /** One row per page and accessibility rule it breaks. A rule this version doesn't know keeps its name only. */

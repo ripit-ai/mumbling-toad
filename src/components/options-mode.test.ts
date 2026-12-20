@@ -79,6 +79,11 @@ describe('options sections', () => {
     expect(editableFields('runtime-only')).not.toContain('customSearch');
   });
 
+  it('puts spelling in a Content section, editable only before a crawl', () => {
+    expect(OPTIONS_SECTIONS.find((s) => s.id === 'content')!.fields).toEqual(['spelling', 'spellingIgnore']);
+    expect(editableFields('runtime-only')).not.toContain('spelling');
+  });
+
   it('cover every field exactly once', () => {
     const all = OPTIONS_SECTIONS.flatMap((s) => s.fields);
     expect(new Set(all).size).toBe(all.length);
@@ -98,7 +103,8 @@ describe('options sections', () => {
   });
 
   it('nextSection wraps in both directions', () => {
-    expect(nextSection('browser', 1)).toBe('custom');
+    expect(nextSection('browser', 1)).toBe('content');
+    expect(nextSection('content', 1)).toBe('custom');
     expect(nextSection('custom', 1)).toBe('crawl');
     expect(nextSection('crawl', -1)).toBe('custom');
     expect(nextSection('crawl', 1)).toBe('scope');

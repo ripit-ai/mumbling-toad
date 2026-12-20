@@ -31,6 +31,8 @@ export const ALL_FIELDS: FieldKey[] = [
   'screenshots',
   'viewport',
   'accessibility',
+  'spelling',
+  'spellingIgnore',
   'userAgent',
   'robotsUserAgent',
   'crawlScope',
@@ -80,13 +82,14 @@ export function maxPagesMessage(id: number, maxPages: number): string {
   return `Session ${id} has reached its max pages (${displayOptionValue(maxPages)}). Raise Max Pages to continue, or leave it to open read-only.`;
 }
 
-export type OptionsSection = 'crawl' | 'scope' | 'requests' | 'browser' | 'custom';
+export type OptionsSection = 'crawl' | 'scope' | 'requests' | 'browser' | 'content' | 'custom';
 
 export const OPTIONS_SECTIONS: readonly { id: OptionsSection; label: string; fields: FieldKey[] }[] = [
   { id: 'crawl', label: 'Crawl', fields: ['maxConcurrency', 'requestDelayMs', 'autoThrottle', 'maxPages', 'maxDepth'] },
   { id: 'scope', label: 'Scope', fields: ['crawlScope', 'include', 'exclude', 'readSitemaps', 'crawlSitemapUrls'] },
   { id: 'requests', label: 'Requests', fields: ['userAgent', 'respectRobotsTxt', 'respectMetaRobots', 'robotsUserAgent'] },
   { id: 'browser', label: 'Browser', fields: ['renderJs', 'blockAssets', 'renderWaitMs', 'screenshots', 'viewport', 'accessibility'] },
+  { id: 'content', label: 'Content', fields: ['spelling', 'spellingIgnore'] },
   { id: 'custom', label: 'Custom', fields: ['customSearch', 'customExtraction'] },
 ];
 

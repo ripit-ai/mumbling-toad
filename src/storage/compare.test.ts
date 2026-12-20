@@ -185,6 +185,21 @@ describe('compare', () => {
         for (const kind of ['new-issues', 'fixed-issues'] as const) expect(store.compare.count(cur, base, kind)).toBe(store.compare.rows(cur, base, kind, 0, 50).length);
     });
 
+    it('compares spelling only when both crawls checked it', () => {
+        const found = { spelling: { language: 'en', total: 1, words: [{ word: 'teh', count: 1, suggestion: 'the' }] } };
+        const has = (kind: 'new-issues' | 'fixed-issues') => store.compare.rows(cur, base, kind, 0, 50).some((r) => r.issueId === 'content-spelling');
+        put(base, '/a', { spelling: null });
+        put(cur, '/a', found);
+        expect(has('new-issues')).toBe(false);
+        put(base, '/a', { spelling: { language: 'en', total: 0, words: [] } });
+        expect(has('new-issues')).toBe(true);
+        put(base, '/a', found);
+        put(cur, '/a', { spelling: null });
+        expect(has('fixed-issues')).toBe(false);
+        put(cur, '/a', { spelling: { language: 'en', total: 0, words: [] } });
+        expect(has('fixed-issues')).toBe(true);
+    });
+
     it('previousSession picks the latest earlier session with the same start URL and mode, skipping running ones', () => {
         // Sessions are created running; these two have finished.
         store.sessions.update(base, { status: 'finished' });

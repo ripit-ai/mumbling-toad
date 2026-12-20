@@ -193,6 +193,23 @@ describe('credentials from the command line', () => {
     });
 });
 
+describe('spelling from the command line', () => {
+    it('finds its dictionaries from the built program', async () => {
+        const site = await startFixtureSite({ '/': { body: '<html lang="en"><title>T</title><body><p>We recieve mail</p></body></html>' } });
+        const config = tmpFile('spelling.json');
+        writeFileSync(config, JSON.stringify({ spelling: true, readSitemaps: false, requestDelayMs: 0 }));
+        const dir = tmpDir();
+        const child = spawn(process.execPath, [join(outDir, 'cli.js'), `${site.url}/`, '--headless', '--db', tmpFile(), '--config', config, '--export', 'spelling', '--output-dir', dir], { cwd: outDir, env });
+        let output = '';
+        child.stdout.on('data', (d) => (output += String(d)));
+        child.stderr.on('data', (d) => (output += String(d)));
+        const status = await new Promise((done) => child.on('close', done));
+        await site.close();
+        expect(status, output).toBe(0);
+        expect(readFileSync(join(dir, readdirSync(dir)[0]!), 'utf8')).toContain('recieve,receive,1,1,en,');
+    }, 60_000);
+});
+
 describe('accessibility from the command line', () => {
     beforeAll(requireChromium);
 

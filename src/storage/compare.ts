@@ -103,6 +103,9 @@ const GUARDS: [string, string][] = [
     // Migration 13.
     [idList(ACCESSIBILITY_ISSUES), 'accessibility_json'],
 ];
+/** Spelling is optional: a crawl that checked no page's says nothing about new or fixed mistakes. */
+const spellingGuard = (other: '$cur' | '$base') => `
+    AND NOT (i.issue_id = 'content-spelling' AND NOT EXISTS (SELECT 1 FROM pages sp WHERE sp.session_id = ${other} AND sp.spelling_json IS NOT NULL))`;
 const STATIC_IDS = new Set(STATIC_RULES.map(accessibilityIssueId));
 /**
  * An accessibility issue is neither new nor fixed on a page the two crawls checked differently (axe-core or the HTML
@@ -123,8 +126,8 @@ const NEW_ISSUES = `${issueDiff('$cur', '$base')}
         AND NOT EXISTS (SELECT 1 FROM pages bp WHERE bp.session_id = $base AND bp.lorem_ipsum IS NOT NULL))
 ${GUARDS.map(([ids, column]) => `
     AND NOT (i.issue_id IN ${ids}
-        AND NOT EXISTS (SELECT 1 FROM pages bp WHERE bp.session_id = $base AND bp.${column} IS NOT NULL))`).join('')}${axeGuard('$base')}`;
-const FIXED_ISSUES = `${issueDiff('$base', '$cur')}${axeGuard('$cur')}`;
+        AND NOT EXISTS (SELECT 1 FROM pages bp WHERE bp.session_id = $base AND bp.${column} IS NOT NULL))`).join('')}${axeGuard('$base')}${spellingGuard('$base')}`;
+const FIXED_ISSUES = `${issueDiff('$base', '$cur')}${axeGuard('$cur')}${spellingGuard('$cur')}`;
 
 const FROM: Record<Exclude<CompareKind, 'changes'>, string> = {
     added: `${MATCHED} AND b.url_id IS NULL`,

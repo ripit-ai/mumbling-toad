@@ -31,6 +31,12 @@ export function defaultDbPath(opts: DefaultDbPathOptions = {}): string {
   return posix.join(dataHome, APP_DIR, DB_FILE);
 }
 
+/** Where people put spelling dictionaries: one place for every database. */
+export function defaultDictionaryFolder(opts: DefaultDbPathOptions = {}): string {
+  const path = (opts.platform ?? process.platform) === 'win32' ? win32 : posix;
+  return path.join(path.dirname(defaultDbPath(opts)), 'dictionaries');
+}
+
 /** Folder holding every session's screenshots: `<db folder>/<db name without extension>.screenshots`. */
 export function screenshotsRoot(dbPath: string): string {
   return join(dirname(dbPath), `${basename(dbPath, extname(dbPath))}.screenshots`);
