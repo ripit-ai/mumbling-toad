@@ -354,16 +354,21 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
       }
       setState('finished');
     };
+    /** A crawl that was ending when `q` left it reports on until it is done: by then the screen is not its own. */
+    const whileShown = <A extends unknown[]>(report: (...args: A) => void) => (...args: A) => {
+      if (engineRef.current === engine) report(...args);
+    };
+    let engine: CrawlEngine | null = null;
     try {
-      engineRef.current = new CrawlEngine(
+      engine = engineRef.current = new CrawlEngine(
         store,
         sessionId,
         {
-          onPagesWritten,
-          onStatsUpdate,
-          onCrawlComplete,
+          onPagesWritten: whileShown(onPagesWritten),
+          onStatsUpdate: whileShown(onStatsUpdate),
+          onCrawlComplete: whileShown(onCrawlComplete),
           onCrawlError,
-          onAnalysisProgress: setAnalysis,
+          onAnalysisProgress: whileShown(setAnalysis),
           onLogMessage: (level, message) => {
             const normalized = level.toLowerCase();
             const mappedLevel: ConsoleMessage['level'] = normalized === 'error'
@@ -390,8 +395,8 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
         }
       );
 
-      const engine = engineRef.current;
-      engine.start(startMode).catch((err: unknown) => startFailed(engine, err));
+      const started = engine;
+      started.start(startMode).catch((err: unknown) => startFailed(started, err));
     } catch (err) {
       startFailed(engineRef.current, err);
     }
@@ -443,6 +448,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
       engineRef.current = null;
     }
     setIsPaused(false);
+    setAnalysis(null);
     setDetailPage(null);
     setOptionsOpen(false);
     setFocusedPanel('table');
