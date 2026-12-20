@@ -3,3 +3,4 @@ dist/
 .sisyphus/
 .DS_Store
 *.log
+release/

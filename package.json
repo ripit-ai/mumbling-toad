@@ -11,6 +11,7 @@
     "dev": "tsx src/bin.ts -d debug",
     "build": "tsup",
     "start": "node dist/cli.js",
+    "bundle": "node scripts/bundle.mjs",
     "lint": "eslint . --ext .ts,.tsx",
     "test": "vitest run"
   },
