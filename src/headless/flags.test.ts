@@ -27,7 +27,6 @@ describe('resolveHeadless', () => {
         [{ headless: true, outputDir: '/nope/out' }, /--output-dir \/nope\/out does not exist/],
         [{ export: 'pages' }, /--export needs --headless/],
         [{ failOn: 'high' }, /--fail-on needs --headless/],
-        [{ config: 'x.json' }, /--config needs --headless/],
         [{ maxPages: '10' }, /--max-pages needs --headless/],
         [{ headless: true, maxPages: 'ten' }, /--max-pages expects a whole number of at least 1/],
     ])('refuses %o', (flags, message) => {

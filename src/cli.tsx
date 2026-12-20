@@ -17,14 +17,14 @@ import {
 } from './sessions/lifecycle.js';
 import { formatSessionList } from './sessions/format.js';
 import type { CrawlOptions } from './crawler/types.js';
-import { readConfigFile } from './config/files.js';
+import { personalConfigPath } from './config/paths.js';
+import { resolveSettings, type Settings } from './config/settings.js';
 import { resolveHeadless, type HeadlessSettings } from './headless/flags.js';
 import { runHeadless, type HeadlessJob } from './headless/run.js';
 import {
 	createListSession, createSession, prepareRestart, prepareResume, type RuntimeOverrides,
 } from './sessions/lifecycle.js';
 import { describeUrlList, fetchSitemapUrls, loadUrlList, type LoadedList } from './sessions/url-list.js';
-import { DEFAULT_CRAWL_OPTIONS } from './constants.js';
 
 const cli = meow(`
 	Usage
@@ -35,6 +35,8 @@ const cli = meow(`
 	  --list <source>        Crawl only the URLs of a list, following no links: a file
 	                         (one URL per line), - (stdin, with --headless) or the URL
 	                         of an XML sitemap
+	  --config <file.json>   Crawl settings from a file (Options, s saves one), in
+	                         place of your saved defaults
 	  --sessions             List the sessions in the database and exit
 	  --resume <id>          Continue a stopped or interrupted session
 	  --restart <id>         Clear a session's data and crawl it again
@@ -45,7 +47,6 @@ const cli = meow(`
 	Headless mode (no interface; also when stdout is not a terminal)
 	  --headless             Crawl without the interface: progress on stderr, a
 	                         summary on stdout, exit code 0/1/2/130
-	  --config <file.json>   Crawl options (any of the Options screen's settings)
 	  --max-pages <n>        Max Pages for this run
 	  --export <list>        Exports after the crawl, comma-separated: pages,
 	                         issues, images, sitemaps, xml-sitemap, broken-links,
@@ -151,21 +152,21 @@ const crawlRequested =
 	(plan.kind === 'new' && (plan.url !== undefined || plan.list !== undefined)) ||
 	plan.kind === 'resume' || plan.kind === 'restart' || plan.kind === 'open';
 let headless: HeadlessSettings;
-let configOptions: Partial<CrawlOptions> = {};
+let settings: Settings;
+const personalPath = personalConfigPath();
 try {
 	headless = resolveHeadless(cli.flags, process.stdout.isTTY === true, crawlRequested);
 	if (headless.headless && plan.kind === 'new' && plan.url === undefined && plan.list === undefined) {
 		throw new UsageError('Headless mode needs a URL, --list, --resume, --restart or --open');
 	}
-	if (cli.flags.config !== undefined) {
-		configOptions = readConfigFile(cli.flags.config);
-	}
+	settings = resolveSettings({ configPath: cli.flags.config, headless: headless.headless, launch: plan.kind, personalPath });
 } catch (err) {
-	if (err instanceof UsageError) fail(err.message);
+	// A config file may come from someone else, and its keys are quoted in the message.
+	if (err instanceof UsageError) fail(sanitizeForTerminal(err.message));
 	throw err;
 }
 const newOptions: CrawlOptions = {
-	...DEFAULT_CRAWL_OPTIONS, ...configOptions, ...(headless.maxPages !== null ? { maxPages: headless.maxPages } : {}),
+	...settings.options, ...(headless.maxPages !== null ? { maxPages: headless.maxPages } : {}),
 };
 
 async function readStdin(): Promise<string> {
@@ -318,7 +319,7 @@ async function runHeadlessCli(): Promise<number> {
 			// Only the runtime options change on a resume or restart; the scope stays as crawled.
 			const overrides: RuntimeOverrides = {};
 			for (const key of ['maxPages', 'maxConcurrency', 'requestDelayMs'] as const) {
-				if (configOptions[key] !== undefined) overrides[key] = configOptions[key];
+				if (settings.fromFile[key] !== undefined) overrides[key] = settings.fromFile[key];
 			}
 			if (headless.maxPages !== null) overrides.maxPages = headless.maxPages;
 			sessionId = (plan.kind === 'resume' ? prepareResume(store, plan.id, overrides) : prepareRestart(store, plan.id, overrides, err)).id;
@@ -350,7 +351,7 @@ async function runHeadlessCli(): Promise<number> {
 }
 
 process.stdout.write('\x1B[2J\x1B[3J\x1B[H');
-const app = render(<App store={store} launch={plan} list={loadedList} debugLevel={resolvedDebugLevel} />);
+const app = render(<App store={store} launch={plan} list={loadedList} settings={settings} debugLevel={resolvedDebugLevel} />);
 
 app.waitUntilExit().then(() => {
 	closeStore();

@@ -5,6 +5,7 @@ import React from 'react';
 import { render } from 'ink';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './app.js';
+import { DEFAULT_CRAWL_OPTIONS } from './constants.js';
 import { Store } from './storage/store.js';
 import { tmpDir, tmpFile } from './storage/test-helpers.js';
 import { startFixtureSite } from './test-support/fixture-site.js';
@@ -621,6 +622,23 @@ describe('App list mode', () => {
         const newest = store.sessions.list().find((s) => s.mode === 'spider');
         expect(newest).toMatchObject({ mode: 'spider', startUrl: `${site.url}/` });
         app.unmount();
+        await site.close();
+    });
+
+    it('starts from the settings it is given: shown in Options and stored with the session', async () => {
+        const settings = { options: { ...DEFAULT_CRAWL_OPTIONS, maxPages: 1234 }, source: 'client.json', fromFile: {} };
+        const prompt = renderApp({ settings });
+        await tick();
+        prompt.stdin.write('\x0f');
+        await until(() => prompt.stdout.lastFrame.includes('Crawl Options'));
+        expect(prompt.stdout.lastFrame).toContain('1234');
+        prompt.app.unmount();
+
+        const site = await startFixtureSite({ '/': { body: '<title>home</title>' } });
+        const crawl = renderApp({ settings, launch: { kind: 'new', url: `${site.url}/` } });
+        await until(() => store.sessions.list().length === 1);
+        expect(store.sessions.list()[0]!.options.maxPages).toBe(1234);
+        crawl.app.unmount();
         await site.close();
     });
 

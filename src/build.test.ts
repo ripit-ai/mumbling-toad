@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { tmpFile } from './storage/test-helpers.js';
+import { tmpDir, tmpFile } from './storage/test-helpers.js';
 
 const root = resolve(import.meta.dirname, '..');
 // Inside the repo so the bundle's bare imports (crawlee, ink, ...) resolve from ./node_modules.
@@ -12,11 +12,16 @@ mkdirSync(cacheDir, { recursive: true });
 const outDir = mkdtempSync(join(cacheDir, 'build-test-'));
 let build: ReturnType<typeof spawnSync>;
 
+// Never the real settings or database folders.
+const home = tmpDir();
+const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: home, XDG_DATA_HOME: home, APPDATA: home, LOCALAPPDATA: home };
+
 function runCli(args: string[]) {
     return spawnSync(process.execPath, [join(outDir, 'cli.js'), ...args], {
         cwd: outDir,
         encoding: 'utf8',
         timeout: 20_000,
+        env,
     });
 }
 
@@ -35,6 +40,16 @@ describe('production build', () => {
         expect(run.stderr).not.toMatch(/ERR_MODULE_NOT_FOUND/);
         expect(run.status, run.stderr).toBe(0);
         expect(run.stdout).toMatch(/Usage/);
+    });
+
+    it('names a bad config file, without passing its control characters to the terminal', () => {
+        const path = tmpFile('client.json');
+        writeFileSync(path, JSON.stringify({ 'a\u001b]0;x\u0007': 1 }));
+        const run = runCli(['https://e.com', '--headless', '--db', tmpFile(), '--config', path]);
+        expect(run.status).toBe(1);
+        expect(run.stderr).toContain(`${path}: unknown option "a\ufffd]0;x\ufffd"`);
+        expect(run.stderr).not.toContain('\u001b');
+        expect(run.stderr).not.toContain('\u0007');
     });
 
     it('prints the SchemaError message (no stack trace) for a foreign database', () => {

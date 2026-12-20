@@ -42,7 +42,7 @@ import { hasFilters, isDefaultQuery, type PageQuery } from './storage/page-query
 import { ISSUE_BY_ID } from './analysis/issues/registry.js';
 import { CrawlEngine } from './crawler/engine.js';
 import type { CrawlStats, PageData, CrawlOptions, OnStatsUpdate, OnCrawlComplete, OnCrawlError } from './crawler/types.js';
-import { DEFAULT_CRAWL_OPTIONS } from './constants.js';
+import { BUILT_IN_SETTINGS, type Settings } from './config/settings.js';
 import type { Store } from './storage/store.js';
 import type { SessionRecord } from './storage/sessions.js';
 import { rebuildStats } from './storage/stats.js';
@@ -76,6 +76,8 @@ interface AppProps {
   launch: LaunchPlan;
   /** A list loaded by the command line (`--list`): crawled in list mode at start-up. */
   list?: LoadedList;
+  /** Settings for a new crawl, and where they came from. */
+  settings?: Settings;
   debugLevel?: DebugLevel;
 }
 
@@ -125,14 +127,14 @@ function maxPagesNote(store: Store, id: number, kind: 'resume' | 'restart'): str
 }
 
 /** Start-up state for a launch plan; an existing session is read once from the store. */
-function initialFromLaunch(store: Store, launch: LaunchPlan, list?: LoadedList) {
+function initialFromLaunch(store: Store, launch: LaunchPlan, settings: Settings, list?: LoadedList) {
   if (launch.kind === 'new' || launch.kind === 'list' || launch.kind === 'delete') {
     const initialUrl = launch.kind === 'new' ? (list?.urls[0] ?? launch.url) : undefined;
     return {
       state: (initialUrl ? 'crawling' : 'prompting') as AppState,
       sessionId: undefined,
       targetUrl: initialUrl,
-      options: DEFAULT_CRAWL_OPTIONS,
+      options: settings.options,
       stats: INITIAL_STATS,
       pageCount: 0,
       pending: null as PendingStart | null,
@@ -154,10 +156,10 @@ function initialFromLaunch(store: Store, launch: LaunchPlan, list?: LoadedList) 
   };
 }
 
-export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => {
+export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_IN_SETTINGS, debugLevel }) => {
   const { exit } = useApp();
   const terminal = useTerminalSize();
-  const [initial] = useState(() => initialFromLaunch(store, launch, list));
+  const [initial] = useState(() => initialFromLaunch(store, launch, settings, list));
   // The list of a list crawl about to start (from the command line or a file given at the prompt).
   const [targetList, setTargetList] = useState<LoadedList | undefined>(list);
   // Sessions created in the app are crawled from their start URL; launched sessions continue.
