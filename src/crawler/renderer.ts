@@ -8,6 +8,8 @@ import {
     type Request,
     type Route,
 } from 'playwright';
+import { mergeCookies } from '../credentials/http-client.js';
+import type { Credentials } from '../credentials/resolve.js';
 import type { ScreenshotMode, Viewport } from './types.js';
 import { isMobileViewport } from './viewports.js';
 
@@ -44,6 +46,8 @@ export interface RendererOptions {
     blockAssets: boolean;
     renderWaitMs: number;
     screenshots: ScreenshotMode;
+    /** Added to the page's own requests, where they cover the URL. */
+    credentials?: Credentials | null;
     /** Cap on the page load (to `load`). Default 30 000 ms. */
     navigationTimeoutMs?: number;
     /** After `load`, the wait, screenshot and content must finish within `renderWaitMs` plus this. Default 30 000 ms. */
@@ -103,6 +107,27 @@ function withoutFragment(url: string): string {
 }
 
 /**
+ * Add the credentials to the page's requests, deciding on each redirect hop's own URL. Playwright's
+ * `route.continue({ headers })` can't do this: it repeats added headers after a redirect, even to another site.
+ * Requests made inside an iframe from another site run in a target of their own and get no credentials.
+ */
+async function addCredentials(context: BrowserContext, page: Page, credentials: Credentials): Promise<void> {
+    const session = await context.newCDPSession(page);
+    session.on('Fetch.requestPaused', ({ requestId, request }) => {
+        const extra = credentials.headersFor(request.url);
+        let headers: { name: string; value: string }[] | undefined;
+        if (extra) {
+            const merged = new Map(Object.entries(request.headers).map(([name, value]) => [name.toLowerCase(), value]));
+            for (const [name, value] of Object.entries(extra)) merged.set(name, name === 'cookie' ? mergeCookies(merged.get(name), value) : value);
+            headers = [...merged].map(([name, value]) => ({ name, value }));
+        }
+        // The page may be closing, or the request already gone.
+        session.send('Fetch.continueRequest', { requestId, ...(headers ? { headers } : {}) }).catch(() => {});
+    });
+    await session.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
+}
+
+/**
  * One headless Chromium per crawl; a fresh context (no cookies, storage or service workers carried over)
  * and one page per render. Relaunches once after a crash.
  */
@@ -128,6 +153,10 @@ export class Renderer {
             permissions: ['local-network-access'],
             serviceWorkers: 'block',
         };
+        const certificates = opts.credentials?.certificateOrigins() ?? [];
+        if (certificates.length > 0) {
+            this.contextOptions.clientCertificates = certificates.map(({ origin, certificate }) => ({ origin, ...certificate }));
+        }
     }
 
     static async launch(opts: RendererOptions): Promise<Renderer> {
@@ -260,6 +289,7 @@ export class Renderer {
 
         page = await context.newPage();
         const loaded = page;
+        if (this.opts.credentials) await addCredentials(context, loaded, this.opts.credentials);
         // Registered after our page exists: any later page in the context is a pop-up. Close it (the route
         // above has already aborted its navigation).
         context.on('page', (other) => {
