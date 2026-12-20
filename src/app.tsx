@@ -598,7 +598,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
     if (sessionId === undefined) return;
     try {
       const { path, message } = write(sessionId, targetUrl || 'crawl');
-      flash(message(path.split('/').pop() ?? path));
+      flash(message(basename(path)));
     } catch (err) {
       onCrawlError(err instanceof Error ? err : new Error(String(err)));
     }

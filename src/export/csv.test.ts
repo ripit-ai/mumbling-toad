@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { screenshotFile } from '../storage/paths.js';
 import { tmpDir } from '../storage/test-helpers.js';
@@ -80,7 +80,7 @@ describe('exportToCsv', () => {
     const withShot = makePage('https://example.com/a', { screenshotPath: 'crawls.screenshots/1/ab.png' });
     exportToCsv([withShot, makePage('https://example.com/b')], path, '/d/crawls.db', 1);
     const rows = parse(readFileSync(path, 'utf8'));
-    expect(rows[0]!['screenshot']).toBe(screenshotFile('/d/crawls.db', 1, 'https://example.com/a').absolute);
+    expect(rows[0]!['screenshot']).toBe(screenshotFile(resolve('/d/crawls.db'), 1, 'https://example.com/a').absolute);
     expect(rows[1]!['screenshot']).toBe('');
   });
 
@@ -91,8 +91,8 @@ describe('exportToCsv', () => {
       makePage('https://example.com/b', { screenshotPath: '../../secret.png' }),
     ], path, '/d/crawls.db', 4);
     const rows = parse(readFileSync(path, 'utf8'));
-    expect(rows[0]!['screenshot']).toBe(screenshotFile('/d/crawls.db', 4, 'https://example.com/a').absolute);
-    expect(rows[1]!['screenshot']).toBe(screenshotFile('/d/crawls.db', 4, 'https://example.com/b').absolute);
+    expect(rows[0]!['screenshot']).toBe(screenshotFile(resolve('/d/crawls.db'), 4, 'https://example.com/a').absolute);
+    expect(rows[1]!['screenshot']).toBe(screenshotFile(resolve('/d/crawls.db'), 4, 'https://example.com/b').absolute);
   });
 
   it('writes one row per page', () => {

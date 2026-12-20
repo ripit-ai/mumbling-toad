@@ -136,7 +136,8 @@ describe('session lifecycle', () => {
         expect(existsSync(screenshotFile(store.path, b, 'https://e.com/').absolute)).toBe(true);
     });
 
-    it.skipIf(process.getuid?.() === 0)('prepareRestart succeeds with a warning when the screenshot folder cannot be removed', () => {
+    // Windows has no folder modes, and root ignores them.
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('prepareRestart succeeds with a warning when the screenshot folder cannot be removed', () => {
         const sid = makeSession(store, 'https://e.com/');
         seedPages(store, sid, 3);
         const f = screenshotFile(store.path, sid, 'https://e.com/');

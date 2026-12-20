@@ -1,5 +1,5 @@
 import { chmodSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { tmpFile } from '../storage/test-helpers.js';
 import { authLabel, directSecrets, hideDirectValues, parseAuthSetting, readAuthFile } from './spec.js';
@@ -14,10 +14,10 @@ const EXAMPLE = {
 describe('parseAuthSetting', () => {
     it('accepts every kind of credential, with paths made absolute', () => {
         expect(parseAuthSetting(EXAMPLE, '/w')).toEqual({
-            ...EXAMPLE, clientCertificate: { cert: '/w/client.pem', key: '/k/client.key', passphrase: '${KEY_PASSPHRASE}' },
+            ...EXAMPLE, clientCertificate: { cert: resolve('/w/client.pem'), key: resolve('/k/client.key'), passphrase: '${KEY_PASSPHRASE}' },
         });
-        expect(parseAuthSetting({ clientCertificate: { pfx: 'c.p12' } }, '/w')).toEqual({ clientCertificate: { pfx: '/w/c.p12' } });
-        expect(parseAuthSetting({ file: 'a.json' }, '/w')).toEqual({ file: '/w/a.json' });
+        expect(parseAuthSetting({ clientCertificate: { pfx: 'c.p12' } }, '/w')).toEqual({ clientCertificate: { pfx: resolve('/w/c.p12') } });
+        expect(parseAuthSetting({ file: 'a.json' }, '/w')).toEqual({ file: resolve('/w/a.json') });
         expect(parseAuthSetting({ hosts: ['http://local:8080', 'a.com:444'] }, '/w')).toEqual({ hosts: ['http://local:8080', 'a.com:444'] });
     });
 

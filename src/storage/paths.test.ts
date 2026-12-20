@@ -1,18 +1,18 @@
 import { describe, it, expect } from 'vitest';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, normalize, resolve } from 'node:path';
 import { tmpDir } from './test-helpers.js';
 import { absoluteScreenshot, defaultDbPath, removeSessionScreenshots, screenshotFile, screenshotsRoot } from './paths.js';
 
 describe('screenshot paths', () => {
   it('screenshotsRoot sits next to the database', () =>
-    expect(screenshotsRoot('/d/crawls.db')).toBe('/d/crawls.screenshots'));
+    expect(screenshotsRoot('/d/crawls.db')).toBe(normalize('/d/crawls.screenshots')));
 
   it('screenshotFile hashes the canonical URL', () => {
     const sha = createHash('sha1').update('https://e.com/').digest('hex');
     expect(screenshotFile('/d/crawls.db', 3, 'https://e.com/')).toEqual({
-      absolute: `/d/crawls.screenshots/3/${sha}.png`,
+      absolute: normalize(`/d/crawls.screenshots/3/${sha}.png`),
       relative: `crawls.screenshots/3/${sha}.png`,
     });
   });

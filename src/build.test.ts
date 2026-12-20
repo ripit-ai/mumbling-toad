@@ -3,8 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { chromium } from 'playwright';
-import { requireChromium } from './test-support/chromium.js';
+import { installedBrowser, requireChromium } from './test-support/chromium.js';
 import { tmpDir, tmpFile } from './storage/test-helpers.js';
 import { EXPORT_CHOICE_IDS } from './export/index.js';
 import { startFixtureSite, type FixtureSite } from './test-support/fixture-site.js';
@@ -30,7 +29,10 @@ function runCli(args: string[]) {
 }
 
 beforeAll(() => {
-    build = spawnSync('pnpm', ['run', '--silent', 'build', '--out-dir', outDir], { cwd: root, encoding: 'utf8' });
+    build = spawnSync('pnpm', ['run', '--silent', 'build', '--out-dir', outDir], {
+        // On Windows pnpm is a script, which only a shell runs.
+        cwd: root, encoding: 'utf8', shell: process.platform === 'win32',
+    });
 }, 60_000);
 
 afterAll(() => {
@@ -219,8 +221,8 @@ describe('accessibility from the command line', () => {
         writeFileSync(config, JSON.stringify({ renderJs: true, accessibility: true, readSitemaps: false, requestDelayMs: 0 }));
         const dir = tmpDir();
         const child = spawn(process.execPath, [join(outDir, 'cli.js'), `${site.url}/`, '--headless', '--db', tmpFile(), '--config', config, '--export', 'accessibility', '--output-dir', dir], {
-            // The test's home has no browsers: <cache>/chromium-<n>/<platform>/<binary>.
-            cwd: outDir, env: { ...env, PLAYWRIGHT_BROWSERS_PATH: resolve(chromium.executablePath(), '../../..') },
+            // The test's home has no browsers.
+            cwd: outDir, env: { ...env, PLAYWRIGHT_BROWSERS_PATH: installedBrowser().folder },
         });
         let output = '';
         child.stdout.on('data', (d) => (output += String(d)));

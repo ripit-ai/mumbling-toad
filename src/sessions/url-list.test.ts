@@ -1,4 +1,5 @@
 import { writeFileSync } from 'node:fs';
+import { basename } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { tmpFile } from '../storage/test-helpers.js';
 import { startFixtureSite, type FixtureSite } from '../test-support/fixture-site.js';
@@ -50,7 +51,7 @@ describe('loadUrlList', () => {
         const path = tmpFile();
         writeFileSync(path, 'https://e.com/a\nhttps://e.com/b\n');
         const list = await loadUrlList(path, { readStdin: noStdin, fetchSitemapUrls: noFetch });
-        expect(list).toMatchObject({ urls: ['https://e.com/a', 'https://e.com/b'], source: path.split('/').pop() });
+        expect(list).toMatchObject({ urls: ['https://e.com/a', 'https://e.com/b'], source: basename(path) });
     });
 
     it('reports a missing file', async () => {

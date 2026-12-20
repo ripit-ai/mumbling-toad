@@ -1,9 +1,9 @@
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium, type Browser } from 'playwright';
+import type { Browser } from 'playwright';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { requireChromium } from '../test-support/chromium.js';
+import { installedBrowser, requireChromium } from '../test-support/chromium.js';
 import { startFixtureSite, type FixtureRoute, type FixtureSite } from '../test-support/fixture-site.js';
 import {
     CHROMIUM_MISSING_MESSAGE,
@@ -28,6 +28,9 @@ afterEach(async () => {
     while (cleanups.length) await cleanups.pop()!().catch(() => {});
 });
 
+/** The stand-in below is a shell script, which Windows can't start as a program. */
+const itWithFake = it.skipIf(process.platform === 'win32');
+
 /**
  * A stand-in Chromium executable: logs each launch's arguments, then runs the real Chromium, or, once
  * `failWith(text)` was called, prints that text to stderr and exits 1.
@@ -40,7 +43,7 @@ function fakeChromium() {
     const executablePath = join(dir, 'chrome');
     writeFileSync(
         executablePath,
-        `#!/bin/sh\necho "$*" >> '${log}'\nif [ -e '${fail}' ]; then cat '${fail}' >&2; exit 1; fi\nexec '${chromium.executablePath()}' "$@"\n`,
+        `#!/bin/sh\necho "$*" >> '${log}'\nif [ -e '${fail}' ]; then cat '${fail}' >&2; exit 1; fi\nexec '${installedBrowser().executable}' "$@"\n`,
     );
     chmodSync(executablePath, 0o755);
     return {
@@ -338,7 +341,7 @@ describe('Renderer', () => {
         await expectRenderError(r.render(input(s, '<title>x</title>')), 'crash');
     });
 
-    it('counts a failed relaunch as the second crash, sharing one relaunch attempt', { timeout: TIMEOUT }, async () => {
+    itWithFake('counts a failed relaunch as the second crash, sharing one relaunch attempt', { timeout: TIMEOUT }, async () => {
         const s = await site({ '/poll': { body: '' } });
         const fake = fakeChromium();
         const r = await launch({ renderWaitMs: 10_000, executablePath: fake.executablePath });
@@ -361,7 +364,7 @@ describe('Renderer', () => {
         expect(fake.launches().length).toBe(before + 1);
     });
 
-    it('launches Chromium sandboxed unless MUMBLING_TOAD_NO_SANDBOX=1', { timeout: TIMEOUT }, async () => {
+    itWithFake('launches Chromium sandboxed unless MUMBLING_TOAD_NO_SANDBOX=1', { timeout: TIMEOUT }, async () => {
         const fake = fakeChromium();
         await launch({ executablePath: fake.executablePath });
         expect(fake.launches()[0]).not.toContain('--no-sandbox');
@@ -371,7 +374,7 @@ describe('Renderer', () => {
         expect(fake.launches()[1]).toContain('--no-sandbox');
     });
 
-    it('names the opt-out when the sandbox cannot start', { timeout: TIMEOUT }, async () => {
+    itWithFake('names the opt-out when the sandbox cannot start', { timeout: TIMEOUT }, async () => {
         const fake = fakeChromium();
         fake.failWith('[FATAL:zygote_host_impl_linux.cc(128)] No usable sandbox! See https://chromium.googlesource.com/');
         const err = await launch({ executablePath: fake.executablePath }).then(

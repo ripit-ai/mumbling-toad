@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import React from 'react';
 import { render } from 'ink';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -48,7 +48,8 @@ class FakeStdin extends EventEmitter {
     unref(): void {}
 }
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 50));
+/** Long enough for a key to be handled and drawn; CI machines are slower. */
+const tick = () => new Promise((resolve) => setTimeout(resolve, process.env['CI'] ? 150 : 50));
 
 describe('App text input ownership', () => {
     let store: Store;
@@ -608,7 +609,7 @@ describe('App list mode', () => {
         stdin.write('\r');
         await until(() => store.sessions.list().length === 1);
         const session = store.sessions.list()[0]!;
-        expect(session).toMatchObject({ mode: 'list', listSource: path.split('/').pop() });
+        expect(session).toMatchObject({ mode: 'list', listSource: basename(path) });
         expect(store.lists.count(session.id)).toBe(2);
         app.unmount();
         await site.close();
