@@ -8,6 +8,7 @@ import { startFixtureSite, type FixtureRoute, type FixtureSite } from '../test-s
 import {
     CHROMIUM_MISSING_MESSAGE,
     CHROMIUM_SANDBOX_MESSAGE,
+    launchFailure,
     MAX_SCREENSHOT_HEIGHT,
     RenderError,
     Renderer,
@@ -428,6 +429,17 @@ describe('Renderer', () => {
         await r.close();
         expect(browser.isConnected()).toBe(false);
         await first;
+    });
+
+    it('says which libraries the system lacks, and how to install them when Playwright knows', () => {
+        // Playwright 1.63.0's wording, in its box.
+        const boxed = (lines: string[]) => new Error(`browserType.launch: \n╔══════╗\n${lines.map((l) => `║ ${l.padEnd(80)} ║`).join('\n')}\n╚══════╝`);
+        const head = 'Host system is missing dependencies to run browsers.';
+        expect(launchFailure(boxed([head, 'Please install them with the following command:', '', '    sudo npx playwright install-deps', '',
+            'Alternatively, use apt:', '    sudo apt-get install libnss3\\', '        libgbm1', '', '<3 Playwright Team'])).message)
+            .toBe('The browser needs system libraries that are not installed. Install them with: sudo apt-get install libnss3 libgbm1');
+        expect(launchFailure(boxed([head, 'Missing libraries:', '    libnss3.so', '    libgbm.so.1'])).message)
+            .toBe('The browser needs system libraries that are not installed: libnss3.so, libgbm.so.1');
     });
 
     it('reports a missing Chromium with the install command', { timeout: TIMEOUT }, async () => {
