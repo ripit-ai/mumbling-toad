@@ -8,8 +8,8 @@ import {
 } from './options-mode.js';
 
 describe('editableFields', () => {
-  it('edit mode allows every field', () => {
-    expect(editableFields('edit').sort()).toEqual(Object.keys(DEFAULT_CRAWL_OPTIONS).sort());
+  it('edit mode allows every field; credentials are set in a file', () => {
+    expect([...editableFields('edit'), 'auth'].sort()).toEqual(Object.keys(DEFAULT_CRAWL_OPTIONS).sort());
   });
 
   it('runtime-only mode allows max pages, concurrency and request delay', () => {
@@ -73,6 +73,17 @@ describe('options sections', () => {
     ]);
   });
 
+  it('puts the custom rules in their own Custom section, editable only before a crawl', () => {
+    expect(OPTIONS_SECTIONS.find((s) => s.id === 'custom')!.fields).toEqual(['customSearch', 'customExtraction']);
+    expect(editableFields('edit')).toEqual(expect.arrayContaining(['customSearch', 'customExtraction']));
+    expect(editableFields('runtime-only')).not.toContain('customSearch');
+  });
+
+  it('puts spelling in a Content section, editable only before a crawl', () => {
+    expect(OPTIONS_SECTIONS.find((s) => s.id === 'content')!.fields).toEqual(['spelling', 'spellingIgnore']);
+    expect(editableFields('runtime-only')).not.toContain('spelling');
+  });
+
   it('cover every field exactly once', () => {
     const all = OPTIONS_SECTIONS.flatMap((s) => s.fields);
     expect(new Set(all).size).toBe(all.length);
@@ -92,8 +103,10 @@ describe('options sections', () => {
   });
 
   it('nextSection wraps in both directions', () => {
-    expect(nextSection('browser', 1)).toBe('crawl');
-    expect(nextSection('crawl', -1)).toBe('browser');
+    expect(nextSection('browser', 1)).toBe('content');
+    expect(nextSection('content', 1)).toBe('custom');
+    expect(nextSection('custom', 1)).toBe('crawl');
+    expect(nextSection('crawl', -1)).toBe('custom');
     expect(nextSection('crawl', 1)).toBe('scope');
   });
 });
@@ -101,7 +114,7 @@ describe('options sections', () => {
 describe('fieldLocked', () => {
   const off = { ...DEFAULT_CRAWL_OPTIONS, renderJs: false };
   const on = { ...DEFAULT_CRAWL_OPTIONS, renderJs: true };
-  const browserKeys = ['renderJs', 'blockAssets', 'renderWaitMs', 'screenshots', 'viewport'] as const;
+  const browserKeys = ['renderJs', 'blockAssets', 'renderWaitMs', 'screenshots', 'viewport', 'accessibility'] as const;
 
   it('locks the Browser fields except renderJs while rendering is off', () => {
     expect(fieldLocked('blockAssets', 'edit', off)).toBe(true);

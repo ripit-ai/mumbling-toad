@@ -219,6 +219,56 @@ CREATE INDEX sitemap_urls_session_sitemap ON sitemap_urls (session_id, sitemap_u
 
 ALTER TABLE sessions ADD COLUMN sitemaps_read_at INTEGER;
 `,
+    // Version 7: list mode. A list session crawls the URLs of `list_urls` (kept across a restart, so the
+    // same list is crawled again) instead of following links from its start URL.
+    `
+ALTER TABLE sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'spider';
+ALTER TABLE sessions ADD COLUMN list_source TEXT;
+
+CREATE TABLE list_urls (
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    url TEXT NOT NULL,
+    PRIMARY KEY (session_id, position)
+) WITHOUT ROWID;
+`,
+    // Version 8: duplicate content. The content text's MD5 and MinHash signature, and a lorem ipsum flag.
+    `
+ALTER TABLE pages ADD COLUMN content_hash TEXT;
+ALTER TABLE pages ADD COLUMN content_minhash BLOB;
+ALTER TABLE pages ADD COLUMN lorem_ipsum INTEGER;
+`,
+    // Version 9: custom search and extraction values, by rule name.
+    `
+ALTER TABLE pages ADD COLUMN custom_json TEXT;
+`,
+    // Version 10: Open Graph / X Card tags and uncrawlable links.
+    `
+ALTER TABLE pages ADD COLUMN social_json TEXT;
+ALTER TABLE pages ADD COLUMN uncrawlable_json TEXT;
+`,
+    // Version 11: hreflang alternates (also stored as links of type hreflang) and structured data.
+    `
+ALTER TABLE pages ADD COLUMN hreflang_json TEXT;
+ALTER TABLE pages ADD COLUMN structured_json TEXT;
+-- The hreflang analysis looks up a page's alternates, its alternates' return links and their first canonical:
+-- partial indexes, so none of them scans a page's hyperlinks.
+CREATE INDEX links_hreflang ON links (session_id, from_url_id, to_url_id) WHERE type = 'hreflang';
+CREATE INDEX links_canonical ON links (session_id, from_url_id, position) WHERE type = 'canonical';
+`,
+    // Version 12: time to first byte and uncompressed HTML size.
+    `
+ALTER TABLE pages ADD COLUMN ttfb_ms INTEGER;
+ALTER TABLE pages ADD COLUMN html_bytes INTEGER;
+`,
+    // Version 13: accessibility rules the page breaks.
+    `
+ALTER TABLE pages ADD COLUMN accessibility_json TEXT;
+`,
+    // Version 14: possible spelling mistakes.
+    `
+ALTER TABLE pages ADD COLUMN spelling_json TEXT;
+`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

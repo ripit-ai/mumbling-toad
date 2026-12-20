@@ -2,7 +2,7 @@
  * URL normalization and validation utilities
  */
 
-export const CREDENTIALS_ERROR = "Credentials in URLs are not supported";
+export const CREDENTIALS_ERROR = "Credentials in URLs are not supported: use --auth <file>";
 
 export function normalizeUrl(input: string): string {
   let url = input.trim();
@@ -18,7 +18,7 @@ export function normalizeUrl(input: string): string {
   } catch {
     throw new Error("Invalid URL format");
   }
-  // Authentication isn't supported yet; credentials must not end up stored in the crawl database.
+  // Credentials must not end up stored in the crawl database: --auth and config files keep them apart.
   if (parsed.username || parsed.password) {
     throw new Error(CREDENTIALS_ERROR);
   }
@@ -92,4 +92,14 @@ export function validateUrl(input: string): { valid: boolean; error?: string } {
 export function sanitizeForTerminal(s: string): string {
   // eslint-disable-next-line no-control-regex
   return s.replace(/[\u0000-\u001f\u007f-\u009f]/g, '�');
+}
+
+/** A size in bytes, in B under 1 KB, else KB (one decimal under 10), else MB; '' when unknown. */
+export function formatSize(bytes: number | null): string {
+  if (bytes === null) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return kb < 10 ? `${kb.toFixed(1)} KB` : `${Math.round(kb)} KB`;
+  const mb = kb / 1024;
+  return mb < 10 ? `${mb.toFixed(1)} MB` : `${Math.round(mb)} MB`;
 }

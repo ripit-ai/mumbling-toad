@@ -1,13 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
-import type { PageData } from '../crawler/types.js';
+import type { AccessibilityResult, SpellingResult, PageData, SocialTags } from '../crawler/types.js';
+import { accessibilityIssueId } from '../analysis/issues/accessibility.js';
+import { ISSUE_BY_ID } from '../analysis/issues/registry.js';
+import { countOf } from '../analysis/issues/types.js';
 import type { Store } from '../storage/store.js';
 import { formatDepthCell, formatStatusCell, truncateCell } from './table-window.js';
 import {
   chainHopLines, fieldScrollFooter, fieldViewHeight, fieldWindow, formatLinkCells, issueLines, linkFooter, linkPageSize,
   listPosition, nextDetailSection, SECTIONS, type DetailSection,
 } from './detail-sections.js';
-import { sanitizeForTerminal } from '../utils.js';
+import { formatSize, sanitizeForTerminal } from '../utils.js';
 import { openInViewer, openScreenshot, screenshotToOpen } from '../viewer.js';
 import { getChainFor, type RedirectChain } from '../analysis/redirect-chains.js';
 
@@ -42,6 +45,48 @@ function chainSummary(chain: RedirectChain): string {
  * The page's fields; `chain` (the redirect chain the page belongs to, if any) adds its URLs, a long chain
  * collapsed to its first and final URL.
  */
+const SOCIAL_LABELS: readonly (readonly [keyof SocialTags, string])[] = [
+  ['ogTitle', 'og:title'], ['ogDescription', 'og:description'], ['ogImage', 'og:image'], ['ogUrl', 'og:url'], ['ogType', 'og:type'],
+  ['twitterCard', 'twitter:card'], ['twitterTitle', 'twitter:title'], ['twitterDescription', 'twitter:description'], ['twitterImage', 'twitter:image'],
+];
+
+/** The page's social tags that are set, under a Social heading; nothing for rows never checked (non-HTML, older sessions). */
+function socialLines(social: SocialTags | null): DetailField[] {
+  if (!social) return [];
+  const set = SOCIAL_LABELS.filter(([key]) => social[key] !== '').map(([key, name]) => ({ label: `  ${name}`, value: social[key] }));
+  return [{ label: 'Social', value: set.length === 0 ? '(none)' : '' }, ...set];
+}
+
+/** The words no dictionary has, or why there are none; nothing for rows never checked. */
+function spellingLines(result: SpellingResult | null): DetailField[] {
+  if (!result) return [];
+  const { language, words, total, skipped } = result;
+  if (skipped === 'no-dictionary') return [{ label: 'Spelling', value: `Not checked: no dictionary for ${language}` }];
+  if (skipped) return [{ label: 'Spelling', value: `Not checked: the text doesn’t seem to be in the page’s language (${language})` }];
+  if (total === 0) return [{ label: 'Spelling', value: `No mistakes found (${language})` }];
+  return [
+    { label: 'Spelling', value: `${countOf(total, 'possible mistake')} (${language})`, color: 'yellow' },
+    ...words.map(({ word, count, suggestion }) => ({ label: '', value: `${word}${suggestion ? ` → ${suggestion}` : ''}${count > 1 ? ` (${count}×)` : ''}` })),
+    ...(total > words.length ? [{ label: '', value: `… ${total - words.length} more` }] : []),
+  ];
+}
+
+/** The accessibility rules the page breaks, each with its first elements; nothing for rows never checked. */
+function accessibilityLines(result: AccessibilityResult | null): DetailField[] {
+  if (!result) return [];
+  const { violations } = result;
+  const checked = result.engine === 'axe' ? 'axe-core' : 'HTML checks only';
+  return [
+    violations.length === 0
+      ? { label: 'Accessibility', value: `No problems (${checked})` }
+      : { label: 'Accessibility', value: `${countOf(violations.length, 'problem')} (${checked})`, color: 'yellow' },
+    ...violations.flatMap(({ rule, count, samples }) => [
+      { label: '', value: `${ISSUE_BY_ID.get(accessibilityIssueId(rule))?.title ?? rule}: ${countOf(count, 'element')}` },
+      ...samples.map((sample) => ({ label: '', value: `  ${sample}` })),
+    ]),
+  ];
+}
+
 export function buildFields(page: PageData, chain?: RedirectChain, sitemaps?: readonly string[]): DetailField[] {
   const code = page.statusCode;
   const statusColor = code === null
@@ -88,8 +133,31 @@ export function buildFields(page: PageData, chain?: RedirectChain, sitemaps?: re
     },
     { label: 'Word Count', value: String(page.wordCount) },
     { label: 'Response Time', value: `${page.responseTimeMs}ms` },
+    { label: 'Time to First Byte', value: page.ttfbMs === null ? '—' : `${page.ttfbMs}ms` },
+    { label: 'HTML Size', value: formatSize(page.htmlBytes) || '—' },
     { label: 'Content Type', value: page.contentType || '(none)' },
     { label: 'Screenshot', value: page.screenshotPath ?? '—' },
+    ...(page.uncrawlableLinks && page.uncrawlableLinks.count > 0
+      ? [
+        { label: 'Uncrawlable Links', value: String(page.uncrawlableLinks.count), color: 'yellow' as const },
+        ...page.uncrawlableLinks.samples.map((value) => ({ label: '', value })),
+      ]
+      : []),
+    ...(page.structured
+      ? [
+        { label: 'Structured Data', value: page.structured.types.join(', ') || '(none)' },
+        ...page.structured.errors.map((value) => ({ label: '', value, color: 'red' as const })),
+      ]
+      : []),
+    ...spellingLines(page.spelling),
+    ...accessibilityLines(page.accessibility),
+    ...socialLines(page.social),
+    ...(page.custom
+      ? [
+        { label: 'Custom', value: '' },
+        ...Object.entries(page.custom).map(([name, value]) => ({ label: `  ${name}`, value: value === '' ? '(none)' : String(value) })),
+      ]
+      : []),
   ];
   // Values come from crawled pages, which can carry ESC/OSC sequences.
   return fields.map((f) => ({ ...f, value: sanitizeForTerminal(f.value) }));

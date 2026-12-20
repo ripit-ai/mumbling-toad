@@ -15,8 +15,9 @@ export const VIEWPORT_PRESETS: readonly {
     { preset: 'small-mobile', label: 'Small mobile', width: 360, height: 640, mobile: true },
 ];
 
-const MIN_SIDE = 200;
-const MAX_SIDE = 4000;
+/** Smallest and largest window side, in px. */
+export const MIN_SIDE = 200;
+export const MAX_SIDE = 4000;
 
 export function isMobileViewport(v: Viewport): boolean {
     return VIEWPORT_PRESETS.some((p) => p.preset === v.preset && p.mobile);

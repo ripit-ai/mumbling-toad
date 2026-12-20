@@ -1,11 +1,15 @@
 import fs from 'fs';
 import { iterateChains } from '../analysis/redirect-chains.js';
 import { exportToCsv, CSV_COLUMNS, EXPORT_BATCH_SIZE } from './csv.js';
+import { writeGraphml } from './graphml.js';
 import { exportToJson } from './json.js';
+import { structureHtml } from './structure-html.js';
 import {
-  renderIssuesMarkdown, sitemapXml, writeBrokenLinksCsv, writeImagesCsv, writeIssuesCsv, writeRedirectsCsv, writeSitemapsCsv,
+  renderIssuesMarkdown, writeAccessibilityCsv, writeSpellingCsv, sitemapXml, writeBrokenLinksCsv, writeCompareCsv, writeCustomCsv, writeImagesCsv, writeIssuesCsv, writeRedirectsCsv, writeSitemapsCsv,
 } from './reports.js';
+import { hideDirectValues } from '../credentials/spec.js';
 import { rebuildStats } from '../storage/stats.js';
+import { customColumns } from '../components/custom-view-model.js';
 import type { PageQuery } from '../storage/page-query.js';
 import type { Store } from '../storage/store.js';
 
@@ -72,7 +76,7 @@ export function exportResults(
     {
       id: session.id,
       startUrl: session.startUrl,
-      options: session.options,
+      options: { ...session.options, auth: session.options.auth && hideDirectValues(session.options.auth) },
       startedAt: session.startedAt,
       endedAt: session.endedAt,
     },
@@ -165,9 +169,98 @@ export function exportRedirects(store: Store, sessionId: number, domain: string,
 }
 
 /** The issue counts by category, as Markdown, to `<base>-issues.md`. */
+export function exportCustom(store: Store, sessionId: number, domain: string, outDir: string = process.cwd()): string {
+  const session = flushedSession(store, sessionId);
+  const path = `${outDir}/${exportBaseName(domain)}-custom.csv`;
+  writeCustomCsv(store.custom.iterate(sessionId, EXPORT_BATCH_SIZE), customColumns(session.options).map((c) => c.name), path);
+  return path;
+}
+
+/** The accessibility rules each page breaks, to `<base>-accessibility.csv`. */
+export function exportAccessibility(store: Store, sessionId: number, domain: string, outDir: string = process.cwd()): string {
+  flushedSession(store, sessionId);
+  const path = `${outDir}/${exportBaseName(domain)}-accessibility.csv`;
+  writeAccessibilityCsv(store.pages.iterateAccessibility(sessionId, EXPORT_BATCH_SIZE), path);
+  return path;
+}
+
+/** The words in no dictionary across the site, to `<base>-spelling.csv`. */
+export function exportSpelling(store: Store, sessionId: number, domain: string, outDir: string = process.cwd()): string {
+  flushedSession(store, sessionId);
+  const path = `${outDir}/${exportBaseName(domain)}-spelling.csv`;
+  writeSpellingCsv(store.pages.iterateSpelling(sessionId, EXPORT_BATCH_SIZE), path);
+  return path;
+}
+
+/** The site structure as a web page, to `<base>-structure.html`. */
+export function exportStructure(store: Store, sessionId: number, domain: string, outDir: string = process.cwd()): string {
+  flushedSession(store, sessionId);
+  const path = `${outDir}/${exportBaseName(domain)}-structure.html`;
+  fs.writeFileSync(path, structureHtml(store, sessionId));
+  return path;
+}
+
+/** The link graph, to `<base>-links.graphml`. */
+export function exportGraphml(store: Store, sessionId: number, domain: string, outDir: string = process.cwd()): string {
+  flushedSession(store, sessionId);
+  const path = `${outDir}/${exportBaseName(domain)}-links.graphml`;
+  writeGraphml(store, sessionId, path);
+  return path;
+}
+
+/** A comparison with session `baselineId`, to `<base>-compare.csv`: every change row, then every new and fixed issue row. */
+export function exportCompare(store: Store, sessionId: number, baselineId: number, domain: string, outDir: string = process.cwd()): string {
+  flushedSession(store, sessionId);
+  const path = `${outDir}/${exportBaseName(domain)}-compare.csv`;
+  function* rows() {
+    for (const kind of ['changes', 'new-issues', 'fixed-issues'] as const) yield* store.compare.iterate(sessionId, baselineId, kind);
+  }
+  writeCompareCsv(rows(), path);
+  return path;
+}
+
+/** The issue counts by category, as Markdown, to `<base>-issues.md`. */
 export function exportIssuesSummary(store: Store, sessionId: number, domain: string, outDir: string = process.cwd()): string {
   const session = flushedSession(store, sessionId);
   const path = `${outDir}/${exportBaseName(domain)}-issues.md`;
   fs.writeFileSync(path, renderIssuesMarkdown(store.issues.counts(sessionId), { startUrl: session.startUrl, sessionId }));
   return path;
+}
+
+/** A whole-session export: the `E` menu's choices and headless mode's `--export` ids. */
+export type ExportChoice =
+  | 'pages' | 'issues' | 'images' | 'sitemaps' | 'xml-sitemap' | 'broken-links' | 'redirects' | 'issues-summary' | 'custom' | 'accessibility'
+  | 'structure' | 'graphml' | 'spelling';
+
+export const EXPORT_CHOICE_IDS: readonly ExportChoice[] = [
+  'pages', 'issues', 'images', 'sitemaps', 'xml-sitemap', 'broken-links', 'redirects', 'issues-summary', 'custom', 'accessibility',
+  'structure', 'graphml', 'spelling',
+];
+
+/** Write one whole-session export to `outDir`; the paths written (pages writes a CSV and a JSON file). */
+export function exportChoice(
+  store: Store,
+  sessionId: number,
+  choice: ExportChoice,
+  domain: string,
+  outDir: string = process.cwd(),
+): string[] {
+  switch (choice) {
+    case 'pages': {
+      const { csvPath, jsonPath } = exportResults(store, sessionId, domain, outDir, {});
+      return [csvPath, jsonPath];
+    }
+    case 'issues': return [exportIssues(store, sessionId, domain, outDir)];
+    case 'images': return [exportImages(store, sessionId, domain, outDir)];
+    case 'sitemaps': return [exportSitemaps(store, sessionId, domain, outDir)];
+    case 'xml-sitemap': return [exportXmlSitemap(store, sessionId, store.sessions.get(sessionId)!.startUrl, domain, outDir)];
+    case 'broken-links': return [exportBrokenLinks(store, sessionId, domain, outDir)];
+    case 'redirects': return [exportRedirects(store, sessionId, domain, outDir)];
+    case 'issues-summary': return [exportIssuesSummary(store, sessionId, domain, outDir)];
+    case 'accessibility': return [exportAccessibility(store, sessionId, domain, outDir)];
+    case 'structure': return [exportStructure(store, sessionId, domain, outDir)];
+    case 'graphml': return [exportGraphml(store, sessionId, domain, outDir)];
+    case 'spelling': return [exportSpelling(store, sessionId, domain, outDir)];
+    case 'custom': return [exportCustom(store, sessionId, domain, outDir)];
+  }
 }

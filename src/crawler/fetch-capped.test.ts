@@ -1,6 +1,7 @@
 import { gzipSync } from 'node:zlib';
 import { ImpitHttpClient } from '@crawlee/impit-client';
 import { afterEach, describe, expect, it } from 'vitest';
+import { startDeadHost } from '../test-support/dead-host.js';
 import { startFixtureSite, type FixtureRoute, type FixtureSite } from '../test-support/fixture-site.js';
 import { fetchCapped } from './http-client.js';
 
@@ -89,7 +90,8 @@ describe('fetchCapped', () => {
     });
 
     it('reports a request that fails as an error with no status', async () => {
-        const r = await fetchCapped(client, 'http://127.0.0.1:1/sitemap.xml', opts());
+        const dead = await startDeadHost();
+        const r = await fetchCapped(client, `${dead.url}/sitemap.xml`, opts()).finally(dead.close);
         expect(r.status).toBeNull();
         expect(r.error).toEqual(expect.any(String));
         expect(r.body).toBe('');

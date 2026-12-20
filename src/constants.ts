@@ -67,16 +67,23 @@ export const DEFAULT_CRAWL_OPTIONS: CrawlOptions = {
   respectRobotsTxt: true,
   respectMetaRobots: true,
   readSitemaps: true,
+  autoThrottle: true,
   crawlSitemapUrls: true,
   renderJs: false,
   blockAssets: false,
   renderWaitMs: 5000,
   screenshots: "off",
+  accessibility: false,
+  spelling: false,
+  spellingIgnore: [],
   viewport: { preset: "medium-desktop", width: 1366, height: 768 },
   userAgent: "MumblingToad SEO Crawler/1.0",
   robotsUserAgent: "MumblingToad",
   include: [],
   exclude: [],
+  customSearch: [],
+  customExtraction: [],
+  auth: null,
   crawlScope: "subdomain",
 };
 
@@ -92,7 +99,7 @@ export interface ColumnDefinition {
   priority: number;
 }
 
-/** Table column definitions (15 columns, ordered by priority for horizontal scrolling) */
+/** Table column definitions (16 columns, ordered by priority for horizontal scrolling) */
 export const COLUMN_DEFINITIONS: ColumnDefinition[] = [
   { key: "url", label: "URL", minWidth: 35, priority: 1 },
   { key: "statusCode", label: "Status", minWidth: 8, priority: 2 },
@@ -109,4 +116,5 @@ export const COLUMN_DEFINITIONS: ColumnDefinition[] = [
   { key: "inlinksCount", label: "Inlinks", minWidth: 9, priority: 13 },
   { key: "linkScore", label: "Score", minWidth: 8, priority: 14 },
   { key: "inSitemap", label: "Sitemap", minWidth: 10, priority: 15 },
+  { key: "htmlBytes", label: "HTML Size", minWidth: 11, priority: 16 },
 ];

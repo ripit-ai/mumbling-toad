@@ -1,7 +1,8 @@
+import { statSync } from 'node:fs';
 import React, { useEffect, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { useTerminalSize } from '../hooks/use-terminal-size.js';
-import { validateUrl, normalizeUrl } from '../utils.js';
+import { validateUrl, normalizeUrl, sanitizeForTerminal } from '../utils.js';
 import { gradientColor, splashLines, WORDMARK } from './splash.js';
 
 /** Splash animation step: the toad blinks for one step in BLINK_EVERY, and mumbles anew every MUMBLE_EVERY. */
@@ -44,18 +45,31 @@ const Splash: React.FC<{ animate: boolean }> = ({ animate }) => {
 
 interface PromptProps {
   onSubmit: (url: string) => void;
+  /** The path of an existing file was entered: start a list crawl of it. Resolves with an error to show, or null. */
+  onSubmitFile?: (path: string) => Promise<string | null>;
   onOpenOptions: () => void;
   onOpenSessions?: () => void;
   onQuit: () => void;
   initialValue?: string;
   isActive?: boolean;
   onValueChange?: (value: string) => void;
+  /** Shown under the input until the next key, e.g. why the last crawl didn't start. */
+  message?: string;
 }
 
 
-export const Prompt: React.FC<PromptProps> = ({ onSubmit, onOpenOptions, onOpenSessions, onQuit, initialValue = '', isActive = true, onValueChange }) => {
+/** True when `path` names an existing regular file. */
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+export const Prompt: React.FC<PromptProps> = ({ onSubmit, onSubmitFile, onOpenOptions, onOpenSessions, onQuit, initialValue = '', isActive = true, onValueChange, message }) => {
   const [value, setValue] = useState(initialValue);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(message ?? null);
   const terminal = useTerminalSize();
   
   const termHeight = terminal.rows || 24;
@@ -86,6 +100,12 @@ export const Prompt: React.FC<PromptProps> = ({ onSubmit, onOpenOptions, onOpenS
         return;
       }
       
+      const path = value.trim();
+      if (onSubmitFile && isFile(path)) {
+        void onSubmitFile(path).then((message) => setError(message));
+        return;
+      }
+
       const validation = validateUrl(value);
       if (!validation.valid) {
         setError(validation.error || 'Invalid URL');
@@ -130,11 +150,11 @@ export const Prompt: React.FC<PromptProps> = ({ onSubmit, onOpenOptions, onOpenS
         </Box>
         {error && (
           <Box marginTop={1}>
-            <Text color="red">! {error}</Text>
+            <Text color="red">! {sanitizeForTerminal(error)}</Text>
           </Box>
         )}
         <Box marginTop={1}>
-          <Text color="gray" dimColor>Type domain and press Enter (e.g., example.com)</Text>
+          <Text color="gray" dimColor>Type domain and press Enter (e.g., example.com), or the path of a URL list file</Text>
         </Box>
         <Box marginTop={1}>
           <Text color="gray" dimColor>Ctrl+O Settings | Ctrl+S Sessions | Esc Quit</Text>

@@ -166,6 +166,112 @@ describe('openDatabase', () => {
         db.close();
     });
 
+    it('upgrades a version 11 database to 12: existing pages have no TTFB or HTML size', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        for (const m of MIGRATIONS.slice(0, 11)) raw.exec(m);
+        raw.exec('PRAGMA user_version = 11');
+        raw.exec(`INSERT INTO sessions (id, start_url, options_json, status, created_at, updated_at)
+                  VALUES (1, 'https://a.test/', '{}', 'stopped', 0, 0)`);
+        raw.exec(`INSERT INTO urls (session_id, id, url) VALUES (1, 1, 'https://a.test/')`);
+        raw.exec(`INSERT INTO pages (session_id, url_id, seq, fetch_status) VALUES (1, 1, 1, 'ok')`);
+        raw.close();
+        const store = Store.open(p);
+        expect(store.pages.getByUrl(1, 'https://a.test/')).toMatchObject({ fetchStatus: 'ok', ttfbMs: null, htmlBytes: null });
+        store.close();
+    });
+
+    it('upgrades a version 12 database to 13: existing pages have no accessibility result', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        for (const m of MIGRATIONS.slice(0, 12)) raw.exec(m);
+        raw.exec('PRAGMA user_version = 12');
+        raw.exec(`INSERT INTO sessions (id, start_url, options_json, status, created_at, updated_at)
+                  VALUES (1, 'https://a.test/', '{}', 'stopped', 0, 0)`);
+        raw.exec(`INSERT INTO urls (session_id, id, url) VALUES (1, 1, 'https://a.test/')`);
+        raw.exec(`INSERT INTO pages (session_id, url_id, seq, fetch_status) VALUES (1, 1, 1, 'ok')`);
+        raw.close();
+        const store = Store.open(p);
+        expect(store.pages.getByUrl(1, 'https://a.test/')).toMatchObject({ fetchStatus: 'ok', accessibility: null });
+        store.close();
+    });
+
+    it('upgrades a version 13 database to 14: existing pages were not spell checked', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        for (const m of MIGRATIONS.slice(0, 13)) raw.exec(m);
+        raw.exec('PRAGMA user_version = 13');
+        raw.exec(`INSERT INTO sessions (id, start_url, options_json, status, created_at, updated_at)
+                  VALUES (1, 'https://a.test/', '{}', 'stopped', 0, 0)`);
+        raw.exec(`INSERT INTO urls (session_id, id, url) VALUES (1, 1, 'https://a.test/')`);
+        raw.exec(`INSERT INTO pages (session_id, url_id, seq, fetch_status) VALUES (1, 1, 1, 'ok')`);
+        raw.close();
+        const store = Store.open(p);
+        expect(store.pages.getByUrl(1, 'https://a.test/')).toMatchObject({ fetchStatus: 'ok', spelling: null });
+        expect(store.sessions.get(1)!.options).toMatchObject({ spelling: false, spellingIgnore: [] });
+        store.close();
+    });
+
+    it('upgrades a version 6 database to 7: existing sessions are spider sessions with no list', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        for (const m of MIGRATIONS.slice(0, 6)) raw.exec(m);
+        raw.exec('PRAGMA user_version = 6');
+        raw.exec(`INSERT INTO sessions (id, start_url, options_json, status, created_at, updated_at)
+                  VALUES (1, 'https://a.test/', '{}', 'stopped', 0, 0)`);
+        raw.close();
+        const db = openDatabase(p);
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: MIGRATIONS.length });
+        expect(db.prepare('SELECT mode, list_source FROM sessions').get()).toEqual({ mode: 'spider', list_source: null });
+        expect(db.prepare('SELECT COUNT(*) AS n FROM list_urls').get()).toEqual({ n: 0 });
+        db.close();
+    });
+
+    it('upgrades a version 7 database to 8: content columns on pages', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        for (const m of MIGRATIONS.slice(0, 7)) raw.exec(m);
+        raw.exec('PRAGMA user_version = 7');
+        raw.close();
+        const db = openDatabase(p);
+        const cols = db.prepare('PRAGMA table_info(pages)').all().map((r) => r['name']);
+        expect(cols).toEqual(expect.arrayContaining(['content_hash', 'content_minhash', 'lorem_ipsum']));
+        db.close();
+    });
+
+    it('upgrades a version 8 database to 9: custom values on pages', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        for (const m of MIGRATIONS.slice(0, 8)) raw.exec(m);
+        raw.exec('PRAGMA user_version = 8');
+        raw.close();
+        const db = openDatabase(p);
+        expect(db.prepare('PRAGMA table_info(pages)').all().map((r) => r['name'])).toContain('custom_json');
+        db.close();
+    });
+
+    it('upgrades a version 9 database to 10: social tags and uncrawlable links on pages', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        for (const m of MIGRATIONS.slice(0, 9)) raw.exec(m);
+        raw.exec('PRAGMA user_version = 9');
+        raw.close();
+        const db = openDatabase(p);
+        expect(db.prepare('PRAGMA table_info(pages)').all().map((r) => r['name'])).toEqual(expect.arrayContaining(['social_json', 'uncrawlable_json']));
+        db.close();
+    });
+
+    it('upgrades a version 10 database to 11: hreflang entries and structured data on pages', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        for (const m of MIGRATIONS.slice(0, 10)) raw.exec(m);
+        raw.exec('PRAGMA user_version = 10');
+        raw.close();
+        const db = openDatabase(p);
+        expect(db.prepare('PRAGMA table_info(pages)').all().map((r) => r['name'])).toEqual(expect.arrayContaining(['hreflang_json', 'structured_json']));
+        db.close();
+    });
+
     it('upgrades a version 4 database to 5: image tables, and existing queue rows are not resources', () => {
         const p = tmpFile();
         const raw = new DatabaseSync(p);
@@ -193,7 +299,7 @@ describe('openDatabase', () => {
                   VALUES (1, 'https://a.test/', '{}', 'stopped', 0, 0)`);
         raw.close();
         const db = openDatabase(p);
-        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 });
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: MIGRATIONS.length });
         expect(db.prepare('SELECT sitemaps_read_at FROM sessions').get()).toEqual({ sitemaps_read_at: null });
         expect(db.prepare('SELECT COUNT(*) AS n FROM sitemaps').get()).toEqual({ n: 0 });
         expect(db.prepare('SELECT COUNT(*) AS n FROM sitemap_urls').get()).toEqual({ n: 0 });

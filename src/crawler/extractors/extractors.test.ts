@@ -6,6 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import * as cheerio from 'cheerio';
 import { runExtractors, getContentType } from './index.js';
+import { validHreflangCode } from './hreflang.js';
 import { deriveIndexability } from '../indexability.js';
 
 const fakeResponse = (status: number, headers: Record<string, string | string[]> = {}): Response =>
@@ -373,5 +374,164 @@ describe('audit extraction fixes', () => {
     expect(performance.now() - t).toBeLessThan(500);
     const { fields } = analyze(`<img src="http://x/${'a'.repeat(5000)}">`);
     expect(fields.mixedContent!.urls[0]).toHaveLength(2048);
+  });
+});
+
+describe('content extractor', () => {
+  const page = (nav: string, main: string) => `<html><body><nav>${nav}</nav><main>${main}</main><footer>${nav} footer</footer><script>var x = 1;</script></body></html>`;
+  const body = Array.from({ length: 40 }, (_, i) => `word${i}`).join(' ');
+
+  it('ignores nav, footer and scripts', () => {
+    const a = analyze(page('Home About', body)).fields;
+    const b = analyze(page('Shop Contact Blog', body)).fields;
+    expect(a.contentHash).toMatch(/^[0-9a-f]{32}$/);
+    expect(a.contentHash).toBe(b.contentHash);
+    expect(a.contentMinhash).toEqual(b.contentMinhash);
+    expect(analyze(page('Home', `${body} more`)).fields.contentHash).not.toBe(a.contentHash);
+  });
+
+  it('flags lorem ipsum', () => {
+    expect(analyze(page('', 'Lorem Ipsum dolor sit amet')).fields.loremIpsum).toBe(true);
+    expect(analyze(page('', body)).fields.loremIpsum).toBe(false);
+  });
+
+  it('gives null hash and signature for an empty body', () => {
+    const f = analyze('<html><body><nav>menu</nav></body></html>').fields;
+    expect(f.contentHash).toBeNull();
+    expect(f.contentMinhash).toBeNull();
+  });
+});
+
+describe('social extractor', () => {
+  const head = (tags: string) => `<html><head>${tags}</head><body>x</body></html>`;
+
+  it('reads Open Graph and X tags, first of each, trimmed, URLs resolved', () => {
+    const f = analyze(head(
+      '<meta property="og:title" content=" Shared title "><meta property="og:title" content="second">' +
+      '<meta property="og:description" content="Desc"><meta property="og:image" content="/img/a.png">' +
+      '<meta property="og:url" content="//example.com/page#top"><meta property="og:type" content="article">' +
+      '<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="TT">' +
+      '<meta name="twitter:description" content="TD"><meta name="twitter:image" content="https://cdn.example.com/t.png">',
+    ), { url: 'https://example.com/dir/page' }).fields;
+    expect(f.social).toEqual({
+      ogTitle: 'Shared title', ogDescription: 'Desc', ogImage: 'https://example.com/img/a.png', ogUrl: 'https://example.com/page#top',
+      ogType: 'article', twitterCard: 'summary_large_image', twitterTitle: 'TT', twitterDescription: 'TD',
+      twitterImage: 'https://cdn.example.com/t.png',
+    });
+  });
+
+  it('accepts og: tags written with name= and twitter: tags written with property=', () => {
+    const f = analyze(head('<meta name="og:title" content="A"><meta property="twitter:card" content="summary">')).fields;
+    expect(f.social).toMatchObject({ ogTitle: 'A', twitterCard: 'summary' });
+  });
+
+  it('gives empty strings for missing tags and caps long values at 500 characters', () => {
+    const f = analyze(head(`<meta property="og:description" content="${'d'.repeat(900)}">`)).fields;
+    expect(f.social!.ogTitle).toBe('');
+    expect(f.social!.ogImage).toBe('');
+    expect(f.social!.ogDescription).toHaveLength(500);
+  });
+});
+
+describe('uncrawlable links extractor', () => {
+  const body = (html: string) => analyze(`<html><body>${html}</body></html>`).fields.uncrawlableLinks;
+
+  it('counts <a> without href, javascript: links and onclick navigation', () => {
+    const u = body(
+      '<a>Shop</a><a href="javascript:void(0)">Menu</a><a href=" JavaScript:go()">Go</a>' +
+      '<span onclick="location.href=\'/p\'">P</span><div onclick="window.open(\'/q\')">Q</div><button onclick="router.navigate(\'/r\')">R</button>',
+    );
+    expect(u!.count).toBe(6);
+    expect(u!.samples[0]).toBe('<a>Shop</a>');
+  });
+
+  it('ignores named anchors, real links and onclick handlers that do not navigate', () => {
+    expect(body('<a name="top"></a><a id="s1"></a><a href="/x">x</a><a href="#">top</a><span onclick="toggle()">t</span>')).toEqual({ count: 0, samples: [] });
+  });
+
+  it('counts an <a> without href that has an onclick or a role even with a name', () => {
+    expect(body('<a name="x" onclick="go()">x</a><a id="y" role="link">y</a>')!.count).toBe(2);
+  });
+
+  it('keeps 5 samples of at most 200 characters', () => {
+    const u = body(Array.from({ length: 8 }, (_, i) => `<a class="${'c'.repeat(300)}">${i}</a>`).join(''));
+    expect(u!.count).toBe(8);
+    expect(u!.samples).toHaveLength(5);
+    expect(u!.samples.every((s) => s.length === 200)).toBe(true);
+  });
+});
+
+describe('hreflang extractor', () => {
+  it('reads HTML alternates and Link header entries, resolved, with codes trimmed', () => {
+    const f = analyze(
+      '<html><head><link rel="alternate" hreflang=" en-GB " href="/en/"><link rel="alternate" hreflang="x-default" href="https://example.com/">' +
+      '<link rel="alternate" href="/no-lang"><link rel="alternate stylesheet" hreflang="de" href="/de/"></head><body></body></html>',
+      { url: 'https://example.com/page', headers: { link: '<https://example.com/fr/>; rel="alternate"; hreflang="fr", <https://example.com/c>; rel=canonical' } },
+    ).fields;
+    expect(f.hreflang).toEqual([
+      { code: 'en-GB', url: 'https://example.com/en/', source: 'html' },
+      { code: 'x-default', url: 'https://example.com/', source: 'html' },
+      { code: 'de', url: 'https://example.com/de/', source: 'html' },
+      { code: 'fr', url: 'https://example.com/fr/', source: 'header' },
+    ]);
+  });
+
+  it('drops non-http targets and keeps at most 500 entries', () => {
+    const many = Array.from({ length: 520 }, (_, i) => `<link rel="alternate" hreflang="en" href="/p${i}">`).join('');
+    const f = analyze(`<html><head><link rel="alternate" hreflang="fr" href="mailto:x@y.z">${many}</head></html>`).fields;
+    expect(f.hreflang).toHaveLength(500);
+    expect(f.hreflang![0]!.url).toBe('https://example.com/p0');
+  });
+
+  it('gives an empty list for a page without alternates', () => {
+    expect(analyze('<html><head></head><body></body></html>').fields.hreflang).toEqual([]);
+  });
+});
+
+describe('validHreflangCode', () => {
+  it.each([
+    ['en', true], ['EN-gb', true], ['x-default', true], ['X-Default', true], ['zh-Hant', true], ['zh-Hant-TW', true],
+    ['pt-BR', true], ['en_GB', false], ['eng', false], ['en-UK', false], ['xx', false], ['en-GBR', false], ['', false], ['zh-Han', false],
+  ])('%s → %s', (code, valid) => {
+    expect(validHreflangCode(code)).toBe(valid);
+  });
+});
+
+describe('structured data extractor', () => {
+  const ld = (json: string, type = 'application/ld+json') => `<script type="${type}">${json}</script>`;
+  const sd = (head: string, body = '') => analyze(`<html><head>${head}</head><body>${body}</body></html>`).fields.structured;
+
+  it('collects @type from top-level objects, arrays, @graph and type arrays, then Microdata itemtypes', () => {
+    const s = sd(
+      ld('{"@context":"https://schema.org","@type":"Article","author":{"@type":"Person"}}') +
+      ld('[{"@type":"BreadcrumbList"},{"@type":["Product","Thing"]}]', 'Application/LD+JSON; charset=utf-8') +
+      ld('{"@context":"https://schema.org","@graph":[{"@type":"WebSite"},{"@type":"Article"}]}'),
+      '<div itemscope itemtype="https://schema.org/Recipe"><span itemscope itemtype="http://schema.org/NutritionInformation"></span></div>',
+    );
+    expect(s).toEqual({
+      types: ['Article', 'BreadcrumbList', 'Product', 'Thing', 'WebSite', 'Recipe', 'NutritionInformation'],
+      jsonLdBlocks: 3, errors: [], microdata: 2,
+    });
+  });
+
+  it('reports blocks that fail to parse or have no @type, numbered from 1', () => {
+    const s = sd(ld('{"@type":"Article",}') + ld('{"name":"x"}') + ld('{"@type":"Event"}'));
+    expect(s!.types).toEqual(['Event']);
+    expect(s!.jsonLdBlocks).toBe(3);
+    expect(s!.errors).toHaveLength(2);
+    expect(s!.errors[0]).toMatch(/^block 1: /);
+    expect(s!.errors[1]).toBe('block 2: no @type');
+  });
+
+  it('skips blocks over 1 MB, and caps errors at 5 and types at 50', () => {
+    expect(sd(ld(`{"@type":"Big","x":"${'a'.repeat(1_100_000)}"}`))!.errors).toEqual(['block 1: over 1 MB']);
+    const broken = Array.from({ length: 8 }, () => ld('{')).join('');
+    expect(sd(broken)!.errors).toHaveLength(5);
+    const many = ld(`[${Array.from({ length: 60 }, (_, i) => `{"@type":"T${i}"}`).join(',')}]`);
+    expect(sd(many)!.types).toHaveLength(50);
+  });
+
+  it('gives empty results for a page without structured data', () => {
+    expect(sd('')).toEqual({ types: [], jsonLdBlocks: 0, errors: [], microdata: 0 });
   });
 });

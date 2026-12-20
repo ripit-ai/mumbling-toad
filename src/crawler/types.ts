@@ -2,6 +2,8 @@
  * Shared TypeScript types for the SEO crawler TUI application.
  */
 
+import type { AuthSetting } from '../credentials/spec.js';
+
 /** Lifecycle status of a persisted crawl session. */
 export type SessionStatus = 'running' | 'paused' | 'interrupted' | 'stopped' | 'finished';
 
@@ -46,11 +48,17 @@ export interface CrawlStats {
   /** Distribution of content types (e.g., {"text/html": 45, "application/pdf": 2}) */
   contentTypes: Record<string, number>;
 
+  /** Fetched pages by crawl depth (see `depthKey`), e.g. {"0": 1, "1": 12}. Stats saved before this existed lack it. */
+  depths?: Record<string, number>;
+
   /** Sum of all responseTimeMs values for crawled pages */
   totalResponseTimeMs: number;
 
   /** Total time spent paused in milliseconds (used to freeze elapsed/pages-per-second while paused) */
   pausedDurationMs: number;
+
+  /** While auto throttle has slowed the crawl: its current pace. Null or absent otherwise. */
+  throttle?: { concurrency: number; delayMs: number } | null;
 }
 
 /** Screenshot capture mode for rendered pages. */
@@ -101,6 +109,9 @@ export interface CrawlOptions {
   /** Whether to render JavaScript (default: false) */
   renderJs: boolean;
 
+  /** Slow down when the server answers 429/503 or stops answering, and speed back up after (default: true). */
+  autoThrottle: boolean;
+
   /** Block images, fonts and media in the browser (default: false) */
   blockAssets: boolean;
 
@@ -112,6 +123,15 @@ export interface CrawlOptions {
 
   /** Screenshot capture mode (default: 'off') */
   screenshots: ScreenshotMode;
+
+  /** Run axe-core's accessibility rules in rendered pages; needs renderJs (default: false) */
+  accessibility: boolean;
+
+  /** Look for spelling mistakes in each page's text (default: false) */
+  spelling: boolean;
+
+  /** Words the spell check accepts, in any case; at most 1,000 entries */
+  spellingIgnore: string[];
 
   /** Browser viewport (default: medium desktop 1366x768) */
   viewport: Viewport;
@@ -133,6 +153,18 @@ export interface CrawlOptions {
    * 'domain': every host under the start host's registered domain (the start host alone when it has none).
    */
   crawlScope: CrawlScope;
+
+  /** Custom search rules, one line each (see crawler/custom-rules.ts); at most 20 */
+  customSearch: string[];
+
+  /** Custom extraction rules, one line each (see crawler/custom-rules.ts); at most 20 */
+  customExtraction: string[];
+
+  /**
+   * Credentials for sites that need them, as written by the person: references and paths, which are read when a
+   * crawl starts (default: null)
+   */
+  auth: AuthSetting | null;
 }
 
 /** The crawl boundary: see CrawlOptions.crawlScope. */
@@ -192,6 +224,73 @@ export interface MixedContent {
 }
 
 /** Fields the audit checks read; null when not extracted (non-HTML rows, rows from older databases). */
+/** Open Graph and X (Twitter) Card tags; '' when a tag is absent. */
+export interface SocialTags {
+  ogTitle: string;
+  ogDescription: string;
+  ogImage: string;
+  ogUrl: string;
+  ogType: string;
+  twitterCard: string;
+  twitterTitle: string;
+  twitterDescription: string;
+  twitterImage: string;
+}
+
+/** One hreflang alternate: the code as written (trimmed), the resolved URL, and where it was declared. */
+export interface HreflangEntry {
+  code: string;
+  url: string;
+  source: 'html' | 'header';
+}
+
+/** JSON-LD and Microdata found on a page. */
+export interface StructuredData {
+  /** Unique @type / itemtype names, first seen first (at most 50). */
+  types: string[];
+  jsonLdBlocks: number;
+  /** `block N: …` per failing or typeless block (at most 5). */
+  errors: string[];
+  /** Microdata items (`[itemscope][itemtype]`). */
+  microdata: number;
+}
+
+/** Link-like elements a crawler can't follow: how many, and the first few as (cut) outer HTML. */
+export interface UncrawlableLinks {
+  count: number;
+  samples: string[];
+}
+
+/** A word no dictionary has, how often the page uses it, and a likely correction. */
+export interface SpellingWord {
+  word: string;
+  count: number;
+  suggestion: string | null;
+}
+
+export interface SpellingResult {
+  /** The language checked against (its primary code). */
+  language: string;
+  /** Different unknown words; `words` holds the first 50. */
+  total: number;
+  words: SpellingWord[];
+  /** Why the page was not checked: no dictionary for its language, or text in another language than it says. */
+  skipped?: 'no-dictionary' | 'other-language';
+}
+
+/** One accessibility rule the page breaks (axe-core's rule name): how many elements, and the first few as (cut) HTML. */
+export interface AccessibilityViolation {
+  rule: string;
+  count: number;
+  samples: string[];
+}
+
+/** `axe`: axe-core ran in the rendered page. `html`: only the few rules that plain HTML can prove. */
+export interface AccessibilityResult {
+  engine: 'axe' | 'html';
+  violations: AccessibilityViolation[];
+}
+
 export interface AuditFields {
   titleCount: number | null;
   metaDescriptionCount: number | null;
@@ -211,6 +310,18 @@ export interface AuditFields {
   insecureFormCount: number | null;
   unsafeBlankCount: number | null;
   protocolRelativeCount: number | null;
+  /** MD5 of the page's content text (body without nav, footer and non-text elements); null when empty. */
+  contentHash: string | null;
+  /** MinHash signature of the content text (see crawler/minhash.ts), 256 bytes; null under 3 words. */
+  contentMinhash: Uint8Array | null;
+  loremIpsum: boolean | null;
+  social: SocialTags | null;
+  uncrawlableLinks: UncrawlableLinks | null;
+  hreflang: HreflangEntry[] | null;
+  structured: StructuredData | null;
+  accessibility: AccessibilityResult | null;
+  /** Null when spelling wasn't checked: the option was off, or the page didn't load. */
+  spelling: SpellingResult | null;
 }
 
 export const NO_AUDIT_FIELDS: AuditFields = {
@@ -232,6 +343,15 @@ export const NO_AUDIT_FIELDS: AuditFields = {
   insecureFormCount: null,
   unsafeBlankCount: null,
   protocolRelativeCount: null,
+  contentHash: null,
+  contentMinhash: null,
+  loremIpsum: null,
+  social: null,
+  uncrawlableLinks: null,
+  hreflang: null,
+  structured: null,
+  accessibility: null,
+  spelling: null,
 };
 
 /** A persisted crawled page (SQLite-backed). */
@@ -243,7 +363,12 @@ export interface PageData extends AuditFields {
   fetchStatus: FetchStatus;
   errorMessage: string | null;
   contentType: string;
+  /** Request sent to the end of the download (to the headers when no body is read); 0 without a response. */
   responseTimeMs: number;
+  /** Request sent to response headers; null without a response, or for a page crawled before it was recorded. */
+  ttfbMs: number | null;
+  /** Uncompressed bytes of HTML the server sent (not the rendered page); null when none was downloaded. */
+  htmlBytes: number | null;
   crawlDepth: number;
   title: string;
   metaDescription: string;
@@ -266,6 +391,8 @@ export interface PageData extends AuditFields {
   linkScore: number | null;
   /** Sitemaps that list the page (0: none, or no sitemap read). */
   inSitemap: number;
+  /** Custom search counts and extraction values by rule name; null without rules or for non-HTML rows. */
+  custom: Record<string, string | number> | null;
 }
 
 export type NewPage = Omit<PageData, 'seq' | 'inlinksCount' | 'uniqueInlinksCount' | 'linkScore' | 'inSitemap'>;

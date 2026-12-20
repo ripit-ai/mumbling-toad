@@ -43,6 +43,24 @@ export function elapsedMs(stats: CrawlStats, now: number): number {
   return Math.max(0, (stats.endTime || now) - stats.startTime - stats.pausedDurationMs);
 }
 
+const DEPTH_BAR_WIDTH = 10;
+const EIGHTHS = ['', '▏', '▎', '▍', '▌', '▋', '▊', '▉'];
+
+/** One row per depth with a bar against the largest; none when every page is at depth 0, as in a list crawl. */
+function depthRows(depths: Record<string, number>): StatRow[] {
+  const entries = Object.entries(depths).sort(([a], [b]) => parseInt(a, 10) - parseInt(b, 10));
+  if (entries.every(([depth]) => depth === '0')) return [];
+  const most = Math.max(...entries.map(([, n]) => n));
+  return [
+    { type: 'label', label: 'Crawl Depth:', labelDim: true },
+    ...entries.map(([depth, n]): StatRow => {
+      const eighths = Math.max(1, Math.round((n / most) * DEPTH_BAR_WIDTH * 8));
+      const bar = '█'.repeat(Math.floor(eighths / 8)) + EIGHTHS[eighths % 8];
+      return { type: 'pair', label: `${depth.padEnd(3)} ${bar}`, value: String(n), valueColor: 'blue' };
+    }),
+  ];
+}
+
 export function buildStatRows(stats: CrawlStats, now: number): StatRow[] {
   const elapsed = elapsedMs(stats, now);
   const elapsedSeconds = elapsed / 1000;
@@ -56,6 +74,14 @@ export function buildStatRows(stats: CrawlStats, now: number): StatRow[] {
     { type: 'pair', label: 'Pages in Queue:', value: String(stats.pagesInQueue), valueColor: 'yellow', valueBold: true },
     { type: 'pair', label: 'Errors:', value: String(stats.errors), valueColor: stats.errors > 0 ? 'red' : 'green', valueBold: true },
     { type: 'pair', label: 'Blocked (robots.txt):', value: String(stats.blockedByRobots), valueColor: stats.blockedByRobots > 0 ? 'yellow' : undefined },
+    ...(stats.throttle
+      ? [{
+          type: 'pair' as const,
+          label: 'Throttled:',
+          value: `${stats.throttle.concurrency} worker${stats.throttle.concurrency === 1 ? '' : 's'} · ${(stats.throttle.delayMs / 1000).toFixed(1)} s delay`,
+          valueColor: 'yellow' as const,
+        }]
+      : []),
     { type: 'separator' },
     { type: 'pair', label: 'Elapsed Time:', value: formatDuration(elapsed) },
     { type: 'pair', label: 'Pages/Second:', value: pagesPerSecond },
@@ -81,6 +107,7 @@ export function buildStatRows(stats: CrawlStats, now: number): StatRow[] {
     rows.push({ type: 'pair', label: sanitizeForTerminal(type), value: String(count), valueColor: 'cyan' });
   }
 
+  rows.push(...depthRows(stats.depths ?? {}));
   return rows;
 }
 
@@ -88,7 +115,7 @@ const SCROLLBAR_WIDTH = 1;
 const TITLE_HEIGHT = 2;
 const BORDER_HEIGHT = 2;
 
-export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(({ stats, isFocused = false, availableHeight }, ref) => {
+export const Sidebar = forwardRef<SidebarHandle, SidebarProps>(function Sidebar({ stats, isFocused = false, availableHeight }, ref) {
   const [scrollOffset, setScrollOffset] = useState(0);
 
   // The UI keeps its own clock: once a second while the run is timing, whatever the crawl is doing.

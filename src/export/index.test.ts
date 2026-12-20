@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { redirectChains } from '../analysis/redirect-chains.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ISSUE_BY_ID } from '../analysis/issues/registry.js';
 import { Store } from '../storage/store.js';
 import { tmpDir } from '../storage/test-helpers.js';
 import { makeNewPage, makeSession, seedPages } from '../test-support/pages.js';
@@ -9,6 +10,9 @@ import {
   CSV_COLUMNS,
   exportBaseName,
   exportBrokenLinks,
+  exportChoice,
+  exportCompare,
+  exportCustom,
   exportImages,
   exportSitemaps,
   exportXmlSitemap,
@@ -73,6 +77,13 @@ describe('exportResults', () => {
     expect(out.session.options).toBeDefined();
     expect(out.stats.pagesCrawled).toBe(3);
     expect(out.pages).toHaveLength(3);
+  });
+
+  it('writes TTFB and HTML size on each JSON page', () => {
+    store.pages.upsert(sid, makeNewPage('https://example.com/sized', { ttfbMs: 120, htmlBytes: 4096 }));
+    const { jsonPath } = exportResults(store, sid, 'example.com', dir);
+    const pages = JSON.parse(readFileSync(jsonPath, 'utf8')).pages as { url: string }[];
+    expect(pages.find((p) => p.url.endsWith('/sized'))).toMatchObject({ ttfbMs: 120, htmlBytes: 4096 });
   });
 
   it('includes rows still waiting in the write buffer', () => {
@@ -256,5 +267,88 @@ describe('reports', () => {
       'https://e.com/a.png,200,image/png,2048,,1,0,"A, ""quoted"""',
       'https://cdn.test/b.png,,,,,1,1,',
     ]);
+  });
+});
+
+describe('custom export', () => {
+  it('writes one column per rule, searches first, raw values', () => {
+    const store = Store.open(':memory:');
+    const sid = makeSession(store, 'https://e.com/', { customSearch: ['GTM: contains gtm'], customExtraction: ['Price: text .p'] });
+    store.pages.upsert(sid, makeNewPage('https://e.com/a', { custom: { GTM: 2, Price: '=1+1' } }));
+    store.pages.upsert(sid, makeNewPage('https://e.com/b', { custom: null }));
+    const dir = tmpDir();
+    const path = exportCustom(store, sid, 'e.com', dir);
+    expect(path).toMatch(/-custom\.csv$/);
+    expect(readFileSync(path, 'utf8').trim().split('\n')).toEqual(['url,GTM,Price', "https://e.com/a,2,'=1+1"]);
+    expect(exportChoice(store, sid, 'custom', 'e.com', dir)[0]).toMatch(/-custom\.csv$/);
+    store.close();
+  });
+});
+
+describe('accessibility export', () => {
+  it('writes a row per page and rule, with axe\u2019s wording and link', () => {
+    const store = Store.open(':memory:');
+    const sid = makeSession(store, 'https://e.com/');
+    const page = (path: string, over: Parameters<typeof makeNewPage>[1]) => store.pages.upsert(sid, makeNewPage(`https://e.com${path}`, over));
+    page('/a', { accessibility: { engine: 'axe', violations: [
+      { rule: 'color-contrast', count: 2, samples: ['<p>=1</p>', '<i>2</i>'] }, { rule: 'region', count: 1, samples: [] }, { rule: 'from-a-newer-axe', count: 1, samples: [] },
+    ] } });
+    page('/b', { accessibility: { engine: 'html', violations: [{ rule: 'label', count: 1, samples: ['<input>'] }] } });
+    page('/ok', { accessibility: { engine: 'axe', violations: [] } });
+    page('/gone', { fetchStatus: 'http-error', statusCode: 404, accessibility: { engine: 'html', violations: [{ rule: 'label', count: 1, samples: [] }] } });
+    page('/old', { accessibility: null });
+    const [path] = exportChoice(store, sid, 'accessibility', 'e.com', tmpDir());
+    expect(path).toMatch(/-accessibility\.csv$/);
+    const help = (rule: string) => ISSUE_BY_ID.get(`a11y-${rule}`)!.howToFix.replace('See ', '');
+    const title = (rule: string) => ISSUE_BY_ID.get(`a11y-${rule}`)!.title;
+    expect(readFileSync(path!, 'utf8').trim().split('\n')).toEqual([
+      'url,rule,impact,wcag,problem,elements,sample,engine,help',
+      `https://e.com/a,color-contrast,serious,1.4.3 (AA),${title('color-contrast')},2,<p>=1</p>,axe,${help('color-contrast')}`,
+      `https://e.com/a,region,moderate,best practice,${title('region')},1,,axe,${help('region')}`,
+      'https://e.com/a,from-a-newer-axe,,,,1,,axe,',
+      `https://e.com/b,label,critical,4.1.2 (A),${title('label')},1,<input>,html,${help('label')}`,
+    ]);
+    store.close();
+  });
+});
+
+describe('spelling export', () => {
+  it('writes a row per word across the pages, the most widespread first', () => {
+    const store = Store.open(':memory:');
+    const sid = makeSession(store, 'https://e.com/');
+    const page = (path: string, words: [string, number, string | null][], language = 'en') =>
+      store.pages.upsert(sid, makeNewPage(`https://e.com${path}`, { spelling: { language, total: words.length, words: words.map(([word, count, suggestion]) => ({ word, count, suggestion })) } }));
+    page('/a', [['teh', 2, 'the'], ['acmee', 1, null]]);
+    page('/b', [['acmee', 3, null], ['constructorr', 1, 'constructor']]);
+    page('/c', [['teh', 1, 'tee']], 'fr');
+    store.pages.upsert(sid, makeNewPage('https://e.com/unchecked'));
+    const [path] = exportChoice(store, sid, 'spelling', 'e.com', tmpDir());
+    expect(path).toMatch(/-spelling\.csv$/);
+    expect(readFileSync(path!, 'utf8').trim().split('\n')).toEqual([
+      'word,suggestion,pages,occurrences,language,example_url',
+      'acmee,,2,4,en,https://e.com/a',
+      'constructorr,constructor,1,1,en,https://e.com/b',
+      'teh,the,1,2,en,https://e.com/a',
+      'teh,tee,1,1,fr,https://e.com/c',
+    ]);
+    store.close();
+  });
+});
+
+describe('compare export', () => {
+  it('writes every change row, then every issue row', () => {
+    const store = Store.open(':memory:');
+    const base = makeSession(store, 'https://e.com/');
+    const cur = makeSession(store, 'https://e.com/');
+    store.pages.upsert(base, makeNewPage('https://e.com/gone', { wordCount: 500 }));
+    store.pages.upsert(cur, makeNewPage('https://e.com/new', { wordCount: 500, statusCode: 404, fetchStatus: 'http-error' }));
+    const path = exportCompare(store, cur, base, 'e.com', tmpDir());
+    expect(path).toMatch(/-compare\.csv$/);
+    const lines = readFileSync(path, 'utf8').trim().split('\n');
+    expect(lines[0]).toBe('kind,url,details,issue_id,issue,priority');
+    expect(lines[1]).toBe('added,https://e.com/new,,,,');
+    expect(lines[2]).toBe('removed,https://e.com/gone,,,,');
+    expect(lines).toContain('new-issue,https://e.com/new,404,response-4xx,4xx client error,high');
+    store.close();
   });
 });

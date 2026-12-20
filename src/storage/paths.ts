@@ -13,7 +13,7 @@ export interface DefaultDbPathOptions {
 }
 
 const DB_FILE = 'crawls.db';
-const APP_DIR = 'mumbling-toad';
+export const APP_DIR = 'mumbling-toad';
 
 export function defaultDbPath(opts: DefaultDbPathOptions = {}): string {
   const env = opts.env ?? process.env;
@@ -29,6 +29,12 @@ export function defaultDbPath(opts: DefaultDbPathOptions = {}): string {
   }
   const dataHome = env['XDG_DATA_HOME'] || posix.join(home, '.local', 'share');
   return posix.join(dataHome, APP_DIR, DB_FILE);
+}
+
+/** Where people put spelling dictionaries: one place for every database. */
+export function defaultDictionaryFolder(opts: DefaultDbPathOptions = {}): string {
+  const path = (opts.platform ?? process.platform) === 'win32' ? win32 : posix;
+  return path.join(path.dirname(defaultDbPath(opts)), 'dictionaries');
 }
 
 /** Folder holding every session's screenshots: `<db folder>/<db name without extension>.screenshots`. */

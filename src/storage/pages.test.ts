@@ -18,6 +18,8 @@ function page(url: string, over: Partial<NewPage> = {}): NewPage {
         errorMessage: null,
         contentType: 'text/html',
         responseTimeMs: 10,
+        ttfbMs: null,
+        htmlBytes: null,
         crawlDepth: 0,
         title: 't',
         metaDescription: '',
@@ -33,6 +35,7 @@ function page(url: string, over: Partial<NewPage> = {}): NewPage {
         outlinksCount: 0,
         crawledAt: 1,
         screenshotPath: null,
+        custom: null,
         ...NO_AUDIT_FIELDS,
         ...over,
     };
@@ -55,6 +58,13 @@ describe('UrlRepo / PageRepo', () => {
         }).id;
     });
 
+    it('sorts by HTML size, largest first', () => {
+        pages.upsert(sid, page('https://a.test/s', { htmlBytes: 10 }));
+        pages.upsert(sid, page('https://a.test/l', { htmlBytes: 9_000 }));
+        pages.upsert(sid, page('https://a.test/none'));
+        expect(pages.window(sid, 0, 10, { sort: 'htmlBytes', dir: 'desc' }).map((p) => p.htmlBytes)).toEqual([9_000, 10, null]);
+    });
+
     it('round-trips a render-error page with a javascript redirect and a screenshot path', () => {
         const p = page('https://a.test/js', {
             fetchStatus: 'render-error',
@@ -68,6 +78,13 @@ describe('UrlRepo / PageRepo', () => {
             redirectType: 'javascript',
             screenshotPath: 'crawls.screenshots/1/ab.png',
         });
+    });
+
+    it('round-trips TTFB and HTML size, and a re-crawl without them clears both', () => {
+        pages.upsert(sid, page('https://a.test/', { ttfbMs: 120, htmlBytes: 4096 }));
+        expect(pages.window(sid, 0, 10)[0]).toMatchObject({ ttfbMs: 120, htmlBytes: 4096 });
+        pages.upsert(sid, page('https://a.test/'));
+        expect(pages.window(sid, 0, 10)[0]).toMatchObject({ ttfbMs: null, htmlBytes: null });
     });
 
     it('reads a page without a screenshot as null', () => {

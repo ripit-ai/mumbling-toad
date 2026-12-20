@@ -7,9 +7,12 @@
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { CredentialHttpClient } from '../credentials/http-client.js';
+import type { Credentials } from '../credentials/resolve.js';
 import {
-  CheerioCrawler, Configuration, RequestThrottledError, SessionPool, log, type CheerioCrawlingContext,
+  CheerioCrawler, ConcurrencySystem, Configuration, RequestThrottledError, SessionPool, log, type CheerioCrawlingContext,
 } from 'crawlee';
+import { Throttle, type ThrottleChange } from './throttle.js';
 // The slim build, as crawlee's own parser uses: htmlparser2 only, none of the full build's fetch/encoding deps.
 import { load as loadHtml } from 'cheerio/slim';
 import { createTuiLogger, debugLevelToCrawlee } from './tui-logger.js';
@@ -17,8 +20,12 @@ import {
   NO_AUDIT_FIELDS,
   type OnStatsUpdate, type OnCrawlComplete, type OnCrawlError, type CrawlOptions, type CrawlStats, type NewPage,
   type RedirectType,
+  SpellingResult,
 } from './types.js';
+import type { CheerioAPI } from 'cheerio';
 import { runExtractors } from './extractors/index.js';
+import { compileRules, type CompiledRules } from './custom-rules.js';
+import { runCustomRules } from './custom-extract.js';
 import { extractLinks } from './extractors/links.js';
 import { extractImages } from './extractors/images.js';
 import { deriveIndexability } from './indexability.js';
@@ -27,11 +34,13 @@ import { SqliteRequestManager } from './request-manager.js';
 import { DEFAULT_SITEMAP_LIMITS, discoverSitemaps } from './sitemaps.js';
 import { ImpitHttpClient } from '@crawlee/impit-client';
 import { createScope, isInternal, passesPatterns, redirectFollow, type Scope } from './scope.js';
+import { listHosts, seedBatches } from './seeds.js';
 import {
-  fetchCapped, ManualRedirectHttpClient, ORIGINAL_CONTENT_TYPE_HEADER, originalContentType, type IHttpClient,
+  fetchCapped, fetchMetrics, ManualRedirectHttpClient, ORIGINAL_CONTENT_TYPE_HEADER, originalContentType, type IHttpClient,
 } from './http-client.js';
 import {
   CONTEXT_CLOSE_TIMEOUT_MS,
+  DEFAULT_ACCESSIBILITY_TIMEOUT_MS,
   DEFAULT_NAVIGATION_TIMEOUT_MS,
   DEFAULT_POST_LOAD_GRACE_MS,
   RenderError,
@@ -43,7 +52,9 @@ import {
 import { decideResponse, MAX_RETRY_AFTER_MS } from './handle-response.js';
 import { canonicalizeUrl, normalizeUrl, resolveHttpUrl } from '../utils.js';
 import { HEARTBEAT_INTERVAL_MS } from '../storage/sessions.js';
-import { rebuildStats } from '../storage/stats.js';
+import { SpellingChecker } from '../spelling/checker.js';
+import { defaultDictionaryFolder } from '../storage/paths.js';
+import { depthKey, rebuildStats } from '../storage/stats.js';
 import { screenshotFile } from '../storage/paths.js';
 import type { Store } from '../storage/store.js';
 import type { LinkInput } from '../storage/links.js';
@@ -61,6 +72,8 @@ export interface EngineCallbacks {
   /** Progress of the post-crawl analyses run after a natural finish. */
   onAnalysisProgress?: (progress: AnalysisProgress) => void;
   debugLevel?: DebugLevel;
+  /** The session's credentials, ready to use: required when its options name any. */
+  credentials?: Credentials | null;
 }
 
 /** Test-only tuning of crawlee internals. */
@@ -75,6 +88,8 @@ export interface EngineTuning {
   innerHttpClient?: IHttpClient;
   /** Test seam: launches the renderer when `renderJs` is on. Default `Renderer.launch`. */
   rendererFactory?: (opts: RendererOptions) => Promise<RendererLike>;
+  /** Where added spelling dictionaries are. Default `dictionaries` in the program's data folder. */
+  dictionaryFolder?: string;
 }
 
 const STATS_UI_INTERVAL_MS = 500;
@@ -96,8 +111,27 @@ type Context = CheerioCrawlingContext;
 /** What became of a page's render: its result, or why the raw HTML is recorded instead. */
 type RenderOutcome = { result: RenderResult } | { failure: string };
 /** The row fields every handler path shares. */
-type RowBase = Pick<NewPage, 'url' | 'finalUrl' | 'statusCode' | 'errorMessage' | 'responseTimeMs' | 'crawlDepth' |
+type RowBase = Pick<NewPage, 'url' | 'finalUrl' | 'statusCode' | 'errorMessage' | 'responseTimeMs' | 'ttfbMs' | 'htmlBytes' | 'crawlDepth' |
   'redirectUrl' | 'redirectType' | 'outlinksCount' | 'crawledAt' | 'contentType'>;
+
+/** What the HTTP client measured for this response; without it, the time since the request delay ended. */
+function responseTimes(request: Context['request'], response: Response): Pick<NewPage, 'responseTimeMs' | 'ttfbMs' | 'htmlBytes'> {
+  const metrics = fetchMetrics(response);
+  return {
+    responseTimeMs: metrics?.totalMs ?? Date.now() - (request.userData.startTime as number),
+    ttfbMs: metrics?.ttfbMs ?? null,
+    htmlBytes: metrics?.htmlBytes ?? null,
+  };
+}
+
+/** A URL's host (with port), or '' when it doesn't parse. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return '';
+  }
+}
 
 function emptyStats(): CrawlStats {
   return {
@@ -112,6 +146,7 @@ function emptyStats(): CrawlStats {
     nonIndexableCount: 0,
     statusCodes: {},
     contentTypes: {},
+    depths: {},
     totalResponseTimeMs: 0,
     pausedDurationMs: 0,
   };
@@ -148,7 +183,15 @@ export class CrawlEngine {
   /** URLs already recorded as robots-blocked in this run: every link to one is skipped again. */
   private readonly blockedThisRun = new Set<string>();
   private stats: CrawlStats = emptyStats();
+  /** Auto throttle state for the current run; null when the option is off. */
+  private throttle: Throttle | null = null;
+  /** Hosts that answered in this run: only their failures without a response are strain (a dead host isn't). */
+  private readonly answeredHosts = new Set<string>();
   private readonly options: CrawlOptions;
+  /** The session's custom search and extraction rules; null when it has none. */
+  private readonly customRules: CompiledRules | null;
+  /** Rules that failed on some page, warned about once each. */
+  private readonly failedRules = new Set<string>();
   private readonly startUrl: string;
   /** Aborted when the run ends (stop, abort, lost lock): ends sitemap discovery. */
   private readonly discoveryAbort = new AbortController();
@@ -164,6 +207,14 @@ export class CrawlEngine {
   private ending: Promise<void> | null = null;
   /** Hosts and include/exclude patterns for this run; a start URL redirect adds its target host here. */
   readonly scope: Scope;
+  /**
+   * List mode: crawl the session's list (each URL's redirect chain followed wherever it goes) and queue no
+   * links; the scope's hosts are the listed hosts (for images); patterns, Max Depth and sitemaps don't apply.
+   */
+  private readonly listMode: boolean;
+
+  /** Set while the crawl checks spelling. */
+  private speller: SpellingChecker | null = null;
 
   constructor(
     private readonly store: Store,
@@ -175,8 +226,17 @@ export class CrawlEngine {
     if (!session) throw new Error(`Session ${sessionId} not found`);
     this.options = session.options;
     this.startUrl = session.startUrl;
+    this.listMode = session.mode === 'list';
+    let rules: CompiledRules | null = null;
+    try {
+      rules = compileRules(session.options);
+    } catch (err) {
+      this.callbacks.onLogMessage?.('WARNING', `custom rules ignored: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    this.customRules = rules && rules.search.length + rules.extraction.length > 0 ? rules : null;
     this.scope = createScope(session.startUrl, session.options, session.scopeHost,
-      (message) => this.callbacks.onLogMessage?.('WARNING', message));
+      (message) => this.callbacks.onLogMessage?.('WARNING', message),
+      this.listMode ? listHosts(store, sessionId) : []);
 
     if (this.callbacks.debugLevel) {
       const crawleeLevel = debugLevelToCrawlee(this.callbacks.debugLevel);
@@ -239,6 +299,8 @@ export class CrawlEngine {
    */
   async start(mode: 'new' | 'resume'): Promise<void> {
     const { store, sessionId } = this;
+    // Crawling on without them would record a site of refusals.
+    if (this.options.auth && !this.callbacks.credentials) throw new Error('This session needs credentials, which were not loaded');
     store.sessions.acquireLock(sessionId);
     this.isRunning = true;
 
@@ -273,10 +335,12 @@ export class CrawlEngine {
    */
   private async launchRenderer(): Promise<boolean> {
     const factory = this.tuning.rendererFactory ?? ((opts: RendererOptions) => Renderer.launch(opts));
-    const { userAgent, viewport, blockAssets, renderWaitMs, screenshots } = this.options;
+    const { userAgent, viewport, blockAssets, renderWaitMs, screenshots, accessibility } = this.options;
     let renderer: RendererLike;
     try {
-      renderer = await factory({ userAgent, viewport, blockAssets, renderWaitMs, screenshots });
+      renderer = await factory({
+        userAgent, viewport, blockAssets, renderWaitMs, screenshots, accessibility, ...(this.callbacks.credentials ? { credentials: this.callbacks.credentials } : {}),
+      });
     } catch (err) {
       const error = err instanceof Error ? err : new Error(String(err));
       if (!this.isRunning) return false;
@@ -294,6 +358,23 @@ export class CrawlEngine {
     return true;
   }
 
+  /** Null when spelling isn't checked. A failure turns the check off rather than losing every page to it. */
+  private checkSpelling($: CheerioAPI, title: string, description: string): SpellingResult | null {
+    try {
+      return this.speller?.check($, title, description) ?? null;
+    } catch (err) {
+      this.speller = null;
+      this.callbacks.onLogMessage?.('WARNING', `Spelling: the check failed and is off for the rest of this crawl: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+  }
+
+  /** The client that sends the crawl's requests; undefined for the default one. */
+  private baseClient(): IHttpClient | undefined {
+    const { credentials } = this.callbacks;
+    return this.tuning.innerHttpClient ?? (credentials ? new CredentialHttpClient(credentials) : undefined);
+  }
+
   /** Close the renderer once; later calls share the first close. */
   private closeRenderer(): Promise<void> {
     if (!this.renderer) return Promise.resolve();
@@ -304,6 +385,18 @@ export class CrawlEngine {
   /** Everything before `crawler.run()`: queue, stats, session row, buffer listeners, crawler, timers. */
   private async setUp(mode: 'new' | 'resume'): Promise<void> {
     const { store, sessionId } = this;
+    for (const line of this.callbacks.credentials?.description ?? []) this.callbacks.onLogMessage?.('INFO', line);
+    for (const line of this.callbacks.credentials?.warnings ?? []) this.callbacks.onLogMessage?.('WARNING', line);
+    if (this.options.accessibility && !this.options.renderJs) {
+      this.callbacks.onLogMessage?.('WARNING', 'Accessibility checks with axe-core need JavaScript rendering: only the HTML checks run');
+    }
+    if (this.options.spelling) {
+      this.speller = new SpellingChecker({
+        dictionaryFolder: this.tuning.dictionaryFolder ?? defaultDictionaryFolder(),
+        ignore: this.options.spellingIgnore,
+        warn: (message) => this.callbacks.onLogMessage?.('WARNING', message),
+      });
+    }
     const alreadyFetched = mode === 'resume' ? store.pages.countFetched(sessionId) : 0;
     const rm = new SqliteRequestManager(store, sessionId, {
       maxFetches: Math.max(0, this.options.maxPages - alreadyFetched),
@@ -352,14 +445,22 @@ export class CrawlEngine {
     store.buffer.start();
 
     if (mode === 'new') {
-      const url = normalizeUrl(this.startUrl);
-      await rm.addRequest({ url, uniqueKey: canonicalizeUrl(url), crawlDepth: 0, userData: { startChain: true } });
+      const session = store.sessions.get(this.sessionId)!;
+      for (const batch of seedBatches(store, session)) await rm.addRequestsBatched(batch);
+      const listed = this.listMode ? store.lists.count(this.sessionId) : 0;
+      if (listed > this.options.maxPages) {
+        this.callbacks.onLogMessage?.('WARNING',
+          `The list has ${listed.toLocaleString('en-US')} URLs but Max Pages is ${this.options.maxPages.toLocaleString('en-US')}: ` +
+          'the URLs past it (and their redirects) are not crawled. Raise Max Pages and resume to crawl them.');
+      }
     }
 
     const timeoutSecs = this.tuning.requestHandlerTimeoutSecs ?? 30;
     const renderSecs = this.options.renderJs
-      ? RENDER_BUDGET_SECS + this.options.renderWaitMs / 1000
+      ? RENDER_BUDGET_SECS + (this.options.renderWaitMs + (this.options.accessibility ? DEFAULT_ACCESSIBILITY_TIMEOUT_MS : 0)) / 1000
       : 0;
+    this.throttle = this.options.autoThrottle ? new Throttle(this.options.maxConcurrency) : null;
+    this.stats.throttle = null;
     this.crawler = new CheerioCrawler({
       requestManager: rm,
       maxConcurrency: this.options.maxConcurrency,
@@ -371,10 +472,11 @@ export class CrawlEngine {
       navigationTimeoutSecs: timeoutSecs,
       maxRequestRetries: this.maxRetries,
       // Redirects are not followed: every hop becomes a row. Non-HTML and error bodies are not downloaded.
-      httpClient: new ManualRedirectHttpClient(this.tuning.innerHttpClient, {
+      httpClient: new ManualRedirectHttpClient(this.baseClient(), {
         userAgent: this.options.userAgent,
-        // robots.txt redirects stay inside the crawl scope, like every other request.
-        allowRedirect: (url) => isInternal(url, this.scope),
+        // robots.txt redirects stay inside the crawl scope, like every other request. A list crawl requests
+        // pages on any host its chains reach, so their robots.txt redirects are followed wherever they go.
+        allowRedirect: (url) => this.listMode || isInternal(url, this.scope),
       }),
       // One session, so cookies set by a 3xx reach the redirect target. Never add 429 throttling here
       // (sameDomainDelaySecs, a throttling request manager): the handler retries 429s itself.
@@ -388,12 +490,13 @@ export class CrawlEngine {
       // Crawlee v4 verifies TLS by default; an SEO crawler should still report
       // pages on sites with broken certificates, as v3 did.
       ignoreTlsErrors: true,
-      maxCrawlDepth: this.options.maxDepth,
+      // List mode queues no links; its redirect hops are one level deeper each and must not be dropped.
+      maxCrawlDepth: this.listMode ? undefined : this.options.maxDepth,
       respectRobotsTxtFile: this.options.respectRobotsTxt ? { userAgent: this.options.robotsUserAgent } : false,
       onSkippedRequest: ({ request, reason }) => {
         if (reason !== 'robotsTxt') return;
         // Only internal URLs are ever queued; anything else is not ours to record or release.
-        if (!isInternal(request.url, this.scope)) return;
+        if (!this.listMode && !isInternal(request.url, this.scope)) return;
         // A queued request skipped before its fetch (the start URL) gives its fetch-budget slot back.
         if (request.id) this.requestManager?.releaseFetch(request.id);
         if (isImageRequest(request)) {
@@ -404,9 +507,13 @@ export class CrawlEngine {
       },
 
       preNavigationHooks: [
-        async ({ request }) => {
-          if (this.options.requestDelayMs > 0) {
-            await new Promise(resolve => setTimeout(resolve, this.options.requestDelayMs));
+        async ({ request, extendTimeout }) => {
+          // Auto throttle's added delay comes on top of Request Delay. The hooks share the navigation timeout's
+          // window, so the wait extends it (and the request's own timeout): it must not time the request out.
+          const delayMs = this.options.requestDelayMs + (this.throttle?.state.delayMs ?? 0);
+          if (delayMs > 0) {
+            extendTimeout(delayMs / 1000);
+            await new Promise(resolve => setTimeout(resolve, delayMs));
           }
           // Start the clock after the delay so response times don't include it.
           request.userData.startTime = Date.now();
@@ -414,6 +521,14 @@ export class CrawlEngine {
       ],
 
       requestHandler: (context) => this.handleResponse(context),
+
+      // Called before each retry. A request that got no response (connection error, timeout) is strain for the
+      // auto throttle; the handler reports responses itself (its "retry NNN" errors and cut-short waits are not).
+      errorHandler: (context, error) => {
+        if (!this.throttle || error instanceof RequestThrottledError || /^retry \d+$/.test(error.message)) return;
+        if ((context as { response?: unknown }).response !== undefined || !this.answeredHosts.has(hostOf(context.request.url))) return;
+        this.noteThrottle(this.throttle.strain('no response', Date.now()));
+      },
 
       failedRequestHandler: async ({ request }, error) => {
         const errorMessage = error.message;
@@ -428,6 +543,8 @@ export class CrawlEngine {
           url,
           finalUrl,
           responseTimeMs: 0,
+          ttfbMs: null,
+          htmlBytes: null,
           crawlDepth: request.crawlDepth ?? 0,
           redirectUrl: null,
           redirectType: null,
@@ -458,6 +575,7 @@ export class CrawlEngine {
           isIndexable: false,
           indexabilityReasons: reasons,
           screenshotPath: null,
+          custom: null,
           ...NO_AUDIT_FIELDS,
         });
         if (this.isRunning) this.callbacks.onCrawlError(error, request.url);
@@ -497,6 +615,7 @@ export class CrawlEngine {
       this.pausedAt = 0;
     }
     this.stats.endTime = Date.now();
+    this.stats.throttle = null;
 
     const { store, sessionId } = this;
     this.safeFlush();
@@ -600,6 +719,8 @@ export class CrawlEngine {
     }
 
     const { store, sessionId } = this;
+    // The throttle belongs to the run: the stored and final stats don't show a stale "throttled".
+    this.stats.throttle = null;
     this.safeFlush();
     store.buffer.stop();
     try {
@@ -653,6 +774,20 @@ export class CrawlEngine {
     }
   }
 
+  /** Apply an auto throttle change: the crawler's concurrency limit, the stats, one log line. */
+  private noteThrottle(change: ThrottleChange | null): void {
+    if (!change) return;
+    const { concurrency, delayMs } = change.state;
+    // The crawler's own concurrency system is a ConcurrencySystem (typed read-only); its limit can change mid-run.
+    const system = this.crawler?.concurrencySystem;
+    if (system instanceof ConcurrencySystem) system.maxConcurrency = concurrency;
+    this.stats.throttle = change.kind === 'normal' ? null : { concurrency, delayMs };
+    const pace = `${concurrency} worker${concurrency === 1 ? '' : 's'}, ${(delayMs / 1000).toFixed(1)} s delay`;
+    if (change.kind === 'slower') this.callbacks.onLogMessage?.('WARNING', `Server is struggling (${change.reason}): slowing to ${pace}`);
+    else if (change.kind === 'faster') this.callbacks.onLogMessage?.('INFO', `Server recovering: ${pace}`);
+    else this.callbacks.onLogMessage?.('INFO', 'Back to full speed');
+  }
+
   /** Effective retries after the first attempt (tests may lower it). */
   private get maxRetries(): number {
     return this.tuning.maxRequestRetries ?? MAX_REQUEST_RETRIES;
@@ -668,6 +803,11 @@ export class CrawlEngine {
       retryCount: request.retryCount,
       maxRetries: this.maxRetries,
     });
+    if (this.throttle) {
+      this.answeredHosts.add(hostOf(request.url));
+      const strained = decision.kind === 'retry' && (response.status === 429 || response.status === 503);
+      this.noteThrottle(strained ? this.throttle.strain(String(response.status), Date.now()) : this.throttle.success(Date.now()));
+    }
     if (decision.kind === 'retry') {
       if (decision.waitMs > 0 && !(await this.wait(decision.waitMs))) {
         // Paused or stopping: put the request back without using a retry; it is fetched again later.
@@ -691,7 +831,7 @@ export class CrawlEngine {
       finalUrl: url,
       statusCode: response.status,
       errorMessage: null,
-      responseTimeMs: Date.now() - (request.userData.startTime as number),
+      ...responseTimes(request, response),
       crawlDepth: request.crawlDepth ?? 0,
       redirectUrl: null,
       redirectType: null,
@@ -733,6 +873,11 @@ export class CrawlEngine {
         const page$ = rendered ? loadHtml(rendered.html) : $;
         const ctx = { $: page$, response, url: request.url, finalUrl: url, robotsToken: this.options.robotsUserAgent };
         const { metaRefreshUrl, ...fields } = runExtractors(ctx);
+        if (rendered?.accessibility) fields.accessibility = rendered.accessibility;
+        if (rendered?.accessibilityError) {
+          this.callbacks.onLogMessage?.('WARNING', `accessibility check failed for ${request.url} (HTML checks only): ${rendered.accessibilityError}`);
+        }
+        if (decision.status < 300) fields.spelling = this.checkSpelling(page$, fields.title, fields.metaDescription);
         const extracted = extractLinks(ctx);
         const images = extractImages(ctx);
         // As every other redirect target: http(s) only, credentials dropped (null when unusable).
@@ -758,6 +903,10 @@ export class CrawlEngine {
             isInternal: isInternal(canonicalHeader, this.scope), position: edges.length,
           });
         }
+        // Hreflang alternates are edges too (code as anchor, html/header as rel): the analysis joins on them.
+        for (const h of fields.hreflang ?? []) {
+          edges.push({ toUrl: h.url, type: 'hreflang', anchor: h.code, rel: h.source, nofollow: false, isInternal: isInternal(h.url, this.scope), position: edges.length });
+        }
         if (redirect) {
           edges.push(this.redirectEdge(redirect.url, redirect.type === 'javascript' ? 'javascript-redirect' : 'meta-refresh', edges.length));
         }
@@ -779,6 +928,13 @@ export class CrawlEngine {
           isIndexable,
           indexabilityReasons: reasons,
           screenshotPath,
+          custom: this.customRules
+            ? runCustomRules(this.customRules, page$, rendered ? rendered.html : String(context.body ?? ''), (name, err) => {
+              if (this.failedRules.has(name)) return;
+              this.failedRules.add(name);
+              this.callbacks.onLogMessage?.('WARNING', `custom rule "${name}" failed on ${url}: ${err instanceof Error ? err.message : String(err)}`);
+            })
+            : null,
         }, edges, images);
         if (follow) await this.queueRedirect(context, redirect!.url);
         await this.queueImages(request, images);
@@ -787,8 +943,9 @@ export class CrawlEngine {
         // nofollow page queues none of its links and a nofollow/sponsored/ugc link is not queued (both are
         // still recorded as edges above); redirects, meta refreshes and script redirects are followed anyway.
         // Canonical targets (HTML and Link header) are queued whatever Respect meta robots says.
-        const canonicalTargets = edges.filter((e) => e.type === 'canonical' && e.toUrl !== url).map((e) => e.toUrl);
-        const urls = [...new Set(
+        // Hreflang alternates are queued the same way: their checks need them crawled.
+        const canonicalTargets = edges.filter((e) => (e.type === 'canonical' || e.type === 'hreflang') && e.toUrl !== url).map((e) => e.toUrl);
+        const urls = this.listMode ? [] : [...new Set(
           [...this.followableLinks(hyperlinks, fields, request).map((l) => l.url), ...canonicalTargets].filter((u) => this.inScope(u)),
         )];
         if (urls.length > 0) {
@@ -882,11 +1039,11 @@ export class CrawlEngine {
    */
   private startSitemapDiscovery(): void {
     const { store, sessionId, options } = this;
-    if (!options.readSitemaps || store.sessions.get(sessionId)?.sitemapsReadAt || !this.requestManager) return;
+    if (this.listMode || !options.readSitemaps || store.sessions.get(sessionId)?.sitemapsReadAt || !this.requestManager) return;
     const rm = this.requestManager;
     const release = rm.holdOpen();
     const signal = this.discoveryAbort.signal;
-    const client = this.tuning.innerHttpClient ?? new ImpitHttpClient();
+    const client = this.baseClient() ?? new ImpitHttpClient();
     const timeoutMs = (this.tuning.requestHandlerTimeoutSecs ?? 30) * 1000;
     // Sitemap files only need the scope's hosts: include/exclude patterns are for pages.
     const hostInScope = (url: string) => isInternal(url, this.scope);
@@ -931,6 +1088,7 @@ export class CrawlEngine {
   }
 
   private inScope(url: string): boolean {
+    if (this.listMode) return isInternal(url, this.scope);
     return isInternal(url, this.scope) && passesPatterns(url, this.scope);
   }
 
@@ -939,6 +1097,8 @@ export class CrawlEngine {
    * Other targets stay on the row (and its edge) only; the crawl never moves to another host.
    */
   private admitRedirect(context: Context, target: string): boolean {
+    // A listed URL's chain is followed to its end, whatever the host or the patterns.
+    if (context.request.userData.listChain === true) return true;
     const startChain = context.request.userData.startChain === true;
     return redirectFollow(target, this.scope, { startChain }) === 'follow';
   }
@@ -955,11 +1115,21 @@ export class CrawlEngine {
   private async queueRedirect(context: Context, target: string, image = false): Promise<void> {
     const { request } = context;
     const startChain = request.userData.startChain === true;
+    const listChain = request.userData.listChain === true;
     await context.addRequests([{
       url: target,
       uniqueKey: target,
-      userData: { redirectedFrom: request.url, ...(startChain ? { startChain: true } : {}), ...(image ? { image: true } : {}) },
-    }]);
+      userData: {
+        redirectedFrom: request.url,
+        ...(startChain ? { startChain: true } : {}),
+        ...(listChain ? { listChain: true } : {}),
+        ...(image ? { image: true } : {}),
+      },
+    }], {
+      // A list chain is finished before the next listed URL: Max Pages then cuts whole URLs off the end of
+      // the list, never the redirect targets of URLs already crawled.
+      forefront: listChain,
+    });
   }
 
   /**
@@ -989,7 +1159,7 @@ export class CrawlEngine {
       statusCode: response.status,
       contentType: originalContentType(response),
       sizeBytes: Number.isFinite(declared) && declared >= 0 ? declared : null,
-      responseTimeMs: Date.now() - (request.userData.startTime as number),
+      responseTimeMs: responseTimes(request, response).responseTimeMs,
       fetchStatus: response.status >= 400 ? 'http-error' : 'non-html',
     };
     if (decision.kind === 'redirect') {
@@ -1098,6 +1268,7 @@ export class CrawlEngine {
       isIndexable: reasons.length === 0,
       indexabilityReasons: reasons,
       screenshotPath: null,
+      custom: null,
       ...NO_AUDIT_FIELDS,
       ...(headers ? { directives: parseDirectives({ metaRobots: '', xRobotsTag, token }) } : {}),
     };
@@ -1114,6 +1285,8 @@ export class CrawlEngine {
       errorMessage: null,
       contentType: '',
       responseTimeMs: 0,
+      ttfbMs: null,
+      htmlBytes: null,
       crawlDepth: -1,
       title: '',
       metaDescription: '',
@@ -1125,6 +1298,7 @@ export class CrawlEngine {
       isIndexable: false,
       indexabilityReasons: ['blocked by robots.txt'],
       screenshotPath: null,
+      custom: null,
       redirectUrl: null,
       redirectType: null,
       outlinksCount: null,
@@ -1176,6 +1350,8 @@ export class CrawlEngine {
       const mimeType = page.contentType.split(';')[0]!.trim().toLowerCase();
       s.contentTypes[mimeType] = (s.contentTypes[mimeType] || 0) + 1;
     }
+    const depth = depthKey(page.crawlDepth);
+    s.depths = { ...s.depths, [depth]: (s.depths?.[depth] ?? 0) + 1 };
   }
 
   /**

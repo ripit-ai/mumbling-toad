@@ -68,10 +68,13 @@ export function createScope(
   options: CrawlOptions,
   scopeHost: string | null,
   warn?: (message: string) => void,
+  /** More internal hosts (a list crawl's listed hosts). */
+  extraHosts: Iterable<string> = [],
 ): Scope {
   const startHost = normalizeHost(new URL(startUrl).hostname);
   const hosts = new Set<string>();
   if (scopeHost) hosts.add(normalizeHost(scopeHost));
+  for (const h of extraHosts) hosts.add(normalizeHost(h));
   return {
     mode: options.crawlScope === 'domain' ? 'domain' : 'subdomain',
     startHost,
@@ -83,7 +86,7 @@ export function createScope(
 }
 
 /** Lowercase, without IPv6 brackets or trailing dots (`Example.com.` is `example.com`). */
-function normalizeHost(host: string): string {
+export function normalizeHost(host: string): string {
   return host.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
 }
 
@@ -96,7 +99,7 @@ function registeredDomain(host: string): string | null {
 }
 
 /** The host with `www.` added or removed. */
-function wwwTwin(host: string): string {
+export function wwwTwin(host: string): string {
   return host.startsWith('www.') ? host.slice(4) : `www.${host}`;
 }
 

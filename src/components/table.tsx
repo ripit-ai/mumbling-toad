@@ -40,7 +40,7 @@ export interface TableHandle {
   adjustScroll: (delta: number) => void;
 }
 
-export const Table = forwardRef<TableHandle, TableProps>(({ total, getRows, dataVersion, isFocused, width, availableHeight, onSelect, header, followAllowed = true }, ref) => {
+export const Table = forwardRef<TableHandle, TableProps>(function Table({ total, getRows, dataVersion, isFocused, width, availableHeight, onSelect, header, followAllowed = true }, ref) {
   const terminal = useTerminalSize();
   const [selectedRowIndex, setSelectedRowIndex] = useState(0);
   const [columnOffset, setColumnOffset] = useState(0);
@@ -177,11 +177,11 @@ export const Table = forwardRef<TableHandle, TableProps>(({ total, getRows, data
   }), [total]);
 
   const renderCell = (page: PageData, colKey: string, width: number, isSelected: boolean) => {
-    let content: React.ReactNode = '';
+    let content: React.ReactNode;
     const val = page[colKey as keyof PageData];
 
     const bg = isSelected ? 'blue' : undefined;
-    const textProps: any = { backgroundColor: bg };
+    const textProps: { backgroundColor?: string; color?: string } = { backgroundColor: bg };
 
     if (isSelected) {
        textProps.color = 'white';

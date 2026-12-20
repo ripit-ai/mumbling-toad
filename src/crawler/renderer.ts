@@ -8,7 +8,10 @@ import {
     type Request,
     type Route,
 } from 'playwright';
-import type { ScreenshotMode, Viewport } from './types.js';
+import { mergeCookies } from '../credentials/http-client.js';
+import type { Credentials } from '../credentials/resolve.js';
+import { runAxe } from './axe.js';
+import type { AccessibilityResult, ScreenshotMode, Viewport } from './types.js';
 import { isMobileViewport } from './viewports.js';
 
 export const CHROMIUM_MISSING_MESSAGE = 'Chromium is not installed: run "pnpm exec playwright install chromium"';
@@ -23,6 +26,8 @@ export const MAX_SCREENSHOT_HEIGHT = 16384;
 export const DEFAULT_NAVIGATION_TIMEOUT_MS = 30_000;
 /** Default time after `load` (on top of `renderWaitMs`) for the wait, screenshot and content. */
 export const DEFAULT_POST_LOAD_GRACE_MS = 30_000;
+/** Default time for axe-core, after everything else was read. */
+export const DEFAULT_ACCESSIBILITY_TIMEOUT_MS = 30_000;
 /** How long closing a render's context may take before it is abandoned. */
 export const CONTEXT_CLOSE_TIMEOUT_MS = 5_000;
 const SCREENSHOT_TIMEOUT_MS = 30_000;
@@ -44,6 +49,12 @@ export interface RendererOptions {
     blockAssets: boolean;
     renderWaitMs: number;
     screenshots: ScreenshotMode;
+    /** Run axe-core in the page. */
+    accessibility?: boolean;
+    /** Cap on axe-core. Default 30 000 ms. */
+    accessibilityTimeoutMs?: number;
+    /** Added to the page's own requests, where they cover the URL. */
+    credentials?: Credentials | null;
     /** Cap on the page load (to `load`). Default 30 000 ms. */
     navigationTimeoutMs?: number;
     /** After `load`, the wait, screenshot and content must finish within `renderWaitMs` plus this. Default 30 000 ms. */
@@ -65,6 +76,9 @@ export interface RenderResult {
     clientRedirect: string | null;
     screenshot: Buffer | null;
     screenshotError: string | null;
+    /** Null when off or failed; a failure never fails the render. */
+    accessibility: AccessibilityResult | null;
+    accessibilityError: string | null;
 }
 
 /**
@@ -100,6 +114,40 @@ function withoutFragment(url: string): string {
     } catch {
         return url.split('#', 1)[0]!;
     }
+}
+
+/**
+ * Add the credentials to the page's requests, deciding on each redirect hop's own URL. Playwright's
+ * `route.continue({ headers })` can't do this: it repeats added headers after a redirect, even to another site.
+ * Only the page itself and frames showing a covered URL get them: a frame from elsewhere could misuse them. (The
+ * client certificate can't be told apart by frame; Chromium presents it to its own hosts for the whole page.)
+ */
+async function addCredentials(context: BrowserContext, page: Page, credentials: Credentials): Promise<void> {
+    const session = await context.newCDPSession(page);
+    /** Frames showing a URL the credentials don't cover. */
+    const foreign = new Set<string>();
+    const mark = (frameId: string, isForeign: boolean) => void (isForeign ? foreign.add(frameId) : foreign.delete(frameId));
+    // A new, blank or srcdoc frame belongs to the frame that made it. A foreign frame stays foreign on any URL that
+    // names no host (data:, blob:, about:), because it may have moved there itself.
+    session.on('Page.frameAttached', ({ frameId, parentFrameId }) => mark(frameId, foreign.has(parentFrameId)));
+    session.on('Page.frameNavigated', ({ frame }) => {
+        mark(frame.id, /^https?:/i.test(frame.url)
+            ? !credentials.covers(frame.url)
+            : foreign.has(frame.id) || (frame.parentId !== undefined && foreign.has(frame.parentId)));
+    });
+    await session.send('Page.enable');
+    session.on('Fetch.requestPaused', ({ requestId, request, frameId }) => {
+        const extra = foreign.has(frameId) ? null : credentials.headersFor(request.url);
+        let headers: { name: string; value: string }[] | undefined;
+        if (extra) {
+            const merged = new Map(Object.entries(request.headers).map(([name, value]) => [name.toLowerCase(), value]));
+            for (const [name, value] of Object.entries(extra)) merged.set(name, name === 'cookie' ? mergeCookies(merged.get(name), value) : value);
+            headers = [...merged].map(([name, value]) => ({ name, value }));
+        }
+        // The page may be closing, or the request already gone.
+        session.send('Fetch.continueRequest', { requestId, ...(headers ? { headers } : {}) }).catch(() => {});
+    });
+    await session.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
 }
 
 /**
@@ -145,13 +193,23 @@ export class Renderer {
         const running = await this.ensureRunning();
         let context: BrowserContext | null = null;
         try {
-            context = await running.browser.newContext(this.contextOptions);
+            context = await running.browser.newContext({ ...this.contextOptions, ...this.certificatesFor(input.url) });
             return await this.renderIn(context, input);
         } catch (err) {
             throw await this.classify(err, running);
         } finally {
             if (context) await closeWithin(context, CONTEXT_CLOSE_TIMEOUT_MS);
         }
+    }
+
+    /** The page's credentials. A page on another host gets none: its scripts could use them against the covered one. */
+    private credentialsFor(url: string): Credentials | null {
+        return this.opts.credentials?.covers(url) ? this.opts.credentials : null;
+    }
+
+    private certificatesFor(url: string): Pick<BrowserContextOptions, 'clientCertificates'> {
+        const certificates = this.credentialsFor(url)?.certificateOrigins() ?? [];
+        return certificates.length > 0 ? { clientCertificates: certificates.map(({ origin, certificate }) => ({ origin, ...certificate })) } : {};
     }
 
     /** Closes the browser. Every call returns the same promise, settled once the browser has closed. */
@@ -260,6 +318,8 @@ export class Renderer {
 
         page = await context.newPage();
         const loaded = page;
+        const credentials = this.credentialsFor(input.url);
+        if (credentials) await addCredentials(context, loaded, credentials);
         // Registered after our page exists: any later page in the context is a pop-up. Close it (the route
         // above has already aborted its navigation).
         context.on('page', (other) => {
@@ -276,7 +336,17 @@ export class Renderer {
             deadlineMs,
             () => new RenderError('page', `render did not finish within ${deadlineMs} ms after load`),
         );
-        return { html, clientRedirect, screenshot, screenshotError };
+        let accessibility: AccessibilityResult | null = null;
+        let accessibilityError: string | null = null;
+        if (this.opts.accessibility) {
+            const budget = this.opts.accessibilityTimeoutMs ?? DEFAULT_ACCESSIBILITY_TIMEOUT_MS;
+            try {
+                accessibility = await withDeadline(runAxe(context, loaded), budget, () => new Error(`it did not finish within ${budget} ms`));
+            } catch (err) {
+                accessibilityError = message(err);
+            }
+        }
+        return { html, clientRedirect, screenshot, screenshotError, accessibility, accessibilityError };
     }
 
     /**
@@ -315,7 +385,7 @@ export class Renderer {
      * Network-idle wait, screenshot, then the DOM. The screenshot must finish `reserveMs` before
      * `deadlineAt`, so a slow one becomes a screenshot error and the DOM is still read in time.
      */
-    private async afterLoad(page: Page, deadlineAt: number, reserveMs: number): Promise<Omit<RenderResult, 'clientRedirect'>> {
+    private async afterLoad(page: Page, deadlineAt: number, reserveMs: number): Promise<Pick<RenderResult, 'html' | 'screenshot' | 'screenshotError'>> {
         await waitForNetworkIdle(page, this.opts.renderWaitMs);
 
         let screenshot: Buffer | null = null;

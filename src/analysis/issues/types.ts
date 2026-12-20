@@ -12,7 +12,13 @@ export type IssueCategory =
     | 'directives'
     | 'urls'
     | 'security'
-    | 'architecture';
+    | 'architecture'
+    | 'content'
+    | 'social'
+    | 'hreflang'
+    | 'structured'
+    | 'performance'
+    | 'accessibility';
 export type IssueType = 'issue' | 'warning' | 'opportunity' | 'info';
 export type IssuePriority = 'high' | 'medium' | 'low';
 
@@ -24,10 +30,13 @@ export type CheckPage = Pick<
     | 'fetchStatus'
     | 'errorMessage'
     | 'contentType'
+    | 'ttfbMs'
+    | 'htmlBytes'
     | 'crawlDepth'
     | 'title'
     | 'metaDescription'
     | 'h1'
+    | 'wordCount'
     | 'canonical'
     | 'redirectUrl'
     | 'isIndexable'

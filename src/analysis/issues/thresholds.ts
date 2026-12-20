@@ -14,7 +14,12 @@ export const THRESHOLDS = {
     urlMaxChars: 115,
     imageAltMaxChars: 100,
     imageMaxBytes: 100 * 1024,
+    slowTtfbMs: 1000,
+    /** Googlebot reads only the first 2 MB of a page's HTML, uncompressed. */
+    htmlMaxBytes: 2 * 1024 * 1024,
     maxCrawlDepth: 5,
+    lowContentWords: 200,
+    nearDuplicateSimilarity: 0.9,
     linkScoreDamping: 0.85,
     linkScoreIterations: 20,
 } as const;

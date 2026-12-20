@@ -11,8 +11,11 @@ import { sanitizeForTerminal } from '../utils.js';
  */
 export type OptionsMode = 'edit' | 'runtime-only' | 'read-only';
 
-const RUNTIME_FIELDS: (keyof CrawlOptions)[] = ['maxPages', 'maxConcurrency', 'requestDelayMs'];
-export const ALL_FIELDS: (keyof CrawlOptions)[] = [
+/** The options with a field of their own: credentials are set in a file. */
+export type FieldKey = Exclude<keyof CrawlOptions, 'auth'>;
+
+const RUNTIME_FIELDS: ('maxPages' | 'maxConcurrency' | 'requestDelayMs')[] = ['maxPages', 'maxConcurrency', 'requestDelayMs'];
+export const ALL_FIELDS: FieldKey[] = [
   'maxConcurrency',
   'requestDelayMs',
   'maxPages',
@@ -20,20 +23,26 @@ export const ALL_FIELDS: (keyof CrawlOptions)[] = [
   'respectRobotsTxt',
   'respectMetaRobots',
   'readSitemaps',
+  'autoThrottle',
   'crawlSitemapUrls',
   'renderJs',
   'blockAssets',
   'renderWaitMs',
   'screenshots',
   'viewport',
+  'accessibility',
+  'spelling',
+  'spellingIgnore',
   'userAgent',
   'robotsUserAgent',
   'crawlScope',
   'include',
   'exclude',
+  'customSearch',
+  'customExtraction',
 ];
 
-export function editableFields(mode: OptionsMode): (keyof CrawlOptions)[] {
+export function editableFields(mode: OptionsMode): FieldKey[] {
   if (mode === 'edit') return [...ALL_FIELDS];
   if (mode === 'runtime-only') return [...RUNTIME_FIELDS];
   return [];
@@ -52,7 +61,7 @@ export function toggleCrawlScope(scope: CrawlScope): CrawlScope {
 /** The runtime values that differ between two option sets, as overrides for resume/restart. */
 export function runtimeOverrides(before: CrawlOptions, after: CrawlOptions): RuntimeOverrides {
   const out: RuntimeOverrides = {};
-  for (const key of RUNTIME_FIELDS as (keyof RuntimeOverrides)[]) {
+  for (const key of RUNTIME_FIELDS) {
     if (after[key] !== before[key]) out[key] = after[key];
   }
   return out;
@@ -73,13 +82,15 @@ export function maxPagesMessage(id: number, maxPages: number): string {
   return `Session ${id} has reached its max pages (${displayOptionValue(maxPages)}). Raise Max Pages to continue, or leave it to open read-only.`;
 }
 
-export type OptionsSection = 'crawl' | 'scope' | 'requests' | 'browser';
+export type OptionsSection = 'crawl' | 'scope' | 'requests' | 'browser' | 'content' | 'custom';
 
-export const OPTIONS_SECTIONS: readonly { id: OptionsSection; label: string; fields: (keyof CrawlOptions)[] }[] = [
-  { id: 'crawl', label: 'Crawl', fields: ['maxConcurrency', 'requestDelayMs', 'maxPages', 'maxDepth'] },
+export const OPTIONS_SECTIONS: readonly { id: OptionsSection; label: string; fields: FieldKey[] }[] = [
+  { id: 'crawl', label: 'Crawl', fields: ['maxConcurrency', 'requestDelayMs', 'autoThrottle', 'maxPages', 'maxDepth'] },
   { id: 'scope', label: 'Scope', fields: ['crawlScope', 'include', 'exclude', 'readSitemaps', 'crawlSitemapUrls'] },
   { id: 'requests', label: 'Requests', fields: ['userAgent', 'respectRobotsTxt', 'respectMetaRobots', 'robotsUserAgent'] },
-  { id: 'browser', label: 'Browser', fields: ['renderJs', 'blockAssets', 'renderWaitMs', 'screenshots', 'viewport'] },
+  { id: 'browser', label: 'Browser', fields: ['renderJs', 'blockAssets', 'renderWaitMs', 'screenshots', 'viewport', 'accessibility'] },
+  { id: 'content', label: 'Content', fields: ['spelling', 'spellingIgnore'] },
+  { id: 'custom', label: 'Custom', fields: ['customSearch', 'customExtraction'] },
 ];
 
 /** The section after (1) or before (-1) the current one, wrapping around. */
@@ -89,7 +100,7 @@ export function nextSection(current: OptionsSection, dir: 1 | -1): OptionsSectio
 }
 
 /** True when a field can't be changed: not editable in this mode, or a Browser field while rendering is off. */
-export function fieldLocked(key: keyof CrawlOptions, mode: OptionsMode, options: CrawlOptions): boolean {
+export function fieldLocked(key: FieldKey, mode: OptionsMode, options: CrawlOptions): boolean {
   if (!editableFields(mode).includes(key)) return true;
   const browser = OPTIONS_SECTIONS.find((s) => s.id === 'browser')!.fields;
   return key !== 'renderJs' && browser.includes(key) && !options.renderJs;

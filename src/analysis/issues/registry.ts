@@ -1,13 +1,19 @@
+import { ACCESSIBILITY_ISSUES } from './accessibility.js';
 import { ARCHITECTURE_ISSUES } from './architecture.js';
 import { CANONICAL_ISSUES } from './canonicals.js';
+import { CONTENT_ISSUES } from './content.js';
 import { DESCRIPTION_ISSUES } from './descriptions.js';
 import { DIRECTIVE_ISSUES } from './directives.js';
 import { HEADING_ISSUES } from './headings.js';
+import { HREFLANG_ISSUES } from './hreflang.js';
 import { IMAGE_ISSUES } from './images.js';
 import { LINK_ISSUES } from './links.js';
+import { PERFORMANCE_ISSUES } from './performance.js';
 import { RESPONSE_ISSUES } from './response.js';
 import { SECURITY_ISSUES } from './security.js';
 import { SITEMAP_ISSUES } from './sitemaps.js';
+import { SOCIAL_ISSUES } from './social.js';
+import { STRUCTURED_ISSUES } from './structured.js';
 import { TITLE_ISSUES } from './titles.js';
 import type { CheckPage, IssueCategory, IssueDef, IssueHit, IssuePriority, IssueType } from './types.js';
 import { URL_ISSUES } from './urls.js';
@@ -28,6 +34,12 @@ export const ISSUES: readonly IssueDef[] = [
     ...URL_ISSUES,
     ...SECURITY_ISSUES,
     ...ARCHITECTURE_ISSUES,
+    ...CONTENT_ISSUES,
+    ...SOCIAL_ISSUES,
+    ...HREFLANG_ISSUES,
+    ...STRUCTURED_ISSUES,
+    ...PERFORMANCE_ISSUES,
+    ...ACCESSIBILITY_ISSUES,
 ];
 
 export const ISSUE_BY_ID: ReadonlyMap<string, IssueDef> = new Map(ISSUES.map((d) => [d.id, d]));
@@ -45,6 +57,12 @@ export const CATEGORY_LABELS: Record<IssueCategory, string> = {
     urls: 'URLs',
     security: 'Security',
     architecture: 'Architecture',
+    content: 'Content',
+    social: 'Social',
+    hreflang: 'Hreflang',
+    structured: 'Structured data',
+    performance: 'Performance',
+    accessibility: 'Accessibility',
 };
 
 const PAGE_ISSUES = ISSUES.filter((d) => d.scope === 'page');

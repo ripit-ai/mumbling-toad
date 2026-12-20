@@ -56,6 +56,23 @@ export class ResponseWithUrl extends Response {
     }
 }
 
+/** How long a page request took and how much HTML it returned. */
+export interface FetchMetrics {
+    /** Request sent to response headers, in ms. */
+    ttfbMs: number;
+    /** Request sent to the end of the body, in ms; the same as `ttfbMs` until a body is read to its end. */
+    totalMs: number;
+    /** Uncompressed bytes of HTML read so far; null when the body was skipped (redirects, non-HTML, 429, 5xx). */
+    htmlBytes: number | null;
+}
+
+const METRICS = new WeakMap<Response, FetchMetrics>();
+
+/** The metrics of a response returned by {@link ManualRedirectHttpClient} (not of a robots.txt fetch). */
+export function fetchMetrics(response: Response): FetchMetrics | undefined {
+    return METRICS.get(response);
+}
+
 /** crawlee's own robots.txt fetch (`RobotsTxtFile.find`): no cookie jar, path `/robots.txt`, no query. */
 function isRobotsTxtFetch(request: Request, options: SendRequestOptions): boolean {
     if (options?.cookieJar) return false;
@@ -80,6 +97,8 @@ export class ManualRedirectHttpClient implements IHttpClient {
     private readonly inner: IHttpClient;
     private readonly userAgent: string | undefined;
     private readonly allowRedirect: ((url: string) => boolean) | undefined;
+    /** Sessions whose client is built, or being built (see warmUp). Keyed by this client when there is none. */
+    private readonly warmUps = new WeakMap<object, Promise<void>>();
 
     constructor(inner?: IHttpClient, opts: ManualRedirectHttpClientOptions = {}) {
         this.inner = inner ?? new ImpitHttpClient();
@@ -98,35 +117,68 @@ export class ManualRedirectHttpClient implements IHttpClient {
         }
         const init: RequestInit & { duplex?: 'half' } = { headers, duplex: 'half', redirect: 'manual' };
         if (robots) return this.fetchRobotsTxt(request, init, options);
+        await this.warmUp(request.url, options);
+        const started = performance.now();
+        const elapsed = () => Math.round(performance.now() - started);
         const response = await this.inner.sendRequest(new Request(request, init), options);
+        const ttfbMs = elapsed();
+        const metrics: FetchMetrics = { ttfbMs, totalMs: ttfbMs, htmlBytes: null };
 
         const contentType = response.headers.get('content-type') ?? '';
-        if (!needsShim(response.status, contentType)) {
-            if (contentType.trim() !== '') return response;
-            // No content type counts as HTML, but crawlee would reject it: label it text/html, keep the body,
-            // and record the original (empty) type.
-            const labeled = new Headers(response.headers);
-            labeled.set(ORIGINAL_CONTENT_TYPE_HEADER, contentType);
-            labeled.set('content-type', 'text/html');
-            return new ResponseWithUrl(response.body, {
-                status: response.status,
-                statusText: response.statusText,
-                headers: labeled,
-                url: response.url,
+        const responseHeaders = new Headers(response.headers);
+        let body: BodyInit | null;
+        if (needsShim(response.status, contentType)) {
+            await response.body?.cancel().catch(() => {});
+            // content-length is kept on purpose: it is the size the server declared for the skipped body.
+            if (contentType !== 'text/html') responseHeaders.set(ORIGINAL_CONTENT_TYPE_HEADER, contentType);
+            responseHeaders.set('content-type', 'text/html');
+            body = NULL_BODY_STATUSES.has(response.status) ? null : '';
+        } else {
+            if (contentType.trim() === '') {
+                // No content type counts as HTML, but crawlee would reject it: label it text/html, keep the body,
+                // and record the original (empty) type.
+                responseHeaders.set(ORIGINAL_CONTENT_TYPE_HEADER, contentType);
+                responseHeaders.set('content-type', 'text/html');
+            }
+            metrics.htmlBytes = 0;
+            const count = new TransformStream<Uint8Array, Uint8Array>({
+                transform(chunk, controller) {
+                    metrics.htmlBytes! += chunk.byteLength;
+                    controller.enqueue(chunk);
+                },
+                flush() {
+                    metrics.totalMs = elapsed();
+                },
             });
+            body = NULL_BODY_STATUSES.has(response.status) ? null : (response.body?.pipeThrough(count) ?? null);
         }
-
-        await response.body?.cancel().catch(() => {});
-        const shimHeaders = new Headers(response.headers);
-        // content-length is kept on purpose: it is the size the server declared for the skipped body.
-        if (contentType !== 'text/html') shimHeaders.set(ORIGINAL_CONTENT_TYPE_HEADER, contentType);
-        shimHeaders.set('content-type', 'text/html');
-        return new ResponseWithUrl(NULL_BODY_STATUSES.has(response.status) ? null : '', {
+        const measured = new ResponseWithUrl(body, {
             status: response.status,
             statusText: response.statusText,
-            headers: shimHeaders,
+            headers: responseHeaders,
             url: response.url,
         });
+        METRICS.set(measured, metrics);
+        return measured;
+    }
+
+    /**
+     * Build impit's client for this session before its first request is timed: that takes tens of milliseconds
+     * (up to a second on a busy machine), which would look like a slow server. An aborted send builds the client
+     * and stops there. Other clients are left alone, as they might ignore the signal and send a request.
+     */
+    private warmUp(url: string, options?: SendRequestOptions): Promise<void> {
+        if (!(this.inner instanceof ImpitHttpClient)) return Promise.resolve();
+        const key = options?.session ?? this;
+        let pending = this.warmUps.get(key);
+        if (!pending) {
+            pending = this.inner.sendRequest(new Request(url), { ...options, signal: AbortSignal.abort() }).then(
+                () => {},
+                () => {},
+            );
+            this.warmUps.set(key, pending);
+        }
+        return pending;
     }
 
     /**

@@ -52,6 +52,7 @@ export function isMouseSequence(data: Buffer | string): boolean {
  */
 export function parseMouseEvent(data: Buffer | string): MouseEvent | null {
   const str = typeof data === "string" ? data : data.toString();
+  // eslint-disable-next-line no-control-regex -- mouse events start with ESC
   const regex = /\x1b\[<(\d+);(\d+);(\d+)([Mm])/;
   const match = str.match(regex);
 

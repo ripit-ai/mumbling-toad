@@ -8,6 +8,7 @@ import { formatCellText } from './table-window.js';
 
 // cheerio decodes `&#27;` into a raw ESC, so a crawled page can carry OSC/CSI sequences.
 const EVIL = 'Hi\u001b]0;pwned\u0007\u001b[2J there';
+// eslint-disable-next-line no-control-regex -- matches the control characters that must not get through
 const ESC_OR_BEL = /[\u0000-\u001f\u007f-\u009f]/;
 
 describe('crawled strings are sanitized before they reach the terminal', () => {

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { NewPage, PageData } from '../crawler/types.js';
 import { Store } from '../storage/store.js';
 import { makeNewPage, makePage, makeSession, seedPages } from '../test-support/pages.js';
-import { formatDepthCell, formatStatusCell, windowRange } from './table-window.js';
+import { formatCellText, formatDepthCell, formatStatusCell, windowRange } from './table-window.js';
 
 const newPage = makeNewPage;
 const asPage = (p: NewPage): PageData => makePage(p.url, p);
@@ -42,6 +42,13 @@ describe('formatDepthCell', () => {
     it('renders -1 as an em dash and other depths as numbers', () => {
         expect(formatDepthCell(asPage(newPage('https://e.com/', { crawlDepth: -1 })))).toBe('—');
         expect(formatDepthCell(asPage(newPage('https://e.com/', { crawlDepth: 3 })))).toBe('3');
+    });
+});
+
+describe('HTML Size column', () => {
+    it('shows a readable size, blank when unknown', () => {
+        expect(formatCellText(asPage(newPage('https://e.com/', { htmlBytes: 2048 })), 'htmlBytes', 11)).toBe('2.0 KB');
+        expect(formatCellText(asPage(newPage('https://e.com/', { htmlBytes: null })), 'htmlBytes', 11)).toBe('');
     });
 });
 

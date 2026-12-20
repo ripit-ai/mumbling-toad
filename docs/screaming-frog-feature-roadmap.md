@@ -81,32 +81,26 @@ Dependencies matter more than individual scores. The link graph and an issues en
 | ~~F15~~ | ~~Security checks~~ (done) | ~~Security tab~~ | 1 | S | — |
 | ~~F16~~ | ~~Filtering, search and views in the TUI~~ (done, except the Links and Sitemaps views) | ~~Tab filters, search box~~ | 1 | M | — |
 | ~~F17~~ | ~~Better exports~~ (done, except filename patterns and output folder → F33) | ~~Export, Bulk Export, Reports~~ | 1 | S | F4, F6 |
-| F18 | XML sitemap audit | Sitemaps tab, Crawl Analysis | 2 | M | F5 |
-| F19 | List mode | Mode > List | 2 | S | — |
-| F20 | Headless CLI mode | Command-line interface, scheduling | 2 | M | F17 |
-| F21 | ~~Save, reopen~~ and compare crawls (save and reopen done) | Database storage, Compare mode, Auto Compare (v24) | 2 | L | F25 |
-| F22 | Duplicate and thin content | Content tab: exact/near duplicates, low content | 2 | M | F5 |
-| F23 | Image checks | Images tab | 2 | M | F4 |
-| F24 | Custom search and extraction | Custom Search, Custom Extraction | 2 | M | — |
+| ~~F18~~ | ~~XML sitemap audit~~ (done) | ~~Sitemaps tab, Crawl Analysis~~ | 2 | M | F5 |
+| ~~F19~~ | ~~List mode~~ (done) | ~~Mode > List~~ | 2 | S | — |
+| ~~F20~~ | ~~Headless CLI mode~~ (done) | ~~Command-line interface, scheduling~~ | 2 | M | F17 |
+| ~~F21~~ | ~~Save, reopen and compare crawls~~ (done) | ~~Database storage, Compare mode, Auto Compare (v24)~~ | 2 | L | F25 |
+| ~~F22~~ | ~~Duplicate and thin content~~ (done) | ~~Content tab: exact/near duplicates, low content~~ | 2 | M | F5 |
+| ~~F23~~ | ~~Image checks~~ (done, except background images and rendered-size checks) | ~~Images tab~~ | 2 | M | F4 |
+| ~~F24~~ | ~~Custom search and extraction~~ (done, except XPath) | ~~Custom Search, Custom Extraction~~ | 2 | M | — |
 | ~~F25~~ | ~~Disk-backed crawl storage~~ (done) | ~~Database storage mode~~ | 2 | L | — |
-| F26 | Hreflang checks | Hreflang tab | 2 | M | F5 |
-| F27 | Structured data extraction | Structured Data tab | 2 | M | — |
-| F28 | Social meta tags | Social tab (v25) | 2 | S | — |
-| F29 | Uncrawlable links | Find Uncrawlable Links (v24) | 2 | S | F4 |
-| F30 | Auto throttle | Auto Throttle Crawl Rate (v25) | 2 | S | — |
-| F31 | Page size and response time issues | Response Times, page size columns | 2 | S | — |
-| F32 | Pagination | Pagination tab | 2 | S | F4 |
-| F33 | JSON configuration file | JSON Config (v25) | 2 | S | — |
+| ~~F26~~ | ~~Hreflang checks~~ (done, except hreflang in XML sitemaps) | ~~Hreflang tab~~ | 2 | M | F5 |
+| ~~F27~~ | ~~Structured data extraction~~ (done; validation left to Google's Rich Results Test, RDFa out of scope) | ~~Structured Data tab~~ | 2 | M | — |
+| ~~F28~~ | ~~Social meta tags~~ (done, except og:image size checks) | ~~Social tab (v25)~~ | 2 | S | — |
+| ~~F29~~ | ~~Uncrawlable links~~ (done) | ~~Find Uncrawlable Links (v24)~~ | 2 | S | F4 |
+| ~~F30~~ | ~~Auto throttle~~ (done) | ~~Auto Throttle Crawl Rate (v25)~~ | 2 | S | — |
+| ~~F31~~ | ~~Page size and response time issues~~ (done) | ~~Response Times, page size columns~~ | 2 | S | — |
+| F33 | JSON configuration file (part 1 done: personal settings and config files; issue settings and export settings left) | JSON Config (v25) | 2 | S | — |
 | ~~F34~~ | ~~JavaScript rendering~~ (done) | ~~Rendering: JavaScript, JavaScript tab~~ | 3 | L | — |
-| F35 | Google Search Console, GA4, PageSpeed | API Access | 3 | L | F25 |
-| F36 | Accessibility checks | Accessibility tab (axe) | 3 | L | F34 |
-| F37 | Authentication, custom headers, cookies | Authentication, HTTP Header config | 3 | M | — |
-| F38 | Link position classification | Link Positions | 3 | M | F4 |
-| F39 | Site structure view | Visualisations, crawl tree | 3 | M | F4 |
-| F40 | Spelling and grammar | Spelling & Grammar | 3 | M | — |
-| F41 | AI features: embeddings, similarity, prompts | Embeddings, semantic similarity (v22), AI integrations | 3 | L | F22 |
-| F42 | MCP server | SEO Spider MCP (v24) | 3 | M | F20 |
-| F43 | Segments | Segments | 3 | M | F16 |
+| ~~F36~~ | ~~Accessibility checks~~ (done, except frames and manual review results) | ~~Accessibility tab (axe)~~ | 3 | L | F34 |
+| ~~F37~~ | ~~Authentication, custom headers, cookies~~ (done, except form login, digest and proxies) | ~~Authentication, HTTP Header config~~ | 3 | M | — |
+| ~~F39~~ | ~~Site structure view~~ (done) | ~~Visualisations, crawl tree~~ | 3 | M | F4 |
+| ~~F40~~ | ~~Spelling and grammar~~ (done, except grammar) | ~~Spelling & Grammar~~ | 3 | M | — |
 
 ## 5. Tier 0: Foundations
 
@@ -346,7 +340,7 @@ These are the checks that make up most of a standard technical SEO audit.
 
 These turn MumblingToad from an ad-hoc crawler into something people can rely on for recurring audits.
 
-### F18. XML sitemap audit
+### ~~F18. XML sitemap audit~~ (done)
 
 **Screaming Frog:** crawls XML sitemaps (from robots.txt or a URL), and after Crawl Analysis reports URLs in the sitemap but not found by crawling (orphans), indexable URLs not in the sitemap, non-indexable URLs in the sitemap, URLs in multiple sitemaps, and sitemaps over 50,000 URLs or 50 MB. It also generates XML sitemaps from a crawl.
 
@@ -356,7 +350,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** M.
 
-### F19. List mode
+### ~~F19. List mode~~ (done)
 
 **Screaming Frog:** "List" mode crawls only a provided list of URLs (pasted, from a file, or from a sitemap) without following links.
 
@@ -366,7 +360,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** S.
 
-### F20. Headless CLI mode
+### ~~F20. Headless CLI mode~~ (done)
 
 **Screaming Frog:** full CLI with headless crawling, config files, chosen exports, and scheduling. Version 24 added sending exports by email and showing crawl changes in notifications.
 
@@ -381,7 +375,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** M.
 
-### F21. ~~Save, reopen~~ and compare crawls (save and reopen done)
+### ~~F21. Save, reopen and compare crawls~~ (done)
 
 **Screaming Frog:** crawls are saved (to a database in database storage mode) and can be reopened later. Compare mode diffs two crawls (new, removed and changed URLs, and issues that appeared or were fixed). Version 24 added automatic comparison for scheduled and CLI crawls.
 
@@ -391,7 +385,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** L (mostly F25).
 
-### F22. Duplicate and thin content
+### ~~F22. Duplicate and thin content~~ (done)
 
 **Screaming Frog:** exact duplicates (hash of page content), near duplicates (similarity at or above a threshold, 90% by default, computed with minhash), low content pages (under 200 words by default), Lorem Ipsum placeholder text, and soft 404 detection.
 
@@ -401,7 +395,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** M.
 
-### F23. Image checks
+### ~~F23. Image checks~~ (done, except background images and rendered-size checks)
 
 **Screaming Frog checks:** missing alt text, missing alt attribute, alt text over 100 characters, images over 100 KB, missing `width`/`height` attributes (layout shift), incorrectly sized images, background images (when rendering).
 
@@ -411,7 +405,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** M.
 
-### F24. Custom search and extraction
+### ~~F24. Custom search and extraction~~ (done, except XPath)
 
 **Screaming Frog:** Custom Search finds pages that contain (or don't contain) text or regex in the HTML. Custom Extraction pulls values out of pages with CSS selectors, XPath or regex into custom columns (for example, prices, author names, analytics IDs, schema types).
 
@@ -433,7 +427,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Status:** pages, URLs and the request queue are in SQLite (`node:sqlite`) as crawl sessions, with a custom crawlee request manager over the `queue` table so crawls resume. Edges and issues come with F4 and F6.
 
-### F26. Hreflang checks
+### ~~F26. Hreflang checks~~ (done, except hreflang in XML sitemaps)
 
 **Screaming Frog checks:** non-200 hreflang URLs, missing return links, inconsistent language and region return links, non-canonical return links, noindex return links, incorrect language or region codes, multiple entries for one language, missing self-reference, missing `x-default`. Hreflang can come from HTML, HTTP headers or the XML sitemap.
 
@@ -443,7 +437,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** M.
 
-### F27. Structured data extraction
+### ~~F27. Structured data extraction~~ (done; validation left to Google's Rich Results Test, RDFa out of scope)
 
 **Screaming Frog:** extracts JSON-LD, Microdata and RDFa, validates against Schema.org and Google rich result requirements, and reports parse errors, validation errors and warnings.
 
@@ -453,7 +447,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** M overall (S for phase 1).
 
-### F28. Social meta tags
+### ~~F28. Social meta tags~~ (done, except og:image size checks)
 
 **Screaming Frog:** the Social tab (v25) covers Open Graph and X (Twitter) Card tags, flagging missing tags, broken images and incorrectly sized images.
 
@@ -463,7 +457,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** S.
 
-### F29. Uncrawlable links
+### ~~F29. Uncrawlable links~~ (done)
 
 **Screaming Frog:** Version 24 added detection of common uncrawlable link types, shown in the Links tab with a "Pages With Uncrawlable Internal Outlinks" filter.
 
@@ -473,7 +467,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** S.
 
-### F30. Auto throttle
+### ~~F30. Auto throttle~~ (done)
 
 **Screaming Frog:** Version 25 added automatic throttling: the crawl slows down when the server returns 429 or 503, or connections fail, and speeds back up when it recovers.
 
@@ -483,33 +477,23 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** S.
 
-### F31. Page size and response time issues
+### ~~F31. Page size and response time issues~~ (done)
 
 **Screaming Frog:** response time and size columns, with issues for slow responses and large HTML pages.
 
 **Why:** Cheap performance hints without a browser.
 
-**How it fits:** Record HTML size (body bytes) and time to first byte separately from total time. Today `responseTimeMs` is measured from the pre-navigation hook to the handler, so it includes the request delay. Fix that while here.
+**Done:** the HTTP client measures time to first byte and uncompressed HTML size for each page, and response time now stops when the download ends instead of after parsing. Two warnings in a Performance category: time to first byte over 1 second, and HTML over 2 MB (Googlebot's limit). Both values are in the page detail and exports, and HTML size is a sortable column. Rendering doesn't change them.
 
 **Effort:** S.
 
-### F32. Pagination
-
-**Screaming Frog:** `rel="next"` and `rel="prev"` checks (non-200 URLs, sequence errors, pagination loops, URLs not in anchor tags).
-
-**Why:** Google no longer uses these tags for indexing, but they still help diagnose crawl paths on paginated listings. Lower priority than the rest of Tier 2.
-
-**How it fits:** Extract `link[rel=next|prev]` as edges; checks run in F5.
-
-**Effort:** S.
-
-### F33. JSON configuration file
+### F33. JSON configuration file (part 1 done: personal settings and config files; issue settings and export settings left)
 
 **Screaming Frog:** saves and loads configuration profiles. Version 25 added JSON config, which AI assistants can edit.
 
 **Why:** Needed for repeatable crawls, headless mode, issue overrides and custom extractors.
 
-**How it fits:** A `mumbling-toad.config.json` (project) and `~/.config/mumbling-toad/config.json` (user), validated with zod (Crawlee 4 already depends on it). The Options screen reads and writes it. (The old bug where closing Options restarted the crawl is fixed: during a crawl Options is read-only, and only Max Pages, Concurrency and Request Delay can change when a session is resumed or restarted.)
+**How it fits:** Built: personal defaults in the platform's settings folder, and config files loaded with `--config` in the interface and headless. Options saves both. Settings come from one source at a time: a config file replaces the personal defaults. Validation is hand-written, in `src/config/`. Left: issue types, priorities and thresholds (part 2), and the export folder and filename pattern (part 3).
 
 **Effort:** S.
 
@@ -521,47 +505,27 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Done:** fetch-then-render. The `CheerioCrawler` still fetches every URL (redirects, status codes, retries, robots.txt and scope unchanged); with *JavaScript rendering* on, each HTML response is then opened in headless Chromium through Playwright, with the fetched document served as the page so the server isn't hit twice, and the fields and links are extracted from the rendered DOM. Script and meta-refresh navigations are recorded as client-side redirects, not followed by the browser. The Options screen's Browser section sets rendering, asset blocking, the network-idle wait, window size and screenshots (viewport or full page, saved next to the database, opened from the page detail with `v`). A page that fails to render is a `render-error` row built from the raw HTML. Raw-versus-rendered comparison and JavaScript error reporting aren't built.
 
-### F35. Google Search Console, GA4 and PageSpeed Insights
-
-**Screaming Frog:** API integrations pull clicks, impressions and positions (Search Console), sessions (GA4), Core Web Vitals and Lighthouse scores (PageSpeed Insights), and URL Inspection results, as columns. They also find orphan pages that get traffic but have no internal links.
-
-**Why:** Connects technical issues to traffic, which helps prioritize them.
-
-**How it fits:** PageSpeed Insights is the easiest: it needs only an API key, but is rate limited, so run it as a post-crawl enrichment for selected pages. Search Console and GA4 need OAuth, which is awkward in a terminal (device code flow works). All are best as post-crawl enrichment stored with the crawl (F25).
-
-**Effort:** L.
-
-### F36. Accessibility checks
+### ~~F36. Accessibility checks~~ (done, except frames and manual review results)
 
 **Screaming Frog:** an Accessibility tab driven by the axe-core engine (WCAG 2.x checks).
 
 **Why:** Overlaps with SEO and is increasingly requested, but it needs a rendered DOM.
 
-**How it fits:** Run `axe-core` inside `PlaywrightCrawler` pages (F34). A small subset (missing `lang`, missing alt, empty links and buttons, missing form labels) can be checked with Cheerio in the meantime.
+**Done:** one issue per axe-core rule. A static subset (language, names of links, buttons and fields) runs on every crawl; with rendering, the `accessibility` option runs axe-core in an isolated world of each page. The rule table is generated from axe-core. See `src/crawler/axe.ts` and `src/analysis/issues/accessibility.ts`.
 
 **Effort:** L (S for the static subset).
 
-### F37. Authentication, custom headers and cookies
+### ~~F37. Authentication, custom headers and cookies~~ (done, except form login, digest and proxies)
 
 **Screaming Frog:** basic, digest and form-based authentication, custom HTTP headers, cookie storage, proxy configuration.
 
 **Why:** Needed for staging sites, which is where pre-launch audits happen.
 
-**How it fits:** Basic auth and custom headers go in a pre-navigation hook. Cookies through Crawlee's session pool. Form login needs a browser or a scripted login request. Keep credentials out of exported files and logs.
+**Done:** headers (Cloudflare Access service tokens and cookies included), basic auth and client certificates, from `--auth <file>` or `auth` in a config file, with `${NAME}` references to environment variables. One object decides who receives them, per request and redirect hop, in the HTTP client and in Chromium. Access is checked before anything is crawled, and sessions store references only. See `src/credentials/`.
 
 **Effort:** M.
 
-### F38. Link position classification
-
-**Screaming Frog:** classifies each link by position (navigation, header, sidebar, content, footer) using configurable rules over the link's DOM path.
-
-**Why:** "This page only gets links from the footer" is a useful internal-linking insight.
-
-**How it fits:** While extracting links (F4), walk up from the `a` element to find the nearest `nav`, `header`, `footer`, `aside` or `main`, with configurable selector overrides.
-
-**Effort:** M.
-
-### F39. Site structure view
+### ~~F39. Site structure view~~ (done)
 
 **Screaming Frog:** crawl tree and directory tree visualizations (force-directed graphs and tree graphs) and a "Site Structure" panel with depth counts.
 
@@ -569,9 +533,11 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **How it fits:** Graph visualizations don't suit a terminal. A collapsible directory tree with page counts and issue counts per folder fits well (like `ncdu`). A depth histogram can go in the sidebar. For graphs, export to a format other tools can render (GraphML, or a self-contained HTML file).
 
+**Done:** the Structure view (`6`), crawl depth in the sidebar, and the `structure` (HTML) and `graphml` exports. Folders are read from the database one level at a time. See `src/storage/structure.ts`, `src/storage/graph.ts` and `src/components/structure-view.tsx`.
+
 **Effort:** M.
 
-### F40. Spelling and grammar
+### ~~F40. Spelling and grammar~~ (done, except grammar)
 
 **Screaming Frog:** checks page text for spelling and grammar errors in many languages.
 
@@ -579,35 +545,7 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **How it fits:** Spelling with a Hunspell dictionary package and a site-specific ignore list. Grammar would need LanguageTool or similar.
 
-**Effort:** M.
-
-### F41. AI features: embeddings, semantic similarity, prompts
-
-**Screaming Frog:** Version 22 added embeddings with semantic similarity analysis (similar pages above a configurable threshold, 0.95 by default) and a 2D content cluster diagram. It integrates with AI providers to run prompts against page content (for example, generating alt text or meta descriptions) and can find low-relevance content.
-
-**Why:** Helps find cannibalization, related pages for internal linking, and redirect targets in migrations.
-
-**How it fits:** Optional and provider-agnostic: send extracted main content to an embeddings API, store the vectors (F25), and compute cosine similarity in F5. Generated metadata suggestions are a natural export column. Costs money per page, so it should be opt-in with a page limit.
-
-**Effort:** L.
-
-### F42. MCP server
-
-**Screaming Frog:** Version 24 added an MCP server, so AI assistants can run crawls, query results and export data. Version 25 added JSON config and MCP debugging tools.
-
-**Why:** Lets users ask an assistant "what are the biggest issues on this site?" against real crawl data. MumblingToad is a Node app, so the official TypeScript MCP SDK fits naturally.
-
-**How it fits:** Build on headless mode (F20) and stored crawls (F25): tools such as `start_crawl`, `get_crawl_status`, `list_issues`, `get_pages(filter)`, `get_inlinks(url)`, `export`.
-
-**Effort:** M.
-
-### F43. Segments
-
-**Screaming Frog:** segments group URLs by rules (for example, URL contains `/blog/`, or a custom extraction value), and filters and reports can be broken down by segment.
-
-**Why:** Makes large-site audits readable ("40% of product pages are missing a description").
-
-**How it fits:** Segment rules in config. Store a segment field per page and add per-segment counts to the Issues view.
+**Done:** the `spelling` option checks each page with `nspell` and the American and British Hunspell dictionaries, with an ignore list and a CSV of words across the site. Grammar is left out: it needs a LanguageTool server, or sending the site's text to a public one. See `src/spelling/`.
 
 **Effort:** M.
 
@@ -620,26 +558,33 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 | A built-in scheduler | Cron, systemd timers and CI already do this well; headless mode (F20) is enough. |
 | Desktop-style emailing of reports | Better handled by the CI or cron job that runs headless mode. |
 | Full Google rich result validation | A large, frequently changing rule set; link out to Google's Rich Results Test instead (see F27). |
+| RDFa extraction | Out of scope; F27 covers JSON-LD and Microdata. |
+| Pagination checks (`rel="next"`/`rel="prev"`, formerly F32) | Legacy; Google no longer uses these tags for indexing. |
+| Google Search Console, GA4 and PageSpeed Insights (formerly F35) | Dropped from the plan. |
+| Link position classification (formerly F38) | Dropped from the plan. |
+| AI features: embeddings, semantic similarity, prompts (formerly F41) | Dropped from the plan. |
+| MCP server (formerly F42) | Dropped from the plan. |
+| Segments (formerly F43) | Dropped from the plan. |
 
 ## 10. Suggested roadmap
 
 Each phase is usable on its own.
 
 **Phase 1: Make what exists correct (Tier 0, about 1–2 weeks)**
-~~F1 options~~, ~~F2 include/exclude~~, ~~F2a crawl scope~~, F33 config file, ~~F3 redirect hops~~, F31 timing fix. (The canonical CSV column and the Options-restart fix are done.)
+~~F1 options~~, ~~F2 include/exclude~~, ~~F2a crawl scope~~, F33 config file, ~~F3 redirect hops~~, ~~F31 timing fix~~. (The canonical CSV column and the Options-restart fix are done.)
 
 **Phase 2: Link graph and issues (about 2–3 weeks)**
 ~~F4 link graph~~, ~~F5 analysis phase~~, F6 issues view, F16 filters and views, then the cheap checks: F7, F8, F9, F10, F11, F12, F13, F14, F15, F17.
 _Result: a credible technical audit tool._
 
 **Phase 3: Workflows (about 3–4 weeks)**
-F19 list mode, F20 headless CLI, F18 sitemaps, F24 custom extraction, F28 social tags, F29 uncrawlable links, F30 auto throttle, F22 duplicates, F23 images.
+~~F19 list mode~~, ~~F20 headless CLI~~, ~~F18 sitemaps~~, ~~F24 custom extraction~~, ~~F28 social tags~~, ~~F29 uncrawlable links~~, ~~F30 auto throttle~~, ~~F22 duplicates~~, ~~F23 images~~.
 
 **Phase 4: Scale and history**
-~~F25 disk storage~~, F21 ~~saved crawls~~ and comparison, F26 hreflang, F27 structured data, F42 MCP server.
+~~F25 disk storage~~, ~~F21 saved crawls and comparison~~, ~~F26 hreflang~~, ~~F27 structured data~~.
 
 **Phase 5: Heavy features, by demand**
-~~F34 JS rendering~~ (then F36 accessibility), F35 Google integrations, F37 authentication, F38–F41, F43.
+~~F34 JS rendering~~, ~~F36 accessibility~~, ~~F37 authentication~~, ~~F39 site structure~~, ~~F40 spelling~~ (no grammar).
 
 ## 11. Architecture changes these features need
 
