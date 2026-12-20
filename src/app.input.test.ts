@@ -832,6 +832,12 @@ describe('App with credentials', () => {
             await tick();
         }
     };
+    /** Back to the prompt, then to another site. Keys typed before the prompt shows would be lost. */
+    const leaveFor = async (url: string) => {
+        await press('q');
+        await shows('SEO Crawler Target');
+        await press(url, '\r');
+    };
     const finished = (id: number) => until(() => store.sessions.get(id)?.status === 'finished');
 
     it('checks access, then crawls with the credentials', async () => {
@@ -867,7 +873,7 @@ describe('App with credentials', () => {
         const { id } = createSession(store, `${first.url}/`, { ...options, auth });
         start({ launch: { kind: 'open', id } });
         await shows('[1] Pages');
-        await press('q', `${second.url}/`, '\r');
+        await leaveFor(`${second.url}/`);
         await shows('Credentials for 127.0.0.1 are not used for 127.0.0.2');
         await finished(id + 1);
         expect(second.requests.length).toBeGreaterThan(0);
@@ -881,8 +887,8 @@ describe('App with credentials', () => {
         const forFirst = { ...auth, hosts: [first.url] };
         start({ settings: settings(forFirst), launch: { kind: 'new' }, list: { urls: [`${first.url}/`], source: 'urls.txt', invalid: 0, duplicates: 0, overLimit: 0 } });
         await finished(1);
-        await shows('q Back');
-        await press('q', `${second.url}/`, '\r');
+        await shows('a Analyze');
+        await leaveFor(`${second.url}/`);
         await shows('Credentials for the last list are not used for 127.0.0.2');
         await finished(2);
         expect(second.requests.length).toBeGreaterThan(0);
@@ -895,7 +901,7 @@ describe('App with credentials', () => {
         const { id } = createListSession(store, [`${second.url}/`, `${first.url}/`], 'urls.txt', { ...options, auth: { ...auth, hosts: [first.url] } });
         start({ launch: { kind: 'open', id } });
         await shows('[1] Pages');
-        await press('q', `${second.url}/`, '\r');
+        await leaveFor(`${second.url}/`);
         await finished(id + 1);
         expect(second.requests.length).toBeGreaterThan(0);
         for (const r of second.requests) expect(r.headers).not.toHaveProperty('x-secret');
