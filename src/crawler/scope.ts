@@ -86,7 +86,7 @@ export function createScope(
 }
 
 /** Lowercase, without IPv6 brackets or trailing dots (`Example.com.` is `example.com`). */
-function normalizeHost(host: string): string {
+export function normalizeHost(host: string): string {
   return host.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
 }
 
@@ -99,7 +99,7 @@ function registeredDomain(host: string): string | null {
 }
 
 /** The host with `www.` added or removed. */
-function wwwTwin(host: string): string {
+export function wwwTwin(host: string): string {
   return host.startsWith('www.') ? host.slice(4) : `www.${host}`;
 }
 
