@@ -40,45 +40,98 @@ Built with [Crawlee](https://crawlee.dev) (`CheerioCrawler`) for crawling and [I
 
 ## Requirements
 
-- **Node.js 26** (`^26.15.0`)
-- **pnpm 12** (`^12.29.0`)
+- macOS (Apple silicon or Intel), Windows (x64) or Linux (x64 or ARM64, with glibc). The download includes everything else.
 - A terminal at least **100 columns** wide. Narrower terminals show a resize message instead of the table.
 - A terminal with mouse reporting (SGR mode) if you want wheel scrolling and clickable hints. Most modern terminals support it.
 
-Both versions are declared in `devEngines` in `package.json` with `onFail: "download"`, so pnpm fetches the right Node.js and pnpm versions itself when yours don't match.
-
 ## Installation
 
+Download the file for your computer from the [latest release](https://github.com/ripit-ai/mumbling-toad/releases/latest):
+
+| Computer | File |
+| --- | --- |
+| Mac with Apple silicon (M1 or later) | `mumbling-toad-<version>-macos-arm64.tar.gz` |
+| Mac with an Intel processor | `mumbling-toad-<version>-macos-x64.tar.gz` |
+| Windows | `mumbling-toad-<version>-windows-x64.zip` |
+| Linux, x64 | `mumbling-toad-<version>-linux-x64.tar.gz` |
+| Linux, ARM64 | `mumbling-toad-<version>-linux-arm64.tar.gz` |
+
+To update, download the new version and replace the folder. Your crawls and settings are kept elsewhere, so they stay. The app never checks for updates itself.
+
+### Mac and Linux
+
+Unpack it, then run it:
+
 ```bash
-git clone git@github.com:ripit-ai/mumbling-toad.git
+tar -xzf mumbling-toad-1.1.0-macos-arm64.tar.gz
+./mumbling-toad-1.1.0-macos-arm64/mumbling-toad https://example.com
+```
+
+To run it as `mumbling-toad` from any folder, link to it from a folder on your `PATH`. Keep the unpacked folder where it is, because the link points into it:
+
+```bash
+sudo mkdir -p /usr/local/bin
+sudo ln -sf "$PWD/mumbling-toad-1.1.0-macos-arm64/mumbling-toad" /usr/local/bin/mumbling-toad
+```
+
+The downloads aren't signed, so macOS may refuse to open one that came through a browser. If it does, remove the mark the browser put on it, and run it again:
+
+```bash
+xattr -dr com.apple.quarantine mumbling-toad-1.1.0-macos-arm64
+```
+
+### Windows
+
+Right-click the file, choose **Extract All**, then open a terminal in the extracted folder that contains `mumbling-toad.cmd` and run:
+
+```powershell
+.\mumbling-toad https://example.com
+```
+
+To run it as `mumbling-toad` from any folder, add that folder to your `Path` (search Windows for "environment variables").
+
+The downloads aren't signed, so Windows may show "Windows protected your PC". Choose **More info**, then **Run anyway**. To avoid the warning, open the zip file's **Properties** and tick **Unblock** before you extract it.
+
+### Checking the download
+
+Each release has a `SHA256SUMS.txt`. The checksum of your file should match its line there:
+
+```bash
+shasum -a 256 mumbling-toad-1.1.0-macos-arm64.tar.gz    # Mac
+sha256sum --check --ignore-missing SHA256SUMS.txt       # Linux, with both files in this folder
+```
+
+```powershell
+Get-FileHash mumbling-toad-1.1.0-windows-x64.zip        # Windows
+```
+
+### Running from source
+
+You need pnpm 12 (`^12.29.0`). Node.js 26 (`^26.15.0`) is fetched by pnpm if yours doesn't match, as both are declared in `devEngines` in `package.json` with `onFail: "download"`.
+
+```bash
+git clone https://github.com/ripit-ai/mumbling-toad.git
 cd mumbling-toad
 pnpm install
 pnpm build
+pnpm start https://example.com
 ```
 
-To crawl sites that build their pages with JavaScript, also install Chromium (a 150–300 MB download). Nothing else needs it, and it is never installed silently:
-
-```bash
-pnpm exec playwright install chromium
-```
-
-pnpm 12 only runs dependency install scripts that are allowed in `pnpm-workspace.yaml`. Only `esbuild` is allowed; it downloads its native binary. `playwright` is pinned at 1.63.0.
+Where this README says `mumbling-toad`, use `pnpm start`.
 
 ## Usage
 
 Start with a URL to begin crawling immediately:
 
 ```bash
-pnpm start https://example.com
+mumbling-toad https://example.com
 ```
 
 Or start without one to get a URL prompt:
 
 ```bash
-pnpm start
+mumbling-toad
 ```
-
-You can also run the built file directly: `node dist/cli.js https://example.com`.
 
 The URL is normalized before crawling. `https://` is added if you leave out the scheme, and a trailing slash on the path is removed. Only `http` and `https` URLs are accepted.
 
@@ -98,6 +151,8 @@ The URL is normalized before crawling. `https://` is added if you leave out the 
 | `--open <id>` | Browse a session read-only (and export it). |
 | `--delete-session <id>` | Delete a session (asks y/N unless `--yes`). |
 | `--headless` | Crawl without the interface. See [Headless mode](#headless-mode) for `--max-pages`, `--export`, `--output-dir`, `--fail-on`, `--compare-with` and `--fail-on-new`. |
+| `--install-browser` | Download the browser that [JavaScript rendering](#javascript-rendering) needs, and exit: 0 when it is installed (or already was), 1 when it failed. |
+| `--version` | Show the version. |
 | `--help` | Show help. |
 
 ### Sessions and databases
@@ -273,8 +328,8 @@ Every fetched page's links are stored as a link graph: hyperlinks (with anchor t
 List mode crawls exactly the URLs you give it, without following their links: a migration redirect map, a client's URL list, or URLs exported from Search Console.
 
 ```bash
-pnpm start --list redirect-map.txt
-pnpm start --list https://example.com/sitemap.xml
+mumbling-toad --list redirect-map.txt
+mumbling-toad --list https://example.com/sitemap.xml
 ```
 
 At the URL prompt you can also type the path of a list file instead of a domain.
@@ -314,6 +369,33 @@ mumbling-toad https://example.com --headless --compare-with previous --fail-on-n
 - **`--fail-on-new high|medium|low`** (with `--compare-with`): exit 2 when the comparison has new issues of type *issue* at that priority or above. With `--fail-on` too, either one is enough.
 - **Exit codes**: 0 finished; 1 usage error or failed crawl; 2 `--fail-on` or `--fail-on-new` matched; 130 interrupted. Ctrl-C (or SIGTERM) stops the crawl, leaves the session `stopped` and prints how to resume it; no exports are written.
 - The headless-only flags without headless mode are refused, rather than silently ignored by the interface.
+- **Rendering**: headless mode never asks to download the browser. If it is missing, the run stops before creating a session; run `mumbling-toad --install-browser` first.
+
+A GitHub Actions job that audits a site every night and keeps the reports:
+
+```yaml
+on:
+  schedule:
+    - cron: '0 3 * * *'
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: 1.1.0
+    steps:
+      - run: |
+          curl -fsSL "https://github.com/ripit-ai/mumbling-toad/releases/download/v$VERSION/mumbling-toad-$VERSION-linux-x64.tar.gz" | tar -xz
+          mkdir reports
+          "./mumbling-toad-$VERSION-linux-x64/mumbling-toad" https://example.com --headless \
+            --export pages,issues --output-dir reports --fail-on high
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: reports
+          path: reports
+```
+
+To render JavaScript there, turn it on in a `--config` file, run `--install-browser` before the crawl, and set `MUMBLING_TOAD_NO_SANDBOX=1` (see [The browser](#the-browser)).
 
 ## Images
 
@@ -559,7 +641,23 @@ robots.txt redirects are followed for at most 5 hops and only within the scope; 
 
 ## JavaScript rendering
 
-By default the crawler reads the HTML the server sends, so a page that builds its title, headings and links with JavaScript looks empty. Turn on **JavaScript rendering** (Options, Browser section; needs `pnpm exec playwright install chromium`) to audit what a browser shows instead. If Chromium isn't installed the crawl doesn't start, the session is left stopped, and the error gives the install command.
+By default the crawler reads the HTML the server sends, so a page that builds its title, headings and links with JavaScript looks empty. Turn on **JavaScript rendering** (Options, Browser section) to audit what a browser shows instead.
+
+### The browser
+
+Rendering uses Chromium's headless shell, which isn't part of the download. When a crawl with rendering on is about to start and the browser is missing, the app offers to download it (about 120 MB, once). You can also crawl without rendering this time, or go back. Resuming or restarting a rendered session needs the browser, so there the choice is to download it or go back. Nothing is downloaded without asking.
+
+To install it ahead of time, or for [headless mode](#headless-mode):
+
+```bash
+mumbling-toad --install-browser
+```
+
+It goes in Playwright's usual folder (`PLAYWRIGHT_BROWSERS_PATH` changes it), and a newer MumblingToad only downloads it again when it needs a newer build.
+
+On Linux, Chromium also needs some system libraries. If they are missing, the error names them and how to install them. Ubuntu 23.10 and later, GitHub's Ubuntu machines included, can stop Chromium's sandbox from starting; the error then names `MUMBLING_TOAD_NO_SANDBOX=1`, which turns the sandbox off. Without it, a page that breaks out of Chromium has your user's access, so use it for sites you trust.
+
+### How pages are rendered
 
 - **What is rendered**: every HTML response the crawler would parse, 4xx and 5xx pages included. Each URL is still fetched as usual first (redirects, status codes, retries, robots.txt and scope are unchanged), then opened in Chromium with the fetched document served as the page, so the server isn't hit twice for it. Title, headings, word count, directives, canonical and links come from the rendered page; the status, response time, time to first byte, HTML size and content type on the row come from the HTTP fetch, so rendering doesn't change them. Non-HTML responses and redirects are never rendered.
 - **Asset requests**: the browser's own requests (scripts, styles, XHR/fetch calls, images) go to any host. [Crawl scope](#crawl-scope) and the include/exclude patterns apply only to the URLs the crawl queues, and there is no private-network blocking, deliberately.
@@ -629,7 +727,7 @@ Grammar isn't checked.
 ## Debug logging
 
 ```bash
-pnpm start https://example.com --debug info
+mumbling-toad https://example.com --debug info
 ```
 
 With `--debug`, crawler log messages, captured console output and crawl errors at or above the chosen level are appended to `./mumbling-toad-debug.log` in the current directory. ANSI color codes are removed. Crawlee's messages at the same level also appear in the in-app console panel.
@@ -645,22 +743,39 @@ pnpm start        # Run the built CLI
 pnpm test         # Run the Vitest suite once
 pnpm lint         # ESLint over .ts/.tsx files
 pnpm exec tsc --noEmit   # Type-check
+pnpm bundle       # Build the download for this machine, in release/
+node scripts/smoke.mjs release/<file>   # Check a download: unpack it, crawl, install the browser, render
 ```
+
+The rendering tests need the browser: `pnpm start --install-browser`.
 
 Tests sit next to the code they cover (`*.test.ts`). They cover SEO extraction, URL handling, exports, scrollbar math, mouse parsing, console capture and debug logging. The crawl engine is tested by crawling small local sites (`src/crawler/engine*.test.ts`). To check crawling end to end, point the app at a small local site, for example one served by `python3 -m http.server`.
 
+### Releasing
+
+1. Set the new version in `package.json` and merge it to `main`.
+2. Tag that commit `v<version>` and push the tag. The release workflow runs the tests, builds each download on a machine of its own kind, checks it, and drafts a release. Nothing is drafted if any of them fails, or if the tag and `package.json` disagree.
+3. Read the draft on GitHub and publish it.
+
+The bundled Node.js version is set in `scripts/bundle.mjs`; change it there and in `.github/workflows/` together.
+
 ### Dependency policy
+
+pnpm 12 only runs dependency install scripts that are allowed in `pnpm-workspace.yaml`. Only `esbuild` is allowed; it downloads its native binary. `playwright` is pinned at 1.63.0.
 
 pnpm 12 refuses packages published within its minimum release age (about a day). If an install fails with `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`, wait or choose an older version. Don't add `minimumReleaseAgeExclude` entries without reviewing the package.
 
 ## Project structure
 
 ```
+.github/workflows/        Tests on all three systems; building and drafting releases
+scripts/                  Building a download (bundle), checking one (smoke), its launchers
 src/
 ├── bin.ts                Executable: sets NODE_ENV=production before React loads, then runs cli.tsx
 ├── cli.tsx               Parses flags, renders <App>
 ├── app.tsx               App state, key and mouse handling, wires the engine to the UI
 ├── analysis/             Post-crawl analyses: redirect chains, inlink counts
+├── browser/              The browser for JavaScript rendering: whether it is there, downloading it
 ├── credentials/          Credentials for protected sites: format, who receives them, sending and checking
 ├── config/               Settings files: parse and check, read and save, choose which apply
 ├── constants.ts          Defaults, table column definitions, minimum terminal width
@@ -695,7 +810,8 @@ src/
 - Options can't be changed during a crawl; set them from the URL prompt (Ctrl+O) or when resuming or restarting a session (Max Pages, Concurrency and Request Delay only).
 - Only one process can crawl a session at a time. Other sessions in the same database can be crawled concurrently.
 - JavaScript rendering is off by default; without it, pages that build their content client-side show only the server-rendered HTML. Raw-versus-rendered comparison isn't built.
-- `package.json` has no `bin` entry, so the app is run through `pnpm start` or `node dist/cli.js` rather than a global `mumbling-toad` command.
+- The downloads need glibc, so they don't run on Alpine Linux. There is no Windows on ARM build.
+- The downloads aren't signed (see [Installation](#installation) for the warnings that causes).
 - A session's database file grows with the crawl; delete finished sessions you no longer need (`d` on the sessions screen, or `--delete-session`).
 - robots.txt is fetched without ignoring TLS errors (pages are), so a host with a broken TLS certificate has no readable robots.txt and is crawled as if it allowed everything.
 - Redirect chains are recorded for at most 100 hops.
@@ -704,4 +820,4 @@ src/
 
 ## License
 
-ISC (as declared in `package.json`).
+[MIT](LICENSE). The downloads also contain other software under its own licences, listed in `THIRD-PARTY-LICENSES.txt`.
