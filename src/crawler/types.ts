@@ -255,6 +255,23 @@ export interface UncrawlableLinks {
   samples: string[];
 }
 
+/** A word no dictionary has, how often the page uses it, and a likely correction. */
+export interface SpellingWord {
+  word: string;
+  count: number;
+  suggestion: string | null;
+}
+
+export interface SpellingResult {
+  /** The language checked against (its primary code). */
+  language: string;
+  /** Different unknown words; `words` holds the first 50. */
+  total: number;
+  words: SpellingWord[];
+  /** Why the page was not checked: no dictionary for its language, or text in another language than it says. */
+  skipped?: 'no-dictionary' | 'other-language';
+}
+
 /** One accessibility rule the page breaks (axe-core's rule name): how many elements, and the first few as (cut) HTML. */
 export interface AccessibilityViolation {
   rule: string;
