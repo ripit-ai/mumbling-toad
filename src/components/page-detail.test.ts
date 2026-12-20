@@ -25,6 +25,24 @@ describe('sitemap membership in the page views', () => {
   });
 });
 
+describe('fetch measurements in the page detail', () => {
+    const after = (over: Parameters<typeof makePage>[1]) => {
+        const fields = buildFields(makePage('https://e.com/', over));
+        return fields.slice(fields.findIndex((f) => f.label === 'Response Time') + 1).slice(0, 2);
+    };
+
+    it('lists time to first byte and HTML size after the response time', () => {
+        expect(after({ ttfbMs: 120, htmlBytes: 4096 })).toEqual([
+            { label: 'Time to First Byte', value: '120ms' },
+            { label: 'HTML Size', value: '4.0 KB' },
+        ]);
+    });
+
+    it('shows a dash for values that were not recorded', () => {
+        expect(after({ ttfbMs: null, htmlBytes: null }).map((f) => f.value)).toEqual(['—', '—']);
+    });
+});
+
 describe('custom values in the page detail', () => {
     it('lists each custom value after the fields, under a Custom heading', () => {
         const fields = buildFields(makePage('https://e.com/', { custom: { GTM: 1, Price: '$9', Empty: '' } }));

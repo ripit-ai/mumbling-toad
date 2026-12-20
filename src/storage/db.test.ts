@@ -166,6 +166,21 @@ describe('openDatabase', () => {
         db.close();
     });
 
+    it('upgrades a version 11 database to 12: existing pages have no TTFB or HTML size', () => {
+        const p = tmpFile();
+        const raw = new DatabaseSync(p);
+        for (const m of MIGRATIONS.slice(0, 11)) raw.exec(m);
+        raw.exec('PRAGMA user_version = 11');
+        raw.exec(`INSERT INTO sessions (id, start_url, options_json, status, created_at, updated_at)
+                  VALUES (1, 'https://a.test/', '{}', 'stopped', 0, 0)`);
+        raw.exec(`INSERT INTO urls (session_id, id, url) VALUES (1, 1, 'https://a.test/')`);
+        raw.exec(`INSERT INTO pages (session_id, url_id, seq, fetch_status) VALUES (1, 1, 1, 'ok')`);
+        raw.close();
+        const store = Store.open(p);
+        expect(store.pages.getByUrl(1, 'https://a.test/')).toMatchObject({ fetchStatus: 'ok', ttfbMs: null, htmlBytes: null });
+        store.close();
+    });
+
     it('upgrades a version 6 database to 7: existing sessions are spider sessions with no list', () => {
         const p = tmpFile();
         const raw = new DatabaseSync(p);

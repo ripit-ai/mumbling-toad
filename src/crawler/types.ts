@@ -308,7 +308,12 @@ export interface PageData extends AuditFields {
   fetchStatus: FetchStatus;
   errorMessage: string | null;
   contentType: string;
+  /** Request sent to the end of the download (to the headers when no body is read); 0 without a response. */
   responseTimeMs: number;
+  /** Request sent to response headers; null without a response, or for a page crawled before it was recorded. */
+  ttfbMs: number | null;
+  /** Uncompressed bytes of HTML the server sent (not the rendered page); null when none was downloaded. */
+  htmlBytes: number | null;
   crawlDepth: number;
   title: string;
   metaDescription: string;

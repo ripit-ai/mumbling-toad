@@ -64,6 +64,36 @@ describe('CrawlEngine audit fields', () => {
             .toEqual([`${base}/canon`, `${base}/hdr`]);
     }, 20_000);
 
+    it('records TTFB for every response and the size of downloaded HTML', async () => {
+        const body = '<html><body>é<a href="/r">r</a><a href="/doc.pdf">d</a><a href="/missing">m</a></body></html>';
+        const { byPath } = await crawl({
+            '/': { body, delayMs: 150 },
+            '/r': { status: 301, headers: { location: '/' } },
+            '/doc.pdf': { headers: { 'content-type': 'application/pdf' }, body: '%PDF' },
+        });
+        const home = byPath.get('/')!;
+        expect(home.htmlBytes).toBe(Buffer.byteLength(body));
+        expect(home.ttfbMs).toBeGreaterThanOrEqual(140);
+        expect(home.responseTimeMs).toBeGreaterThanOrEqual(home.ttfbMs!);
+        for (const path of ['/r', '/doc.pdf']) {
+            expect(byPath.get(path), path).toMatchObject({ ttfbMs: expect.any(Number), htmlBytes: null });
+        }
+        expect(byPath.get('/missing')).toMatchObject({ statusCode: 404, htmlBytes: expect.any(Number) });
+    }, 20_000);
+
+    it('keeps the fetched HTML size when the rendered page is larger', async () => {
+        const page = html('x');
+        const fake = {
+            crashes: 0,
+            render: vi.fn(async (input: RenderInput) => ({
+                html: input.body.replace('x', 'x'.repeat(5_000)), clientRedirect: null, screenshot: null, screenshotError: null,
+            })),
+            close: vi.fn(async () => {}),
+        } satisfies RendererLike;
+        const { byPath } = await crawl({ '/': page }, { renderJs: true }, { rendererFactory: async () => fake });
+        expect(byPath.get('/')!.htmlBytes).toBe(Buffer.byteLength(page.body!));
+    }, 20_000);
+
     it('queues a canonical target from a meta nofollow page, but none of its links', async () => {
         const { fetched } = await crawl({
             '/': html('<a href="/a">a</a>', '<meta name="robots" content="nofollow"><link rel="canonical" href="/c">'),

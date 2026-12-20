@@ -95,6 +95,9 @@ const GUARDS: [string, string][] = [
     ["('links-uncrawlable')", 'uncrawlable_json'],
     [idList(HREFLANG_ISSUES), 'hreflang_json'],
     [idList(STRUCTURED_ISSUES), 'structured_json'],
+    // Migration 12.
+    ["('performance-slow-response')", 'ttfb_ms'],
+    ["('performance-large-html')", 'html_bytes'],
 ];
 const NEW_ISSUES = `${issueDiff('$cur', '$base')}
     AND NOT (i.issue_id IN ${CONTENT_SIGNAL_ISSUES}

@@ -28,6 +28,8 @@ function page(url: string): NewPage {
         errorMessage: null,
         contentType: 'text/html',
         responseTimeMs: 1,
+        ttfbMs: null,
+        htmlBytes: null,
         crawlDepth: 0,
         title: '',
         metaDescription: '',

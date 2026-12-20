@@ -63,10 +63,12 @@ The full test suite, `tsc --noEmit` and `pnpm lint` all pass.
   - `handles an HTML response without a body`: status 204, `text/html`. Status stays 204, `htmlBytes === 0`.
   - `measures a response without a content type`: header `'content-type': null`, body `'<p>x</p>'` gives `htmlBytes === 8`.
   - `cancelling the body stops the download`: route with `neverEnd: true`; after `res.body!.cancel()`, `site.requests[0].writableFinished` becomes `false` (poll with `vi.waitFor`).
+  - `builds the client before the clock starts, once per session`: an `ImpitHttpClient` subclass whose `sendRequest` records calls and takes 200 ms when its signal is already aborted. Two concurrent requests and a later one, all on one session, make exactly one aborted call, before any real one. The server sees three requests, and the first `ttfbMs` ≤ its elapsed time − 200 (plus 5 ms of timer slack).
+  - `never sends the warm-up through another client`: a plain `{ sendRequest }` client gets exactly one call per request.
 
 - [ ] **Step 2: Run** `node_modules/.bin/vitest run src/crawler/http-client.test.ts`. Expected: FAIL, `fetchMetrics` is not exported.
 
-- [ ] **Step 3: Implement.** Use `performance.now()` around `this.inner.sendRequest`, rounding to whole ms. Pipe an HTML body through a `TransformStream` that adds `chunk.byteLength` to `htmlBytes` and sets `totalMs` in `flush`. Return a `ResponseWithUrl` with the original status, statusText, headers and url, and store the metrics in a module-level `WeakMap<Response, FetchMetrics>` keyed by the returned object. Register shimmed responses too. Leave robots.txt fetches unmeasured.
+- [ ] **Step 3: Implement.** Use `performance.now()` around `this.inner.sendRequest`, rounding to whole ms. Pipe an HTML body through a `TransformStream` that adds `chunk.byteLength` to `htmlBytes` and sets `totalMs` in `flush`. Return a `ResponseWithUrl` with the original status, statusText, headers and url, and store the metrics in a module-level `WeakMap<Response, FetchMetrics>` keyed by the returned object. Register shimmed responses too. Leave robots.txt fetches unmeasured. Before timing a session's first request, if `inner instanceof ImpitHttpClient`, await one `inner.sendRequest` with the same options and `signal: AbortSignal.abort()`, ignoring its rejection; keep the promise per session so concurrent requests share it.
 
 - [ ] **Step 4: Run** the same command. Expected: PASS, including the existing client tests.
 

@@ -7,7 +7,7 @@ import {
   chainHopLines, fieldScrollFooter, fieldViewHeight, fieldWindow, formatLinkCells, issueLines, linkFooter, linkPageSize,
   listPosition, nextDetailSection, SECTIONS, type DetailSection,
 } from './detail-sections.js';
-import { sanitizeForTerminal } from '../utils.js';
+import { formatSize, sanitizeForTerminal } from '../utils.js';
 import { openInViewer, openScreenshot, screenshotToOpen } from '../viewer.js';
 import { getChainFor, type RedirectChain } from '../analysis/redirect-chains.js';
 
@@ -100,6 +100,8 @@ export function buildFields(page: PageData, chain?: RedirectChain, sitemaps?: re
     },
     { label: 'Word Count', value: String(page.wordCount) },
     { label: 'Response Time', value: `${page.responseTimeMs}ms` },
+    { label: 'Time to First Byte', value: page.ttfbMs === null ? '—' : `${page.ttfbMs}ms` },
+    { label: 'HTML Size', value: formatSize(page.htmlBytes) || '—' },
     { label: 'Content Type', value: page.contentType || '(none)' },
     { label: 'Screenshot', value: page.screenshotPath ?? '—' },
     ...(page.uncrawlableLinks && page.uncrawlableLinks.count > 0
