@@ -451,7 +451,7 @@ The screen has four sections in a left sidebar: **Crawl**, **Scope**, **Requests
 | Wait for network idle (ms) | 5000 | Applied (Browser). 0–60000; 0 reads the page at `load`. |
 | Screenshots | Off | Applied (Browser). Off, Viewport or Full page. |
 | Window size | Medium desktop 1366×768 | Applied (Browser). ←/→ step through the presets; on Custom, Enter edits `WIDTHxHEIGHT` (200–4000 px each side). |
-| Accessibility checks (axe-core) | off | Applied (Browser). Run axe-core in every rendered page (see [Accessibility](#accessibility)). |
+| Accessibility (axe-core) | off | Applied (Browser). Run axe-core in every rendered page (see [Accessibility](#accessibility)). |
 | User-Agent | `MumblingToad SEO Crawler/1.0` | Applied to every request, robots.txt included. ←/→ cycles presets (MumblingToad, Googlebot Smartphone/Desktop, Bingbot, Chrome Desktop). |
 | robots.txt User-Agent | `MumblingToad` | Applied. The token matched against robots.txt groups; each preset sets its own. |
 | Include patterns (regex) | none | Applied. When any are set, only URLs matching one are crawled. |
@@ -567,11 +567,11 @@ Each open browser page uses roughly 100–300 MB of memory and a render takes se
 Two levels of checks, both reported as issues in the **Accessibility** category, in the page detail, in comparisons and in the Accessibility CSV:
 
 - **Every crawl** checks what the HTML alone can prove: a page without a language (`html-has-lang`), and links, buttons, form fields and select boxes without a name (`link-name`, `button-name`, `label`, `select-name`). Missing `alt` text is under Images. These checks don't see stylesheets, so an element that only CSS hides can be reported.
-- **With [JavaScript rendering](#javascript-rendering) and *Accessibility checks (axe-core)* on** (Options, Browser section, or `"accessibility": true`), [axe-core](https://github.com/dequelabs/axe-core) checks each rendered page for WCAG 2.0, 2.1 and 2.2 level A and AA and axe's best practices. Its result replaces the HTML checks for that page. Most pages take well under a second more; very large ones take longer. If it fails or takes over 30 seconds, the page keeps its HTML checks and the log says so.
+- **With [JavaScript rendering](#javascript-rendering) and *Accessibility (axe-core)* on** (Options, Browser section, or `"accessibility": true`), [axe-core](https://github.com/dequelabs/axe-core) checks each rendered page for WCAG 2.0, 2.1 and 2.2 level A and AA and axe's best practices. Its result replaces the HTML checks for that page. A small page takes about 0.1 seconds more, one with thousands of elements a few seconds. If it fails or takes over 30 seconds, the page keeps its HTML checks and the log says so.
 
 WCAG failures are issues, with high priority for axe's *critical* impact, medium for *serious* and low for the rest. Best practices are low priority opportunities. **`--fail-on` counts the WCAG failures**, the HTML checks included.
 
-Comparing a crawl that used axe-core with one that didn't reports only the rules both could check.
+axe-core and the HTML checks can disagree about the same page, so a comparison leaves out the accessibility issues of pages that one crawl checked with axe-core and the other without.
 
 Automated checks find only part of all accessibility problems, so a page without any isn't proven accessible. Content inside iframes, AAA rules, menus or dialogs that need a click, and what axe-core marks for manual review are not reported.
 

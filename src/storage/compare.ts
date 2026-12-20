@@ -105,14 +105,19 @@ const GUARDS: [string, string][] = [
 ];
 const STATIC_IDS = new Set(STATIC_RULES.map(accessibilityIssueId));
 /**
- * Accessibility issues only axe-core can find say nothing about a page the `other` crawl didn't run it on: such an
- * issue is neither new nor fixed.
+ * An accessibility issue is neither new nor fixed on a page the two crawls checked differently (axe-core or the HTML
+ * alone: they disagree even on the rules both have, as only axe sees what a stylesheet hides), nor when only axe-core
+ * can find it and the `other` crawl never ran it.
  */
 const axeGuard = (other: '$cur' | '$base') => `
-    AND NOT (i.issue_id IN ${idList(ACCESSIBILITY_ISSUES.filter((d) => !STATIC_IDS.has(d.id)))} AND (
-        NOT EXISTS (SELECT 1 FROM pages ap WHERE ap.session_id = ${other} AND json_extract(ap.accessibility_json, '$.engine') = 'axe')
-        OR EXISTS (SELECT 1 FROM urls au JOIN pages ap ON ap.session_id = au.session_id AND ap.url_id = au.id
-            WHERE au.session_id = ${other} AND au.url = iu.url AND json_extract(ap.accessibility_json, '$.engine') = 'html')))`;
+    AND NOT (i.issue_id IN ${idList(ACCESSIBILITY_ISSUES)} AND EXISTS (
+        SELECT 1 FROM pages ip
+        JOIN urls au ON au.session_id = ${other} AND au.url = iu.url
+        JOIN pages ap ON ap.session_id = au.session_id AND ap.url_id = au.id
+        WHERE ip.session_id = i.session_id AND ip.url_id = i.url_id
+            AND json_extract(ap.accessibility_json, '$.engine') != json_extract(ip.accessibility_json, '$.engine')))
+    AND NOT (i.issue_id IN ${idList(ACCESSIBILITY_ISSUES.filter((d) => !STATIC_IDS.has(d.id)))} AND
+        NOT EXISTS (SELECT 1 FROM pages ap WHERE ap.session_id = ${other} AND json_extract(ap.accessibility_json, '$.engine') = 'axe'))`;
 const NEW_ISSUES = `${issueDiff('$cur', '$base')}
     AND NOT (i.issue_id IN ${CONTENT_SIGNAL_ISSUES}
         AND NOT EXISTS (SELECT 1 FROM pages bp WHERE bp.session_id = $base AND bp.lorem_ipsum IS NOT NULL))
