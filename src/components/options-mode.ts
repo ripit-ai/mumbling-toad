@@ -30,6 +30,7 @@ export const ALL_FIELDS: FieldKey[] = [
   'renderWaitMs',
   'screenshots',
   'viewport',
+  'accessibility',
   'userAgent',
   'robotsUserAgent',
   'crawlScope',
@@ -85,7 +86,7 @@ export const OPTIONS_SECTIONS: readonly { id: OptionsSection; label: string; fie
   { id: 'crawl', label: 'Crawl', fields: ['maxConcurrency', 'requestDelayMs', 'autoThrottle', 'maxPages', 'maxDepth'] },
   { id: 'scope', label: 'Scope', fields: ['crawlScope', 'include', 'exclude', 'readSitemaps', 'crawlSitemapUrls'] },
   { id: 'requests', label: 'Requests', fields: ['userAgent', 'respectRobotsTxt', 'respectMetaRobots', 'robotsUserAgent'] },
-  { id: 'browser', label: 'Browser', fields: ['renderJs', 'blockAssets', 'renderWaitMs', 'screenshots', 'viewport'] },
+  { id: 'browser', label: 'Browser', fields: ['renderJs', 'blockAssets', 'renderWaitMs', 'screenshots', 'viewport', 'accessibility'] },
   { id: 'custom', label: 'Custom', fields: ['customSearch', 'customExtraction'] },
 ];
 

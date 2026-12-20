@@ -80,6 +80,7 @@ describe('view state', () => {
             'Redirect chains CSV',
             'Issues summary (Markdown)',
             'Custom search and extraction CSV',
+            'Accessibility CSV',
         ]);
     });
 

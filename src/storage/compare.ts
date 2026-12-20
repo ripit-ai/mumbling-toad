@@ -2,12 +2,14 @@
  * Comparing two sessions of one database: URLs matched by their text. Computed on demand with SQL (nothing
  * stored), so a comparison follows a session that is still crawling or was re-analysed.
  */
+import { ACCESSIBILITY_ISSUES, accessibilityIssueId } from '../analysis/issues/accessibility.js';
 import { HREFLANG_ISSUES } from '../analysis/issues/hreflang.js';
 import { SOCIAL_ISSUES } from '../analysis/issues/social.js';
 import { STRUCTURED_ISSUES } from '../analysis/issues/structured.js';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { ISSUE_BY_ID } from '../analysis/issues/registry.js';
 import type { IssuePriority } from '../analysis/issues/types.js';
+import { STATIC_RULES } from '../crawler/extractors/accessibility.js';
 import type { SessionRecord } from './sessions.js';
 import type { Store } from './store.js';
 
@@ -98,14 +100,31 @@ const GUARDS: [string, string][] = [
     // Migration 12.
     ["('performance-slow-response')", 'ttfb_ms'],
     ["('performance-large-html')", 'html_bytes'],
+    // Migration 13.
+    [idList(ACCESSIBILITY_ISSUES), 'accessibility_json'],
 ];
+const STATIC_IDS = new Set(STATIC_RULES.map(accessibilityIssueId));
+/**
+ * An accessibility issue is neither new nor fixed on a page the two crawls checked differently (axe-core or the HTML
+ * alone: they disagree even on the rules both have, as only axe sees what a stylesheet hides), nor when only axe-core
+ * can find it and the `other` crawl never ran it.
+ */
+const axeGuard = (other: '$cur' | '$base') => `
+    AND NOT (i.issue_id IN ${idList(ACCESSIBILITY_ISSUES)} AND EXISTS (
+        SELECT 1 FROM pages ip
+        JOIN urls au ON au.session_id = ${other} AND au.url = iu.url
+        JOIN pages ap ON ap.session_id = au.session_id AND ap.url_id = au.id
+        WHERE ip.session_id = i.session_id AND ip.url_id = i.url_id
+            AND json_extract(ap.accessibility_json, '$.engine') != json_extract(ip.accessibility_json, '$.engine')))
+    AND NOT (i.issue_id IN ${idList(ACCESSIBILITY_ISSUES.filter((d) => !STATIC_IDS.has(d.id)))} AND
+        NOT EXISTS (SELECT 1 FROM pages ap WHERE ap.session_id = ${other} AND json_extract(ap.accessibility_json, '$.engine') = 'axe'))`;
 const NEW_ISSUES = `${issueDiff('$cur', '$base')}
     AND NOT (i.issue_id IN ${CONTENT_SIGNAL_ISSUES}
         AND NOT EXISTS (SELECT 1 FROM pages bp WHERE bp.session_id = $base AND bp.lorem_ipsum IS NOT NULL))
 ${GUARDS.map(([ids, column]) => `
     AND NOT (i.issue_id IN ${ids}
-        AND NOT EXISTS (SELECT 1 FROM pages bp WHERE bp.session_id = $base AND bp.${column} IS NOT NULL))`).join('')}`;
-const FIXED_ISSUES = issueDiff('$base', '$cur');
+        AND NOT EXISTS (SELECT 1 FROM pages bp WHERE bp.session_id = $base AND bp.${column} IS NOT NULL))`).join('')}${axeGuard('$base')}`;
+const FIXED_ISSUES = `${issueDiff('$base', '$cur')}${axeGuard('$cur')}`;
 
 const FROM: Record<Exclude<CompareKind, 'changes'>, string> = {
     added: `${MATCHED} AND b.url_id IS NULL`,

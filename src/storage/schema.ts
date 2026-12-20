@@ -261,6 +261,10 @@ CREATE INDEX links_canonical ON links (session_id, from_url_id, position) WHERE 
 ALTER TABLE pages ADD COLUMN ttfb_ms INTEGER;
 ALTER TABLE pages ADD COLUMN html_bytes INTEGER;
 `,
+    // Version 13: accessibility rules the page breaks.
+    `
+ALTER TABLE pages ADD COLUMN accessibility_json TEXT;
+`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

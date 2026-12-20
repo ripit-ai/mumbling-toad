@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
-import type { PageData, SocialTags } from '../crawler/types.js';
+import type { AccessibilityResult, PageData, SocialTags } from '../crawler/types.js';
+import { accessibilityIssueId } from '../analysis/issues/accessibility.js';
+import { ISSUE_BY_ID } from '../analysis/issues/registry.js';
+import { countOf } from '../analysis/issues/types.js';
 import type { Store } from '../storage/store.js';
 import { formatDepthCell, formatStatusCell, truncateCell } from './table-window.js';
 import {
@@ -52,6 +55,22 @@ function socialLines(social: SocialTags | null): DetailField[] {
   if (!social) return [];
   const set = SOCIAL_LABELS.filter(([key]) => social[key] !== '').map(([key, name]) => ({ label: `  ${name}`, value: social[key] }));
   return [{ label: 'Social', value: set.length === 0 ? '(none)' : '' }, ...set];
+}
+
+/** The accessibility rules the page breaks, each with its first elements; nothing for rows never checked. */
+function accessibilityLines(result: AccessibilityResult | null): DetailField[] {
+  if (!result) return [];
+  const { violations } = result;
+  const checked = result.engine === 'axe' ? 'axe-core' : 'HTML checks only';
+  return [
+    violations.length === 0
+      ? { label: 'Accessibility', value: `No problems (${checked})` }
+      : { label: 'Accessibility', value: `${countOf(violations.length, 'problem')} (${checked})`, color: 'yellow' },
+    ...violations.flatMap(({ rule, count, samples }) => [
+      { label: '', value: `${ISSUE_BY_ID.get(accessibilityIssueId(rule))?.title ?? rule}: ${countOf(count, 'element')}` },
+      ...samples.map((sample) => ({ label: '', value: `  ${sample}` })),
+    ]),
+  ];
 }
 
 export function buildFields(page: PageData, chain?: RedirectChain, sitemaps?: readonly string[]): DetailField[] {
@@ -116,6 +135,7 @@ export function buildFields(page: PageData, chain?: RedirectChain, sitemaps?: re
         ...page.structured.errors.map((value) => ({ label: '', value, color: 'red' as const })),
       ]
       : []),
+    ...accessibilityLines(page.accessibility),
     ...socialLines(page.social),
     ...(page.custom
       ? [

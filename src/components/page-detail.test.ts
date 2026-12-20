@@ -110,3 +110,20 @@ describe('structured data in the page detail', () => {
         expect(buildFields(makePage('https://e.com/')).some((f) => f.label === 'Structured Data')).toBe(false);
     });
 });
+
+describe('accessibility in the page detail', () => {
+    it('lists each rule the page breaks, and says what was checked', () => {
+        const accessibility = { engine: 'axe' as const, violations: [{ rule: 'link-name', count: 2, samples: ['<a href="/x">', '<a href="/y">'] }] };
+        const fields = buildFields(makePage('https://e.com/', { accessibility }));
+        const at = fields.findIndex((f) => f.label === 'Accessibility');
+        expect(fields.slice(at, at + 4)).toEqual([
+            { label: 'Accessibility', value: '1 problem (axe-core)', color: 'yellow' },
+            { label: '', value: 'Links must have discernible text: 2 elements' },
+            { label: '', value: '  <a href="/x">' },
+            { label: '', value: '  <a href="/y">' },
+        ]);
+        const none = (engine: 'axe' | 'html') => buildFields(makePage('https://e.com/', { accessibility: { engine, violations: [] } })).find((f) => f.label === 'Accessibility')?.value;
+        expect([none('axe'), none('html')]).toEqual(['No problems (axe-core)', 'No problems (HTML checks only)']);
+        expect(buildFields(makePage('https://e.com/')).some((f) => f.label === 'Accessibility')).toBe(false);
+    });
+});

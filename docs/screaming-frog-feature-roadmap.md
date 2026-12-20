@@ -97,7 +97,7 @@ Dependencies matter more than individual scores. The link graph and an issues en
 | ~~F31~~ | ~~Page size and response time issues~~ (done) | ~~Response Times, page size columns~~ | 2 | S | — |
 | F33 | JSON configuration file (part 1 done: personal settings and config files; issue settings and export settings left) | JSON Config (v25) | 2 | S | — |
 | ~~F34~~ | ~~JavaScript rendering~~ (done) | ~~Rendering: JavaScript, JavaScript tab~~ | 3 | L | — |
-| F36 | Accessibility checks | Accessibility tab (axe) | 3 | L | F34 |
+| ~~F36~~ | ~~Accessibility checks~~ (done, except frames and manual review results) | ~~Accessibility tab (axe)~~ | 3 | L | F34 |
 | ~~F37~~ | ~~Authentication, custom headers, cookies~~ (done, except form login, digest and proxies) | ~~Authentication, HTTP Header config~~ | 3 | M | — |
 | F39 | Site structure view | Visualisations, crawl tree | 3 | M | F4 |
 | F40 | Spelling and grammar | Spelling & Grammar | 3 | M | — |
@@ -505,13 +505,13 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Done:** fetch-then-render. The `CheerioCrawler` still fetches every URL (redirects, status codes, retries, robots.txt and scope unchanged); with *JavaScript rendering* on, each HTML response is then opened in headless Chromium through Playwright, with the fetched document served as the page so the server isn't hit twice, and the fields and links are extracted from the rendered DOM. Script and meta-refresh navigations are recorded as client-side redirects, not followed by the browser. The Options screen's Browser section sets rendering, asset blocking, the network-idle wait, window size and screenshots (viewport or full page, saved next to the database, opened from the page detail with `v`). A page that fails to render is a `render-error` row built from the raw HTML. Raw-versus-rendered comparison and JavaScript error reporting aren't built.
 
-### F36. Accessibility checks
+### ~~F36. Accessibility checks~~ (done, except frames and manual review results)
 
 **Screaming Frog:** an Accessibility tab driven by the axe-core engine (WCAG 2.x checks).
 
 **Why:** Overlaps with SEO and is increasingly requested, but it needs a rendered DOM.
 
-**How it fits:** Run `axe-core` inside `PlaywrightCrawler` pages (F34). A small subset (missing `lang`, missing alt, empty links and buttons, missing form labels) can be checked with Cheerio in the meantime.
+**Done:** one issue per axe-core rule. A static subset (language, names of links, buttons and fields) runs on every crawl; with rendering, the `accessibility` option runs axe-core in an isolated world of each page. The rule table is generated from axe-core. See `src/crawler/axe.ts` and `src/analysis/issues/accessibility.ts`.
 
 **Effort:** L (S for the static subset).
 
@@ -580,7 +580,7 @@ _Result: a credible technical audit tool._
 ~~F25 disk storage~~, ~~F21 saved crawls and comparison~~, ~~F26 hreflang~~, ~~F27 structured data~~.
 
 **Phase 5: Heavy features, by demand**
-~~F34 JS rendering~~ (then F36 accessibility), ~~F37 authentication~~, F39 site structure, F40 spelling and grammar.
+~~F34 JS rendering~~, ~~F36 accessibility~~, ~~F37 authentication~~, F39 site structure, F40 spelling and grammar.
 
 ## 11. Architecture changes these features need
 

@@ -1,5 +1,5 @@
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
-import type { FetchStatus, MixedContent, NewPage, PageData, RedirectType, SecurityHeaders, HreflangEntry, SocialTags, StoredDirectives, StructuredData, UncrawlableLinks } from '../crawler/types.js';
+import type { FetchStatus, MixedContent, NewPage, PageData, RedirectType, SecurityHeaders, HreflangEntry, SocialTags, StoredDirectives, StructuredData, UncrawlableLinks, AccessibilityResult } from '../crawler/types.js';
 import { runPageChecks } from '../analysis/issues/registry.js';
 import { IssueRepo } from './issues.js';
 import { buildOrderBy, buildWhere, hasFilters, isDefaultQuery, type PageQuery } from './page-query.js';
@@ -24,7 +24,7 @@ SELECT p.seq, u.url AS url, f.url AS final_url, r.url AS redirect_url,
        p.canonicals_json, p.canonical_header, p.directives_json, p.security_json, p.mixed_content_json,
        p.insecure_form_count, p.unsafe_blank_count, p.protocol_relative_count, p.link_score,
        p.content_hash, p.content_minhash, p.lorem_ipsum, p.custom_json, p.social_json, p.uncrawlable_json, p.hreflang_json, p.structured_json,
-       p.ttfb_ms, p.html_bytes,
+       p.ttfb_ms, p.html_bytes, p.accessibility_json,
        (SELECT COUNT(*) FROM sitemap_urls su WHERE su.session_id = p.session_id AND su.url_id = p.url_id) AS in_sitemap
 ${FROM}`;
 
@@ -103,6 +103,7 @@ function toPage(r: Row): PageData {
         uncrawlableLinks: parseJson<UncrawlableLinks>(r['uncrawlable_json']),
         hreflang: parseJson<HreflangEntry[]>(r['hreflang_json']),
         structured: parseJson<StructuredData>(r['structured_json']),
+        accessibility: parseJson<AccessibilityResult>(r['accessibility_json']),
         linkScore: (r['link_score'] as number | null) ?? null,
         inSitemap: (r['in_sitemap'] as number | undefined) ?? 0,
     };
@@ -116,9 +117,9 @@ const UPSERT_SQL = `INSERT INTO pages (session_id, url_id, seq, final_url_id, st
         title_outside_head, meta_description_outside_head, canonical_outside_head,
         canonicals_json, canonical_header, directives_json, security_json, mixed_content_json,
         insecure_form_count, unsafe_blank_count, protocol_relative_count, content_hash, content_minhash, lorem_ipsum, custom_json,
-        social_json, uncrawlable_json, hreflang_json, structured_json, ttfb_ms, html_bytes)
+        social_json, uncrawlable_json, hreflang_json, structured_json, ttfb_ms, html_bytes, accessibility_json)
      VALUES (?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM pages WHERE session_id = ?),
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (session_id, url_id) DO UPDATE SET
         final_url_id = excluded.final_url_id, status_code = excluded.status_code,
         fetch_status = excluded.fetch_status, error_message = excluded.error_message,
@@ -143,7 +144,7 @@ const UPSERT_SQL = `INSERT INTO pages (session_id, url_id, seq, final_url_id, st
         content_minhash = excluded.content_minhash, lorem_ipsum = excluded.lorem_ipsum, custom_json = excluded.custom_json,
         social_json = excluded.social_json, uncrawlable_json = excluded.uncrawlable_json,
         hreflang_json = excluded.hreflang_json, structured_json = excluded.structured_json,
-        ttfb_ms = excluded.ttfb_ms, html_bytes = excluded.html_bytes`;
+        ttfb_ms = excluded.ttfb_ms, html_bytes = excluded.html_bytes, accessibility_json = excluded.accessibility_json`;
 
 export class PageRepo {
     /** upsertPage's statements, prepared on first use (they run in every buffered page op). */
@@ -237,6 +238,7 @@ export class PageRepo {
             jsonOrNull(page.structured),
             page.ttfbMs,
             page.htmlBytes,
+            jsonOrNull(page.accessibility),
         );
         this.issues.replaceForPage(sessionId, urlId, runPageChecks(page));
         if (existing) return { seq: existing.seq, inserted: false };
@@ -375,5 +377,20 @@ export class PageRepo {
         for (const t of tables) this.db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sessionId);
         // Sitemaps are read again on the next crawl.
         this.db.prepare('UPDATE sessions SET sitemaps_read_at = NULL WHERE id = ?').run(sessionId);
+    }
+
+    /** What the accessibility checks found on each page that loaded, in crawl order, read in batches. */
+    *iterateAccessibility(sessionId: number, batchSize: number): Generator<{ url: string; result: AccessibilityResult }> {
+        const stmt = this.db.prepare(
+            `SELECT p.seq, u.url, p.accessibility_json FROM pages p JOIN urls u ON u.session_id = p.session_id AND u.id = p.url_id
+             WHERE p.session_id = ? AND p.seq > ? AND p.accessibility_json IS NOT NULL AND p.fetch_status = 'ok' ORDER BY p.seq LIMIT ?`,
+        );
+        let after = 0;
+        for (;;) {
+            const rows = stmt.all(sessionId, after, batchSize) as { seq: number; url: string; accessibility_json: string }[];
+            for (const r of rows) yield { url: r.url, result: JSON.parse(r.accessibility_json) as AccessibilityResult };
+            if (rows.length < batchSize) return;
+            after = rows[rows.length - 1]!.seq;
+        }
     }
 }

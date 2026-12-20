@@ -108,7 +108,7 @@ describe('options sections', () => {
 describe('fieldLocked', () => {
   const off = { ...DEFAULT_CRAWL_OPTIONS, renderJs: false };
   const on = { ...DEFAULT_CRAWL_OPTIONS, renderJs: true };
-  const browserKeys = ['renderJs', 'blockAssets', 'renderWaitMs', 'screenshots', 'viewport'] as const;
+  const browserKeys = ['renderJs', 'blockAssets', 'renderWaitMs', 'screenshots', 'viewport', 'accessibility'] as const;
 
   it('locks the Browser fields except renderJs while rendering is off', () => {
     expect(fieldLocked('blockAssets', 'edit', off)).toBe(true);

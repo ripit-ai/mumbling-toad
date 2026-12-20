@@ -17,6 +17,7 @@ import { socialExtractor } from './social.js';
 import { uncrawlableExtractor } from './uncrawlable.js';
 import { hreflangExtractor } from './hreflang.js';
 import { structuredExtractor } from './structured.js';
+import { accessibilityExtractor } from './accessibility.js';
 
 export interface ExtractContext {
   $: CheerioAPI;
@@ -60,6 +61,7 @@ export const EXTRACTORS: readonly Extractor<Partial<ExtractedFields>>[] = [
   uncrawlableExtractor,
   hreflangExtractor,
   structuredExtractor,
+  accessibilityExtractor,
 ];
 
 const DEFAULTS: ExtractedFields = {

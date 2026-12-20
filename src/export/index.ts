@@ -3,7 +3,7 @@ import { iterateChains } from '../analysis/redirect-chains.js';
 import { exportToCsv, CSV_COLUMNS, EXPORT_BATCH_SIZE } from './csv.js';
 import { exportToJson } from './json.js';
 import {
-  renderIssuesMarkdown, sitemapXml, writeBrokenLinksCsv, writeCompareCsv, writeCustomCsv, writeImagesCsv, writeIssuesCsv, writeRedirectsCsv, writeSitemapsCsv,
+  renderIssuesMarkdown, writeAccessibilityCsv, sitemapXml, writeBrokenLinksCsv, writeCompareCsv, writeCustomCsv, writeImagesCsv, writeIssuesCsv, writeRedirectsCsv, writeSitemapsCsv,
 } from './reports.js';
 import { hideDirectValues } from '../credentials/spec.js';
 import { rebuildStats } from '../storage/stats.js';
@@ -174,6 +174,14 @@ export function exportCustom(store: Store, sessionId: number, domain: string, ou
   return path;
 }
 
+/** The accessibility rules each page breaks, to `<base>-accessibility.csv`. */
+export function exportAccessibility(store: Store, sessionId: number, domain: string, outDir: string = process.cwd()): string {
+  flushedSession(store, sessionId);
+  const path = `${outDir}/${exportBaseName(domain)}-accessibility.csv`;
+  writeAccessibilityCsv(store.pages.iterateAccessibility(sessionId, EXPORT_BATCH_SIZE), path);
+  return path;
+}
+
 /** A comparison with session `baselineId`, to `<base>-compare.csv`: every change row, then every new and fixed issue row. */
 export function exportCompare(store: Store, sessionId: number, baselineId: number, domain: string, outDir: string = process.cwd()): string {
   flushedSession(store, sessionId);
@@ -195,10 +203,10 @@ export function exportIssuesSummary(store: Store, sessionId: number, domain: str
 
 /** A whole-session export: the `E` menu's choices and headless mode's `--export` ids. */
 export type ExportChoice =
-  | 'pages' | 'issues' | 'images' | 'sitemaps' | 'xml-sitemap' | 'broken-links' | 'redirects' | 'issues-summary' | 'custom';
+  | 'pages' | 'issues' | 'images' | 'sitemaps' | 'xml-sitemap' | 'broken-links' | 'redirects' | 'issues-summary' | 'custom' | 'accessibility';
 
 export const EXPORT_CHOICE_IDS: readonly ExportChoice[] = [
-  'pages', 'issues', 'images', 'sitemaps', 'xml-sitemap', 'broken-links', 'redirects', 'issues-summary', 'custom',
+  'pages', 'issues', 'images', 'sitemaps', 'xml-sitemap', 'broken-links', 'redirects', 'issues-summary', 'custom', 'accessibility',
 ];
 
 /** Write one whole-session export to `outDir`; the paths written (pages writes a CSV and a JSON file). */
@@ -221,6 +229,7 @@ export function exportChoice(
     case 'broken-links': return [exportBrokenLinks(store, sessionId, domain, outDir)];
     case 'redirects': return [exportRedirects(store, sessionId, domain, outDir)];
     case 'issues-summary': return [exportIssuesSummary(store, sessionId, domain, outDir)];
+    case 'accessibility': return [exportAccessibility(store, sessionId, domain, outDir)];
     case 'custom': return [exportCustom(store, sessionId, domain, outDir)];
   }
 }

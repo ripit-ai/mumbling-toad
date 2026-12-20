@@ -61,7 +61,7 @@ function fakeRenderer(impl?: (input: RenderInput, call: number) => Promise<Rende
         render: vi.fn(async (input: RenderInput) => {
             calls++;
             if (impl) return impl(input, calls);
-            return { html: input.body, clientRedirect: null, screenshot: null, screenshotError: null };
+            return { html: input.body, clientRedirect: null, screenshot: null, screenshotError: null, accessibility: null, accessibilityError: null };
         }),
         close: vi.fn(async () => {}),
     };
@@ -186,6 +186,8 @@ describe('CrawlEngine with JavaScript rendering', () => {
             clientRedirect: new URL(input.url).pathname === '/' ? 'http://user:pass@example.test/x' : 'data:text/html,hi',
             screenshot: null,
             screenshotError: null,
+            accessibility: null,
+            accessibilityError: null,
         }));
         const { sid, site, byPath } = await crawl({ '/': plain('home', ['/b']), '/b': plain('b') }, {}, { rendererFactory: async () => fake });
         expect(byPath.get('/')).toMatchObject({ redirectType: 'javascript', redirectUrl: 'http://example.test/x' });
@@ -233,7 +235,7 @@ describe('CrawlEngine with JavaScript rendering', () => {
                 fake.crashes = 1;
                 throw new RenderError('crash', 'browser crashed');
             }
-            return { html: input.body, clientRedirect: null, screenshot: null, screenshotError: null };
+            return { html: input.body, clientRedirect: null, screenshot: null, screenshotError: null, accessibility: null, accessibilityError: null };
         });
         const { byPath, rows, errors } = await crawl({ '/': plain('home') }, {}, { rendererFactory: async () => fake, maxRequestRetries: 0 });
         expect(rows).toHaveLength(1);
@@ -286,7 +288,7 @@ describe('CrawlEngine with JavaScript rendering', () => {
     }, TIMEOUT);
 
     it('records the page without a screenshot, with a warning, when the screenshot failed', async () => {
-        const fake = fakeRenderer(async (input) => ({ html: input.body, clientRedirect: null, screenshot: null, screenshotError: 'Timeout 30000ms exceeded' }));
+        const fake = fakeRenderer(async (input) => ({ html: input.body, clientRedirect: null, screenshot: null, screenshotError: 'Timeout 30000ms exceeded', accessibility: null, accessibilityError: null }));
         const { byPath, logs } = await crawl({ '/': plain('home') }, { screenshots: 'viewport' }, { rendererFactory: async () => fake });
         expect(byPath.get('/')).toMatchObject({ fetchStatus: 'ok', title: 'home', screenshotPath: null });
         expect(logs.filter((l) => l.startsWith('WARNING screenshot failed for ') && l.endsWith(': Timeout 30000ms exceeded'))).toHaveLength(1);
@@ -297,7 +299,7 @@ describe('CrawlEngine with JavaScript rendering', () => {
         // A file where the session's screenshot folder should be: mkdir fails.
         mkdirSync(screenshotsRoot(dbPath), { recursive: true });
         writeFileSync(join(screenshotsRoot(dbPath), String(sid)), 'not a folder');
-        const fake = fakeRenderer(async (input) => ({ html: input.body, clientRedirect: null, screenshot: Buffer.from('png'), screenshotError: null }));
+        const fake = fakeRenderer(async (input) => ({ html: input.body, clientRedirect: null, screenshot: Buffer.from('png'), screenshotError: null, accessibility: null, accessibilityError: null }));
         const { cb, logs } = callbacks();
         await new CrawlEngine(s, sid, cb, { rendererFactory: async () => fake }).start('new');
         expect(s.pages.window(sid, 0, 10)).toEqual([expect.objectContaining({ fetchStatus: 'ok', title: 'home', screenshotPath: null })]);
@@ -310,7 +312,7 @@ describe('CrawlEngine with JavaScript rendering', () => {
         const closing = new Promise<void>((resolve) => (release = resolve));
         const fake = fakeRenderer(async (input) => {
             await closing;
-            return { html: input.body, clientRedirect: null, screenshot: null, screenshotError: null };
+            return { html: input.body, clientRedirect: null, screenshot: null, screenshotError: null, accessibility: null, accessibilityError: null };
         });
         // The render completes, successfully, only once the engine closes the browser.
         fake.close = vi.fn(async () => release());

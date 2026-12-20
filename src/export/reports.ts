@@ -3,6 +3,8 @@ import fs from 'fs';
 import type { RedirectChain } from '../analysis/redirect-chains.js';
 import { CATEGORY_LABELS, compareIssues, ISSUE_BY_ID } from '../analysis/issues/registry.js';
 import type { IssueCategory, IssueDef } from '../analysis/issues/types.js';
+import { AXE_RULES } from '../analysis/issues/axe-rules.js';
+import type { AccessibilityResult } from '../crawler/types.js';
 import type { ImageRow } from '../storage/images.js';
 import type { CustomRow } from '../storage/custom.js';
 import type { CompareRow } from '../storage/compare.js';
@@ -56,6 +58,18 @@ export function writeImagesCsv(rows: Iterable<ImageRow>, path: string): void {
 /** One row per page with custom values: its URL, then each rule's raw value (a search's match count). */
 export function writeCustomCsv(rows: Iterable<CustomRow>, names: readonly string[], path: string): void {
   writeCsv(rows, path, ['url', ...names], (r) => [r.url, ...names.map((n) => r.values[n] ?? '')]);
+}
+
+/** One row per page and accessibility rule it breaks. A rule this version doesn't know keeps its name only. */
+export function writeAccessibilityCsv(pages: Iterable<{ url: string; result: AccessibilityResult }>, path: string): void {
+  const rules = new Map(AXE_RULES.map((r) => [r.id, r]));
+  function* rows() {
+    for (const { url, result } of pages) for (const v of result.violations) yield { url, engine: result.engine, ...v };
+  }
+  writeCsv(rows(), path, ['url', 'rule', 'impact', 'wcag', 'problem', 'elements', 'sample', 'engine', 'help'], (r) => {
+    const rule = rules.get(r.rule);
+    return [r.url, r.rule, rule?.impact ?? '', rule ? (rule.wcag ?? 'best practice') : '', rule?.help ?? '', r.count, r.samples[0] ?? '', r.engine, rule?.url ?? ''];
+  });
 }
 
 /** One row per comparison row. */

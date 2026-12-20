@@ -17,7 +17,8 @@ export type IssueCategory =
     | 'social'
     | 'hreflang'
     | 'structured'
-    | 'performance';
+    | 'performance'
+    | 'accessibility';
 export type IssueType = 'issue' | 'warning' | 'opportunity' | 'info';
 export type IssuePriority = 'high' | 'medium' | 'low';
 

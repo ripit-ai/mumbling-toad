@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { redirectChains } from '../analysis/redirect-chains.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ISSUE_BY_ID } from '../analysis/issues/registry.js';
 import { Store } from '../storage/store.js';
 import { tmpDir } from '../storage/test-helpers.js';
 import { makeNewPage, makeSession, seedPages } from '../test-support/pages.js';
@@ -280,6 +281,33 @@ describe('custom export', () => {
     expect(path).toMatch(/-custom\.csv$/);
     expect(readFileSync(path, 'utf8').trim().split('\n')).toEqual(['url,GTM,Price', "https://e.com/a,2,'=1+1"]);
     expect(exportChoice(store, sid, 'custom', 'e.com', dir)[0]).toMatch(/-custom\.csv$/);
+    store.close();
+  });
+});
+
+describe('accessibility export', () => {
+  it('writes a row per page and rule, with axe\u2019s wording and link', () => {
+    const store = Store.open(':memory:');
+    const sid = makeSession(store, 'https://e.com/');
+    const page = (path: string, over: Parameters<typeof makeNewPage>[1]) => store.pages.upsert(sid, makeNewPage(`https://e.com${path}`, over));
+    page('/a', { accessibility: { engine: 'axe', violations: [
+      { rule: 'color-contrast', count: 2, samples: ['<p>=1</p>', '<i>2</i>'] }, { rule: 'region', count: 1, samples: [] }, { rule: 'from-a-newer-axe', count: 1, samples: [] },
+    ] } });
+    page('/b', { accessibility: { engine: 'html', violations: [{ rule: 'label', count: 1, samples: ['<input>'] }] } });
+    page('/ok', { accessibility: { engine: 'axe', violations: [] } });
+    page('/gone', { fetchStatus: 'http-error', statusCode: 404, accessibility: { engine: 'html', violations: [{ rule: 'label', count: 1, samples: [] }] } });
+    page('/old', { accessibility: null });
+    const [path] = exportChoice(store, sid, 'accessibility', 'e.com', tmpDir());
+    expect(path).toMatch(/-accessibility\.csv$/);
+    const help = (rule: string) => ISSUE_BY_ID.get(`a11y-${rule}`)!.howToFix.replace('See ', '');
+    const title = (rule: string) => ISSUE_BY_ID.get(`a11y-${rule}`)!.title;
+    expect(readFileSync(path!, 'utf8').trim().split('\n')).toEqual([
+      'url,rule,impact,wcag,problem,elements,sample,engine,help',
+      `https://e.com/a,color-contrast,serious,1.4.3 (AA),${title('color-contrast')},2,<p>=1</p>,axe,${help('color-contrast')}`,
+      `https://e.com/a,region,moderate,best practice,${title('region')},1,,axe,${help('region')}`,
+      'https://e.com/a,from-a-newer-axe,,,,1,,axe,',
+      `https://e.com/b,label,critical,4.1.2 (A),${title('label')},1,<input>,html,${help('label')}`,
+    ]);
     store.close();
   });
 });

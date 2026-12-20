@@ -161,6 +161,30 @@ describe('compare', () => {
         expect(newIds()).toEqual(expect.arrayContaining(ids));
     });
 
+    it('compares accessibility issues only where the same checks ran in both crawls', () => {
+        const found = (engine: 'axe' | 'html', ...rules: string[]) => ({ accessibility: { engine, violations: rules.map((rule) => ({ rule, count: 1, samples: [] })) } });
+        const ids = (kind: 'new-issues' | 'fixed-issues') =>
+            store.compare.rows(cur, base, kind, 0, 50).map((r) => r.issueId).filter((id) => id!.startsWith('a11y-')).sort();
+        put(base, '/a', { accessibility: null });
+        put(cur, '/a', found('axe', 'label', 'color-contrast'));
+        expect(ids('new-issues')).toEqual([]);
+        // The two look differently even at a missing label: the HTML alone doesn't show what a stylesheet hides.
+        put(base, '/a', found('html'));
+        expect(ids('new-issues')).toEqual([]);
+        put(base, '/a', found('axe'));
+        expect(ids('new-issues')).toEqual(['a11y-color-contrast', 'a11y-label']);
+        // And the other way round: nothing was fixed by switching axe off.
+        put(base, '/a', found('axe', 'label', 'color-contrast'));
+        put(cur, '/a', found('html'));
+        expect(ids('fixed-issues')).toEqual([]);
+        put(base, '/a', found('html', 'label'));
+        expect(ids('fixed-issues')).toEqual(['a11y-label']);
+        put(base, '/a', found('axe', 'label', 'color-contrast'));
+        put(cur, '/a', found('axe'));
+        expect(ids('fixed-issues')).toEqual(['a11y-color-contrast', 'a11y-label']);
+        for (const kind of ['new-issues', 'fixed-issues'] as const) expect(store.compare.count(cur, base, kind)).toBe(store.compare.rows(cur, base, kind, 0, 50).length);
+    });
+
     it('previousSession picks the latest earlier session with the same start URL and mode, skipping running ones', () => {
         // Sessions are created running; these two have finished.
         store.sessions.update(base, { status: 'finished' });

@@ -78,6 +78,7 @@ const CHECKS: Record<keyof CrawlOptions, Check> = {
     blockAssets: bool,
     renderWaitMs: wholeNumber(0, 60_000),
     screenshots: oneOf('off', 'viewport', 'full-page'),
+    accessibility: bool,
     viewport,
     userAgent: text,
     robotsUserAgent: text,

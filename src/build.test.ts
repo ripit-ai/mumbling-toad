@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { chromium } from 'playwright';
+import { requireChromium } from './test-support/chromium.js';
 import { tmpDir, tmpFile } from './storage/test-helpers.js';
 import { EXPORT_CHOICE_IDS } from './export/index.js';
 import { startFixtureSite, type FixtureSite } from './test-support/fixture-site.js';
@@ -189,4 +191,27 @@ describe('credentials from the command line', () => {
         expect(existsSync(db)).toBe(false);
         expect(runCli(['--help']).stdout).toContain('--auth <file.json>');
     });
+});
+
+describe('accessibility from the command line', () => {
+    beforeAll(requireChromium);
+
+    it('runs axe-core from the built program and exports what it found', async () => {
+        const site = await startFixtureSite({ '/': { body: '<html lang="en"><title>T</title><main><h1>T</h1><p style="color:#aaa;background:#fff">Faint</p></main></html>' } });
+        const config = tmpFile('a11y.json');
+        writeFileSync(config, JSON.stringify({ renderJs: true, accessibility: true, readSitemaps: false, requestDelayMs: 0 }));
+        const dir = tmpDir();
+        const child = spawn(process.execPath, [join(outDir, 'cli.js'), `${site.url}/`, '--headless', '--db', tmpFile(), '--config', config, '--export', 'accessibility', '--output-dir', dir], {
+            // The test's home has no browsers: <cache>/chromium-<n>/<platform>/<binary>.
+            cwd: outDir, env: { ...env, PLAYWRIGHT_BROWSERS_PATH: resolve(chromium.executablePath(), '../../..') },
+        });
+        let output = '';
+        child.stdout.on('data', (d) => (output += String(d)));
+        child.stderr.on('data', (d) => (output += String(d)));
+        const status = await new Promise((done) => child.on('close', done));
+        await site.close();
+        expect(status, output).toBe(0);
+        const [file] = readdirSync(dir);
+        expect(readFileSync(join(dir, file!), 'utf8')).toMatch(/color-contrast,serious,.*Faint.*,axe,/);
+    }, 60_000);
 });
