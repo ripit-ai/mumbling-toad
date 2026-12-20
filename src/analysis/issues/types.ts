@@ -16,7 +16,8 @@ export type IssueCategory =
     | 'content'
     | 'social'
     | 'hreflang'
-    | 'structured';
+    | 'structured'
+    | 'performance';
 export type IssueType = 'issue' | 'warning' | 'opportunity' | 'info';
 export type IssuePriority = 'high' | 'medium' | 'low';
 
@@ -28,6 +29,8 @@ export type CheckPage = Pick<
     | 'fetchStatus'
     | 'errorMessage'
     | 'contentType'
+    | 'ttfbMs'
+    | 'htmlBytes'
     | 'crawlDepth'
     | 'title'
     | 'metaDescription'

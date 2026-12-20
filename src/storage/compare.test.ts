@@ -151,6 +151,16 @@ describe('compare', () => {
         expect(after).toEqual(expect.arrayContaining(['structured-none', 'hreflang-missing-self']));
     });
 
+    it('leaves out performance issues when the baseline was crawled before those checks', () => {
+        const ids = ['performance-slow-response', 'performance-large-html'];
+        put(base, '/a', { ttfbMs: null, htmlBytes: null });
+        put(cur, '/a', { ttfbMs: 2_000, htmlBytes: 3 * 1024 * 1024 });
+        const newIds = () => store.compare.rows(cur, base, 'new-issues', 0, 50).map((r) => r.issueId);
+        for (const id of ids) expect(newIds()).not.toContain(id);
+        put(base, '/a', { ttfbMs: 10, htmlBytes: 10 });
+        expect(newIds()).toEqual(expect.arrayContaining(ids));
+    });
+
     it('previousSession picks the latest earlier session with the same start URL and mode, skipping running ones', () => {
         // Sessions are created running; these two have finished.
         store.sessions.update(base, { status: 'finished' });

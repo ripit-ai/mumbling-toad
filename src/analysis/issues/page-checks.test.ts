@@ -319,3 +319,25 @@ describe('structured data checks', () => {
         expect(ISSUE_BY_ID.get('structured-parse-error')).toMatchObject({ category: 'structured', type: 'issue', priority: 'medium' });
     });
 });
+
+describe('performance checks', () => {
+    const MB = 1024 * 1024;
+    it.each<Row>([
+        ['performance-slow-response', { ttfbMs: 1001 }, '1001 ms'],
+        ['performance-slow-response', { ttfbMs: 1000 }, false],
+        ['performance-slow-response', { ttfbMs: null }, false],
+        ['performance-slow-response', { ttfbMs: 2000, statusCode: 301, fetchStatus: 'redirect' }, '2000 ms'],
+        ['performance-slow-response', { ttfbMs: 2000, statusCode: 503, fetchStatus: 'http-error' }, false],
+        ['performance-large-html', { htmlBytes: 3.5 * MB }, '3.5 MB'],
+        ['performance-large-html', { htmlBytes: 2 * MB }, false],
+        ['performance-large-html', { htmlBytes: null }, false],
+        ['performance-large-html', { htmlBytes: 3 * MB, statusCode: 404, fetchStatus: 'http-error' }, false],
+        ['performance-large-html', { htmlBytes: 3 * MB, fetchStatus: 'render-error' }, '3.0 MB'],
+    ])('%s on %j → %j', (id, page, expected) => {
+        expect(hit(id, p(page))).toBe(expected);
+    });
+
+    it.each(['performance-slow-response', 'performance-large-html'])('%s is a warning, so it never fails a build', (id) => {
+        expect(ISSUE_BY_ID.get(id)).toMatchObject({ category: 'performance', type: 'warning', priority: 'medium', scope: 'page' });
+    });
+});
