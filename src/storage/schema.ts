@@ -219,6 +219,29 @@ CREATE INDEX sitemap_urls_session_sitemap ON sitemap_urls (session_id, sitemap_u
 
 ALTER TABLE sessions ADD COLUMN sitemaps_read_at INTEGER;
 `,
+    // Version 7: list mode. A list session crawls the URLs of `list_urls` (kept across a restart, so the
+    // same list is crawled again) instead of following links from its start URL.
+    `
+ALTER TABLE sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'spider';
+ALTER TABLE sessions ADD COLUMN list_source TEXT;
+
+CREATE TABLE list_urls (
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    url TEXT NOT NULL,
+    PRIMARY KEY (session_id, position)
+) WITHOUT ROWID;
+`,
+    // Version 8: duplicate content. The content text's MD5 and MinHash signature, and a lorem ipsum flag.
+    `
+ALTER TABLE pages ADD COLUMN content_hash TEXT;
+ALTER TABLE pages ADD COLUMN content_minhash BLOB;
+ALTER TABLE pages ADD COLUMN lorem_ipsum INTEGER;
+`,
+    // Version 9: custom search and extraction values, by rule name.
+    `
+ALTER TABLE pages ADD COLUMN custom_json TEXT;
+`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

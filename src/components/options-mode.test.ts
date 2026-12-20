@@ -73,6 +73,12 @@ describe('options sections', () => {
     ]);
   });
 
+  it('puts the custom rules in their own Custom section, editable only before a crawl', () => {
+    expect(OPTIONS_SECTIONS.find((s) => s.id === 'custom')!.fields).toEqual(['customSearch', 'customExtraction']);
+    expect(editableFields('edit')).toEqual(expect.arrayContaining(['customSearch', 'customExtraction']));
+    expect(editableFields('runtime-only')).not.toContain('customSearch');
+  });
+
   it('cover every field exactly once', () => {
     const all = OPTIONS_SECTIONS.flatMap((s) => s.fields);
     expect(new Set(all).size).toBe(all.length);
@@ -92,8 +98,9 @@ describe('options sections', () => {
   });
 
   it('nextSection wraps in both directions', () => {
-    expect(nextSection('browser', 1)).toBe('crawl');
-    expect(nextSection('crawl', -1)).toBe('browser');
+    expect(nextSection('browser', 1)).toBe('custom');
+    expect(nextSection('custom', 1)).toBe('crawl');
+    expect(nextSection('crawl', -1)).toBe('custom');
     expect(nextSection('crawl', 1)).toBe('scope');
   });
 });

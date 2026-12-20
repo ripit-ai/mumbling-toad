@@ -37,9 +37,12 @@ export function exportToJson(
       batch = [];
     };
     for (const page of pages) {
+      // The MinHash signature is binary (a Uint8Array would serialize as a 256-key object) and only the analysis reads it.
+      const fields: Partial<typeof page> = { ...page };
+      delete fields.contentMinhash;
       batch.push(
         JSON.stringify({
-          ...page,
+          ...fields,
           screenshot: absoluteScreenshot(dbPath, session.id, page),
         })
       );

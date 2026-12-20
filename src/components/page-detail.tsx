@@ -90,6 +90,12 @@ export function buildFields(page: PageData, chain?: RedirectChain, sitemaps?: re
     { label: 'Response Time', value: `${page.responseTimeMs}ms` },
     { label: 'Content Type', value: page.contentType || '(none)' },
     { label: 'Screenshot', value: page.screenshotPath ?? '—' },
+    ...(page.custom
+      ? [
+        { label: 'Custom', value: '' },
+        ...Object.entries(page.custom).map(([name, value]) => ({ label: `  ${name}`, value: value === '' ? '(none)' : String(value) })),
+      ]
+      : []),
   ];
   // Values come from crawled pages, which can carry ESC/OSC sequences.
   return fields.map((f) => ({ ...f, value: sanitizeForTerminal(f.value) }));

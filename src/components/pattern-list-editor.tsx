@@ -11,12 +11,15 @@ export function applyPatternEdit(
   list: readonly string[],
   index: number,
   value: string,
+  validate?: (value: string, others: readonly string[]) => string | null,
+  max?: number,
 ): { list: string[]; error: string | null } {
-  if (value === '') return { list: [...list], error: 'Pattern is empty' };
-  if (index >= list.length && list.length >= MAX_PATTERNS) {
-    return { list: [...list], error: `At most ${MAX_PATTERNS} patterns are allowed` };
+  if (value === '') return { list: [...list], error: validate ? 'Entry is empty' : 'Pattern is empty' };
+  const cap = max ?? MAX_PATTERNS;
+  if (index >= list.length && list.length >= cap) {
+    return { list: [...list], error: max === undefined ? `At most ${MAX_PATTERNS} patterns are allowed` : `At most ${max} entries are allowed` };
   }
-  const error = validatePattern(value);
+  const error = validate ? validate(value, list.filter((_, i) => i !== index)) : validatePattern(value);
   if (error) return { list: [...list], error };
   const next = [...list];
   next[index] = value;
@@ -39,9 +42,17 @@ interface PatternListEditorProps {
   isActive: boolean;
   /** Called with the final list when the editor closes (Esc). */
   onClose: (patterns: string[]) => void;
+  /** Checks an entry against the list's other entries; the regex check by default. */
+  validate?: (value: string, others: readonly string[]) => string | null;
+  /** A line of syntax help under the title. */
+  hint?: string;
+  /** What the list holds, for "No patterns." (default "patterns"). */
+  noun?: string;
+  /** Most entries (default MAX_PATTERNS). */
+  max?: number;
 }
 
-export const PatternListEditor: React.FC<PatternListEditorProps> = ({ title, patterns, isActive, onClose }) => {
+export const PatternListEditor: React.FC<PatternListEditorProps> = ({ title, patterns, isActive, onClose, validate, hint, noun = 'patterns', max }) => {
   const [list, setList] = useState<string[]>([...patterns]);
   const [selected, setSelected] = useState(0);
   /** Index being edited (list.length = a new item), or null when browsing. */
@@ -58,7 +69,7 @@ export const PatternListEditor: React.FC<PatternListEditorProps> = ({ title, pat
         setBuffer('');
         setError(null);
       } else if (key.return) {
-        const res = applyPatternEdit(list, editIndex, buffer);
+        const res = applyPatternEdit(list, editIndex, buffer, validate, max);
         if (res.error) {
           setError(res.error);
           return;
@@ -95,8 +106,9 @@ export const PatternListEditor: React.FC<PatternListEditorProps> = ({ title, pat
   return (
     <Box flexDirection="column" borderStyle="single" borderColor="green" paddingX={2} paddingY={1} width="100%">
       <Text bold color="green">{title}</Text>
+      {hint && <Text color="gray">{hint}</Text>}
       <Box flexDirection="column" marginY={1}>
-        {list.length === 0 && editIndex === null && <Text color="gray">No patterns.</Text>}
+        {list.length === 0 && editIndex === null && <Text color="gray">No {noun}.</Text>}
         {list.map((p, i) => (
           <Box key={i} flexDirection="column">
             {editIndex === i ? (

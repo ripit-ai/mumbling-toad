@@ -15,6 +15,14 @@ import { TabLine } from './components/tab-line.js';
 import { SearchBox } from './components/search-box.js';
 import { ChoiceMenu } from './components/choice-menu.js';
 import { ImagesView } from './components/images-view.js';
+import { CustomView } from './components/custom-view.js';
+import { CompareView } from './components/compare-view.js';
+import { baselineOptions, compareHeader, COMPARE_KINDS } from './components/compare-view-model.js';
+import { kindCount, type CompareKind } from './storage/compare.js';
+
+/** While crawling, the Compare view's whole-session comparison is re-run at most this often. */
+const COMPARE_REFRESH_INTERVAL_MS = 10_000;
+import { customColumns, customFilterFor, type CustomColumn } from './components/custom-view-model.js';
 import { IssuesView } from './components/issues-view.js';
 import { issueRows } from './components/issues-view-model.js';
 import {
@@ -36,18 +44,18 @@ import { CrawlEngine } from './crawler/engine.js';
 import type { CrawlStats, PageData, CrawlOptions, OnStatsUpdate, OnCrawlComplete, OnCrawlError } from './crawler/types.js';
 import { DEFAULT_CRAWL_OPTIONS } from './constants.js';
 import type { Store } from './storage/store.js';
+import type { SessionRecord } from './storage/sessions.js';
 import { rebuildStats } from './storage/stats.js';
 import type { LaunchPlan } from './sessions/launch.js';
-import { countPending, createSession, prepareResume, prepareRestart, recoverFailedStart } from './sessions/lifecycle.js';
+import { countPending, createListSession, createSession, prepareResume, prepareRestart, recoverFailedStart } from './sessions/lifecycle.js';
+import { describeUrlList, fetchSitemapUrls, loadUrlList, type LoadedList } from './sessions/url-list.js';
 import { normalizeUrl } from './utils.js';
 import {
-  exportBrokenLinks,
+  exportChoice,
+  exportCompare,
+  exportCustom,
   exportImages,
-  exportSitemaps,
-  exportXmlSitemap,
   exportIssues,
-  exportIssuesSummary,
-  exportRedirects,
   exportResults,
 } from './export/index.js';
 import { runAnalyses, type AnalysisProgress } from './analysis/index.js';
@@ -66,6 +74,8 @@ interface AppProps {
    * `prepareResume` / `prepareRestart` with the edited values, and the engine takes over the lock.
    */
   launch: LaunchPlan;
+  /** A list loaded by the command line (`--list`): crawled in list mode at start-up. */
+  list?: LoadedList;
   debugLevel?: DebugLevel;
 }
 
@@ -115,9 +125,9 @@ function maxPagesNote(store: Store, id: number, kind: 'resume' | 'restart'): str
 }
 
 /** Start-up state for a launch plan; an existing session is read once from the store. */
-function initialFromLaunch(store: Store, launch: LaunchPlan) {
+function initialFromLaunch(store: Store, launch: LaunchPlan, list?: LoadedList) {
   if (launch.kind === 'new' || launch.kind === 'list' || launch.kind === 'delete') {
-    const initialUrl = launch.kind === 'new' ? launch.url : undefined;
+    const initialUrl = launch.kind === 'new' ? (list?.urls[0] ?? launch.url) : undefined;
     return {
       state: (initialUrl ? 'crawling' : 'prompting') as AppState,
       sessionId: undefined,
@@ -144,16 +154,18 @@ function initialFromLaunch(store: Store, launch: LaunchPlan) {
   };
 }
 
-export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
+export const App: React.FC<AppProps> = ({ store, launch, list, debugLevel }) => {
   const { exit } = useApp();
   const terminal = useTerminalSize();
-  const [initial] = useState(() => initialFromLaunch(store, launch));
+  const [initial] = useState(() => initialFromLaunch(store, launch, list));
+  // The list of a list crawl about to start (from the command line or a file given at the prompt).
+  const [targetList, setTargetList] = useState<LoadedList | undefined>(list);
   // Sessions created in the app are crawled from their start URL; launched sessions continue.
   const [startMode, setStartMode] = useState<'new' | 'resume'>(launch.kind === 'new' ? 'new' : 'resume');
   const [pending, setPending] = useState<PendingStart | null>(initial.pending);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [sessionsMessage, setSessionsMessage] = useState('');
-  const initialUrl = launch.kind === 'new' ? launch.url : undefined;
+  const initialUrl = launch.kind === 'new' ? (list?.urls[0] ?? launch.url) : undefined;
   const [state, setState] = useState<AppState>(initial.state);
   const [stats, setStats] = useState<CrawlStats>(initial.stats);
   const [sessionId, setSessionId] = useState<number | undefined>(initial.sessionId);
@@ -180,7 +192,12 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
    const [view, setView] = useState<View>('pages');
    const [query, setQuery] = useState<PageQuery>({});
    const [searchOpen, setSearchOpen] = useState(false);
-   const [menu, setMenu] = useState<'filter' | 'export' | null>(null);
+   const [menu, setMenu] = useState<'filter' | 'export' | 'custom-filter' | 'baseline' | 'compare-kind' | null>(null);
+   /** The Compare view's baseline session (chosen with C), and which of its rows it lists. */
+   const [baselineId, setBaselineId] = useState<number | null>(null);
+   const [compareKind, setCompareKind] = useState<CompareKind>('changes');
+   /** The Custom view's filter: the rule column whose hits it shows. */
+   const [customFilter, setCustomFilter] = useState<CustomColumn | null>(null);
    const textInputOpen = searchOpen || menu !== null;
    // During a crawl, a filtered or sorted query, the Issues counts and the Images list cost tens of
    // milliseconds a read at 100k pages: they re-read after writes at most once a second. The default view
@@ -239,6 +256,25 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     if (sessionId === undefined) {
       // A new session is created when its crawl starts (not when the app opens); setting its id
       // re-runs this effect, which then starts the engine.
+      if (targetList) {
+        let session: SessionRecord;
+        try {
+          session = createListSession(store, targetList.urls, targetList.source, options);
+        } catch (err) {
+          setTargetList(undefined);
+          onCrawlError(err instanceof Error ? err : new Error(String(err)));
+          setState('prompting');
+          return;
+        }
+        // Used up: the list is in the database now, and the next crawl from the prompt is not this list.
+        setTargetList(undefined);
+        setConsoleMessages(prev => [...prev, {
+          timestamp: Date.now(), level: 'log', message: `${describeUrlList(targetList)} from ${targetList.source}`,
+        } as ConsoleMessage].slice(-100));
+        setPageCount(0);
+        setSessionId(session.id);
+        return;
+      }
       if (!targetUrl) return;
       let startUrl: string;
       try {
@@ -362,6 +398,10 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     setMenu(null);
     setSessionId(undefined);
     setTargetUrl(undefined);
+    setTargetList(undefined);
+    setCustomFilter(null);
+    setBaselineId(null);
+    setCompareKind('changes');
     setStats(INITIAL_STATS);
     setPageCount(0);
     setDataVersion(v => v + 1);
@@ -444,6 +484,9 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
      if (input === 'E' && sessionId !== undefined) {
        setMenu('export');
      }
+     if (input === 'C' && sessionId !== undefined) {
+       setMenu('baseline');
+     }
      if (input === 'o' && !optionsOpen) {
        setOptionsOpen(true);
      }
@@ -459,6 +502,10 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
      const nextView = viewForKey(input);
      if (nextView) {
        setView(nextView);
+       if (nextView === 'compare' && baselineId === null && sessionId !== undefined) setMenu('baseline');
+     }
+     if (view === 'compare' && input === 'F' && baselineId !== null) {
+       setMenu('compare-kind');
      }
      if (input === 'x') {
        setQuery(clearFilters);
@@ -473,6 +520,9 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
        if (input === 'S') {
          applyNextSort();
        }
+     }
+     if (view === 'custom' && input === 'F' && customCols.length > 0) {
+       setMenu('custom-filter');
      }
      // While the search box or a menu is open, it owns the keyboard.
    }, { isActive: state !== 'prompting' && state !== 'preparing' && !optionsOpen && !detailPage && !textInputOpen });
@@ -522,6 +572,10 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     exportWith((id, domain) => {
       if (view === 'issues') return { path: exportIssues(store, id, domain), message: (name) => `Exported to ${name}` };
       if (view === 'images') return { path: exportImages(store, id, domain), message: (name) => `Exported to ${name}` };
+      if (view === 'custom') return { path: exportCustom(store, id, domain), message: (name) => `Exported to ${name}` };
+      if (view === 'compare' && baselineId !== null) {
+        return { path: exportCompare(store, id, baselineId, domain), message: (name) => `Exported to ${name}` };
+      }
       store.buffer.flush();
       const rows = isDefaultQuery(query) ? total : store.pages.count(id, query);
       return {
@@ -534,15 +588,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
   /** An `E` menu choice: a whole-session export. */
   const runMenuExport = (choice: ExportChoice) => {
     exportWith((id, domain) => {
-      const path =
-        choice === 'pages' ? exportResults(store, id, domain, undefined, {}).csvPath
-        : choice === 'issues' ? exportIssues(store, id, domain)
-        : choice === 'images' ? exportImages(store, id, domain)
-        : choice === 'sitemaps' ? exportSitemaps(store, id, domain)
-        : choice === 'xml-sitemap' ? exportXmlSitemap(store, id, store.sessions.get(id)!.startUrl, domain)
-        : choice === 'broken-links' ? exportBrokenLinks(store, id, domain)
-        : choice === 'redirects' ? exportRedirects(store, id, domain)
-        : exportIssuesSummary(store, id, domain);
+      const path = exportChoice(store, id, choice, domain)[0]!;
       return { path, message: (name) => `Exported to ${name}` };
     });
   };
@@ -605,6 +651,49 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     (offset: number, limit: number) => (sessionId === undefined ? [] : store.images.window(sessionId, offset, limit)),
     [store, sessionId],
   );
+
+  // The Custom view: the session's rule columns, its filtered and overall row counts, and its window reader.
+  const customCols = useMemo(
+    () => (sessionId === undefined ? [] : customColumns(store.sessions.get(sessionId)?.options ?? { customSearch: [], customExtraction: [] })),
+    [store, sessionId],
+  );
+  const customQuery = useMemo(() => (customFilter ? customFilterFor(customFilter) : undefined), [customFilter]);
+  const customTotal = useMemo(
+    () => (view === 'custom' && sessionId !== undefined ? store.custom.count(sessionId, customQuery) : 0),
+    [store, sessionId, refreshVersion, view, customQuery],
+  );
+  const customOverall = useMemo(
+    () => (view === 'custom' && sessionId !== undefined && customQuery ? store.custom.count(sessionId) : customTotal),
+    [store, sessionId, refreshVersion, view, customQuery, customTotal],
+  );
+  const getCustomRows = useCallback(
+    (offset: number, limit: number) => (sessionId === undefined ? [] : store.custom.window(sessionId, offset, limit, customQuery)),
+    [store, sessionId, customQuery],
+  );
+  // The Compare view: the summary (header and every count, one set of whole-session joins per refresh, at
+  // most every COMPARE_REFRESH_INTERVAL_MS while crawling) and the chosen kind's window reader.
+  const compareVersion = useRefreshVersion(dataVersion, state === 'crawling', COMPARE_REFRESH_INTERVAL_MS);
+  const compareSummary = useMemo(
+    () => (view === 'compare' && sessionId !== undefined && baselineId !== null ? store.compare.summary(sessionId, baselineId) : null),
+    [store, sessionId, baselineId, compareVersion, view],
+  );
+  const compareTotal = compareSummary ? kindCount(compareSummary, compareKind) : 0;
+  const getCompareRows = useCallback(
+    (offset: number, limit: number) =>
+      (sessionId === undefined || baselineId === null || !compareSummary
+        ? []
+        : store.compare.rows(sessionId, baselineId, compareKind, offset, limit, compareSummary)),
+    [store, sessionId, baselineId, compareKind, compareSummary],
+  );
+  const baselineMenu = useMemo(
+    () => (menu === 'baseline' && sessionId !== undefined ? baselineOptions(store, sessionId) : []),
+    [store, sessionId, menu],
+  );
+
+  const openPageByUrl = (url: string) => {
+    const page = sessionId === undefined ? undefined : store.pages.getByUrl(sessionId, url);
+    if (page) setDetailPage(page);
+  };
 
   /** Enter on an image: the Pages view, showing only the pages that use it (other filters cleared, sort kept). */
   const drillIntoImage = (imageUrl: string) => {
@@ -764,6 +853,25 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
     }
   };
 
+  /** A list file entered at the prompt: load it and start a list crawl, or say why not. */
+  const handleFileSubmit = async (path: string): Promise<string | null> => {
+    let loaded: LoadedList;
+    try {
+      loaded = await loadUrlList(path, {
+        readStdin: () => Promise.reject(new Error('stdin is not available here')),
+        fetchSitemapUrls: (url) => fetchSitemapUrls(url, options.userAgent),
+      });
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+    if (loaded.urls.length === 0) return `No URLs in ${loaded.source}`;
+    setTargetList(loaded);
+    setTargetUrl(loaded.urls[0]);
+    setStats(prev => ({ ...prev, startTime: Date.now(), endTime: 0 }));
+    setState('crawling');
+    return null;
+  };
+
   const handleUrlSubmit = (url: string) => {
     setTargetUrl(url);
     setStats(prev => ({ ...prev, startTime: Date.now(), endTime: 0 }));
@@ -824,6 +932,7 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
       <Box width="100%" height="100%" alignItems="center" justifyContent="center">
         <Prompt
           onSubmit={handleUrlSubmit}
+          onSubmitFile={handleFileSubmit}
           onOpenOptions={() => setPromptOptionsOpen(true)}
           onOpenSessions={() => setSessionsOpen(true)}
           onQuit={() => exit()}
@@ -926,6 +1035,34 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
             onDrill={drillIntoImage}
           />
         )}
+        {view === 'custom' && (
+          <CustomView
+            columns={customCols}
+            total={customTotal}
+            overall={customOverall}
+            filterLabel={customFilter ? `${customFilter.name} hits` : null}
+            getRows={getCustomRows}
+            dataVersion={refreshVersion}
+            isFocused={!optionsOpen && !textInputOpen && focusedPanel === 'table'}
+            width={tableWidth}
+            height={tableAvailableHeight}
+            onOpen={openPageByUrl}
+          />
+        )}
+        {view === 'compare' && (
+          <CompareView
+            header={baselineId !== null && compareSummary ? compareHeader(baselineId, compareSummary) : null}
+            kind={compareKind}
+            kindLabel={COMPARE_KINDS.find((k) => k.id === compareKind)!.label}
+            total={compareTotal}
+            getRows={getCompareRows}
+            dataVersion={compareVersion}
+            isFocused={!optionsOpen && !textInputOpen && focusedPanel === 'table'}
+            width={tableWidth}
+            height={tableAvailableHeight}
+            onOpen={openPageByUrl}
+          />
+        )}
         {statsVisible && (
           <Sidebar ref={sidebarRef} stats={stats} isFocused={!textInputOpen && focusedPanel === 'sidebar'} availableHeight={tableAvailableHeight} />
         )}
@@ -937,6 +1074,56 @@ export const App: React.FC<AppProps> = ({ store, launch, debugLevel }) => {
             options={QUICK_FILTERS}
             onChoose={(f) => {
               setQuery(q => applyQuickFilter(q, f));
+              setMenu(null);
+            }}
+            onCancel={() => setMenu(null)}
+          />
+        </Box>
+      )}
+      {menu === 'custom-filter' && (
+        <Box position="absolute" marginTop={TAB_LINE_HEIGHT + 1} marginLeft={2}>
+          <ChoiceMenu<string>
+            title="Show"
+            options={[{ id: '', label: 'All pages' }, ...customCols.map((c) => ({ id: c.name, label: `${c.name} hits` }))]}
+            onChoose={(name) => {
+              setCustomFilter(customCols.find((c) => c.name === name) ?? null);
+              setMenu(null);
+            }}
+            onCancel={() => setMenu(null)}
+          />
+        </Box>
+      )}
+      {menu === 'baseline' && (
+        <Box position="absolute" marginTop={TAB_LINE_HEIGHT + 1} marginLeft={2}>
+          {baselineMenu.length === 0 ? (
+            <ChoiceMenu<string>
+              title="Compare with: no other sessions in this database"
+              options={[{ id: '', label: 'Close' }]}
+              onChoose={() => setMenu(null)}
+              onCancel={() => setMenu(null)}
+            />
+          ) : (
+            <ChoiceMenu<string>
+              title="Compare with"
+              options={baselineMenu.map((o) => ({ id: String(o.id), label: o.label }))}
+              onChoose={(id) => {
+                setBaselineId(Number(id));
+                setCompareKind('changes');
+                setView('compare');
+                setMenu(null);
+              }}
+              onCancel={() => setMenu(null)}
+            />
+          )}
+        </Box>
+      )}
+      {menu === 'compare-kind' && (
+        <Box position="absolute" marginTop={TAB_LINE_HEIGHT + 1} marginLeft={2}>
+          <ChoiceMenu<CompareKind>
+            title="Show"
+            options={COMPARE_KINDS}
+            onChoose={(k) => {
+              setCompareKind(k);
               setMenu(null);
             }}
             onCancel={() => setMenu(null)}

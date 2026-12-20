@@ -1,5 +1,6 @@
 import { ARCHITECTURE_ISSUES } from './architecture.js';
 import { CANONICAL_ISSUES } from './canonicals.js';
+import { CONTENT_ISSUES } from './content.js';
 import { DESCRIPTION_ISSUES } from './descriptions.js';
 import { DIRECTIVE_ISSUES } from './directives.js';
 import { HEADING_ISSUES } from './headings.js';
@@ -28,6 +29,7 @@ export const ISSUES: readonly IssueDef[] = [
     ...URL_ISSUES,
     ...SECURITY_ISSUES,
     ...ARCHITECTURE_ISSUES,
+    ...CONTENT_ISSUES,
 ];
 
 export const ISSUE_BY_ID: ReadonlyMap<string, IssueDef> = new Map(ISSUES.map((d) => [d.id, d]));
@@ -45,6 +47,7 @@ export const CATEGORY_LABELS: Record<IssueCategory, string> = {
     urls: 'URLs',
     security: 'Security',
     architecture: 'Architecture',
+    content: 'Content',
 };
 
 const PAGE_ISSUES = ISSUES.filter((d) => d.scope === 'page');

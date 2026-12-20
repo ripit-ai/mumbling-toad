@@ -1,6 +1,7 @@
 import type { Analysis } from './index.js';
 import { architectureHits, canonicalHits, duplicateHits, imageHits, linkHits, redirectHits, sitemapHits } from './issues/cross-page.js';
 import { ISSUE_BY_ID, runPageChecks } from './issues/registry.js';
+import { exactDuplicateHits, nearDuplicateHits } from './issues/content-hits.js';
 import type { AnalysisHit } from './issues/types.js';
 import type { Store } from '../storage/store.js';
 import { analysisTransaction, yieldToEventLoop } from './transaction.js';
@@ -14,7 +15,14 @@ const PAGES_DONE = 50;
 const PRODUCERS_DONE = 90;
 
 /** The cross-page producers, in the order they run. */
-const PRODUCERS = [duplicateHits, linkHits, imageHits, sitemapHits, redirectHits, canonicalHits, architectureHits];
+/** Issues that need the link graph, which a list crawl (no links followed) does not build. */
+export const LIST_MODE_SKIPPED_ISSUES: ReadonlySet<string> = new Set([
+    'arch-orphan', 'arch-single-inlink', 'canonical-unlinked', 'sitemap-orphan',
+]);
+
+const PRODUCERS = [
+    duplicateHits, exactDuplicateHits, nearDuplicateHits, linkHits, imageHits, sitemapHits, redirectHits, canonicalHits, architectureHits,
+];
 
 /**
  * Throw if a hit is not of an analysis-scope issue: `replaceAnalysis` inserts with OR REPLACE, so a
@@ -81,7 +89,8 @@ export const issuesAnalysis: Analysis = {
         }
         assertAnalysisScope(hits);
 
-        await writeAnalysisHits(store, sessionId, hits);
+        const listMode = store.sessions.get(sessionId)?.mode === 'list';
+        await writeAnalysisHits(store, sessionId, listMode ? hits.filter((h) => !LIST_MODE_SKIPPED_ISSUES.has(h.issueId)) : hits);
         progress(100);
     },
 };

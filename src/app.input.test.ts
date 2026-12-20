@@ -1,12 +1,13 @@
 import { EventEmitter } from 'node:events';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import React from 'react';
 import { render } from 'ink';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './app.js';
 import { Store } from './storage/store.js';
-import { tmpDir } from './storage/test-helpers.js';
+import { tmpDir, tmpFile } from './storage/test-helpers.js';
+import { startFixtureSite } from './test-support/fixture-site.js';
 import { makeNewPage, makeSession, seedPages } from './test-support/pages.js';
 
 /** A TTY-like stdout that keeps the last frame Ink wrote. */
@@ -184,6 +185,94 @@ describe('App Issues view', () => {
             await press('\t');
             expect(stdout.lastFrame).toContain('4xx client error:');
             expect(stdout.lastFrame).toContain('404');
+        } finally {
+            app.unmount();
+        }
+    });
+
+    it('4 shows the Custom view: a column per rule, F filters to a rule\u2019s hits, Enter opens the page', async () => {
+        const id = makeSession(store, 'https://e.com/', { customSearch: ['GTM: contains gtm'], customExtraction: ['Price: text .p'] });
+        store.pages.upsert(id, makeNewPage('https://e.com/with', { custom: { GTM: 1, Price: '$9.99' } }));
+        store.pages.upsert(id, makeNewPage('https://e.com/without', { custom: { GTM: 0, Price: '' } }));
+        const { stdout, app, press } = renderApp(id);
+        try {
+            await tick();
+            await press('4');
+            const frame = stdout.lastFrame;
+            expect(frame).toContain('[4] Custom');
+            expect(frame).toContain('Custom · 2');
+            expect(frame).toContain('GTM');
+            expect(frame).toContain('found (1)');
+            expect(frame).toContain('missing');
+            expect(frame).toContain('$9.99');
+            await press('F');
+            expect(stdout.lastFrame).toContain('GTM hits');
+            await press('\u001b[B');
+            await press('\r');
+            expect(stdout.lastFrame).toContain('Custom · 1 of 2');
+            expect(stdout.lastFrame).not.toContain('/without');
+            await press('\r');
+            expect(stdout.lastFrame).toContain('Page Details');
+            expect(stdout.lastFrame).toContain('https://e.com/with');
+        } finally {
+            app.unmount();
+        }
+    });
+
+    it('C then Enter compares with the previous session in the Compare view, and F chooses what it lists', async () => {
+        const base = makeSession(store);
+        store.pages.upsert(base, makeNewPage('https://e.com/gone'));
+        store.pages.upsert(base, makeNewPage('https://e.com/kept', { title: 'Old title here' }));
+        store.sessions.update(base, { status: 'finished' });
+        const id = makeSession(store);
+        store.pages.upsert(id, makeNewPage('https://e.com/kept', { title: 'New title here' }));
+        store.pages.upsert(id, makeNewPage('https://e.com/fresh'));
+        const { stdout, app, press } = renderApp(id);
+        try {
+            await tick();
+            await press('C');
+            expect(stdout.lastFrame).toContain(`#${base}`);
+            expect(stdout.lastFrame).toContain('previous');
+            await press('\r');
+            const frame = stdout.lastFrame;
+            expect(frame).toContain('[5] Compare');
+            expect(frame).toContain(`Compared with #${base}: +1 added · −1 removed · 1 changed`);
+            expect(frame).toContain('/fresh');
+            expect(frame).toContain('/gone');
+            expect(frame).toContain('title');
+            await press('F');
+            await press('\u001b[B');
+            await press('\r');
+            expect(stdout.lastFrame).not.toContain('/gone');
+        } finally {
+            app.unmount();
+        }
+    });
+
+    it('5 without a baseline opens the session menu', async () => {
+        const base = makeSession(store);
+        store.sessions.update(base, { status: 'finished' });
+        const id = makeSession(store);
+        seedPages(store, id, 2);
+        const { stdout, app, press } = renderApp(id);
+        try {
+            await tick();
+            await press('5');
+            expect(stdout.lastFrame).toContain('Compare with');
+            expect(stdout.lastFrame).toContain(`#${base}`);
+        } finally {
+            app.unmount();
+        }
+    });
+
+    it('4 without custom rules says how to add them', async () => {
+        const id = makeSession(store);
+        seedPages(store, id, 2);
+        const { stdout, app, press } = renderApp(id);
+        try {
+            await tick();
+            await press('4');
+            expect(stdout.lastFrame).toContain('No custom search or extraction rules');
         } finally {
             app.unmount();
         }
@@ -377,6 +466,8 @@ describe('App terminal resize', () => {
         { name: 'Pages', kind: 'open', keys: [], fills: true, narrowNotice: true },
         { name: 'Issues', kind: 'open', keys: ['2'], fills: true, narrowNotice: true },
         { name: 'Images', kind: 'open', keys: ['3'], fills: true, narrowNotice: true },
+        { name: 'Custom', kind: 'open', keys: ['4'], fills: true, narrowNotice: true },
+        { name: 'Compare', kind: 'open', keys: ['5'], fills: true, narrowNotice: true },
         { name: 'page detail', kind: 'open', keys: ['\r'], fills: true, narrowNotice: true },
         { name: 'console', kind: 'open', keys: ['c'], fills: true, narrowNotice: true },
         { name: 'filter menu', kind: 'open', keys: ['F'], fills: true, narrowNotice: true },
@@ -454,5 +545,91 @@ describe('App terminal resize', () => {
         } finally {
             app.unmount();
         }
+    });
+});
+
+describe('App list mode', () => {
+    let store: Store;
+    beforeEach(() => {
+        vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+        store = Store.open(':memory:');
+    });
+    afterEach(() => {
+        vi.restoreAllMocks();
+        store.close();
+    });
+
+    const renderApp = (props: Partial<React.ComponentProps<typeof App>> = {}) => {
+        const stdout = new FakeStdout();
+        const stdin = new FakeStdin();
+        const app = render(React.createElement(App, { store, launch: { kind: 'new' }, ...props }), {
+            stdout: stdout as unknown as NodeJS.WriteStream,
+            stdin: stdin as unknown as NodeJS.ReadStream,
+            debug: true,
+            exitOnCtrlC: false,
+            patchConsole: false,
+        });
+        return { stdout, stdin, app };
+    };
+
+    const until = async (cond: () => boolean) => {
+        for (let i = 0; i < 100 && !cond(); i++) await tick();
+        expect(cond()).toBe(true);
+    };
+
+    it('starts a list crawl when the prompt is given the path of a list file', async () => {
+        const site = await startFixtureSite({ '/a': { body: '<title>a</title>' }, '/b': { body: '<title>b</title>' } });
+        const path = tmpFile();
+        writeFileSync(path, `${site.url}/a\n# note\n${site.url}/b\n`);
+        const { stdin, app } = renderApp();
+        await tick();
+        stdin.write(path);
+        await tick();
+        stdin.write('\r');
+        await until(() => store.sessions.list().length === 1);
+        const session = store.sessions.list()[0]!;
+        expect(session).toMatchObject({ mode: 'list', listSource: path.split('/').pop() });
+        expect(store.lists.count(session.id)).toBe(2);
+        app.unmount();
+        await site.close();
+    });
+
+    it('says so at the prompt when the list file has no URLs', async () => {
+        const path = tmpFile();
+        writeFileSync(path, '# nothing here\n');
+        const { stdin, stdout, app } = renderApp();
+        await tick();
+        stdin.write(path);
+        await tick();
+        stdin.write('\r');
+        await until(() => stdout.lastFrame.includes('No URLs in'));
+        expect(store.sessions.list()).toEqual([]);
+        app.unmount();
+    });
+
+    it('forgets the list once back at the prompt: the next URL is a normal crawl', async () => {
+        const site = await startFixtureSite({ '/': { body: '<title>home</title>' }, '/a': { body: '<title>a</title>' } });
+        const { stdin, app } = renderApp({ list: { urls: [`${site.url}/a`], invalid: 0, duplicates: 0, overLimit: 0, source: 'urls.txt' } });
+        await until(() => store.sessions.list().length === 1);
+        await tick();
+        stdin.write('q');
+        await tick();
+        stdin.write(`${site.url}/`);
+        await tick();
+        stdin.write('\r');
+        await until(() => store.sessions.list().length === 2);
+        const newest = store.sessions.list().find((s) => s.mode === 'spider');
+        expect(newest).toMatchObject({ mode: 'spider', startUrl: `${site.url}/` });
+        app.unmount();
+        await site.close();
+    });
+
+    it('crawls a list loaded by the command line', async () => {
+        const site = await startFixtureSite({ '/a': { body: '<title>a</title>' } });
+        const { app } = renderApp({ list: { urls: [`${site.url}/a`], invalid: 0, duplicates: 0, overLimit: 0, source: 'urls.txt' } });
+        await until(() => store.sessions.list().length === 1);
+        expect(store.sessions.list()[0]).toMatchObject({ mode: 'list', listSource: 'urls.txt', startUrl: `${site.url}/a` });
+        app.unmount();
+        await site.close();
     });
 });
