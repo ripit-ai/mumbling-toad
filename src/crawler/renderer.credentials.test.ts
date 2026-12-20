@@ -96,6 +96,17 @@ describe('Renderer with credentials', () => {
         expect(secrets(own).sort()).toEqual([['/api?blank', undefined], ['/api?neighbour', undefined], ['/api?own', 's3'], ['/frame', 's3']]);
     }, TIMEOUT);
 
+    it('keeps them from a foreign frame that moves itself to a data: or blob: page', async () => {
+        const own = await site({ '/api?data': {}, '/api?blob': {} });
+        const page = (path: string) => Buffer.from(`<script>fetch('${own.url}${path}', { mode: 'no-cors' })</script>`).toString('base64');
+        const evil = await site({
+            '/data': { body: `<script>location.href = 'data:text/html;base64,${page('/api?data')}'</script>` },
+            '/blob': { body: `<script>location.href = URL.createObjectURL(new Blob([atob('${page('/api?blob')}')], { type: 'text/html' }))</script>` },
+        });
+        await render(`${own.url}/`, `<iframe src="${evil.url}/data"></iframe><iframe src="${evil.url}/blob"></iframe>`, auth);
+        expect(secrets(own).sort()).toEqual([['/api?blob', undefined], ['/api?data', undefined]]);
+    }, TIMEOUT);
+
     it('still blocks assets and reports script redirects', async () => {
         const own = await site({});
         const result = await render(`${own.url}/`, '<img src="/a.png"><script>setTimeout(() => { location.href = "/next" }, 50)</script>', auth, { blockAssets: true });

@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { Agent } from 'node:https';
+import type { AddressInfo } from 'node:net';
+import { createServer as createTlsServer } from 'node:tls';
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
 import { ImpitHttpClient } from '@crawlee/impit-client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -68,5 +70,20 @@ describe('httpsFetch', () => {
         const body = r.text();
         stop.abort();
         await expect(body).rejects.toThrow();
+    });
+
+    it.each([['999 Odd', /status/i], ['600 Odd', /status/i], ['200 O\u0001K', null]])('survives the status line %j', async (line, error) => {
+        const server = createTlsServer({ cert: readFileSync(testCert('server.pem')), key: readFileSync(testCert('server.key')) }, (socket) => {
+            socket.on('error', () => {});
+            socket.end(`HTTP/1.1 ${line}\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi`);
+        });
+        await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+        try {
+            const asked = httpsFetch(new Request(`https://127.0.0.1:${(server.address() as AddressInfo).port}/`), { certificate, agent });
+            if (error) await expect(asked).rejects.toThrow(error);
+            else expect(await (await asked).text()).toBe('hi');
+        } finally {
+            server.close();
+        }
     });
 });

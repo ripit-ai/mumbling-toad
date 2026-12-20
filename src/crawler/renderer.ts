@@ -117,10 +117,13 @@ async function addCredentials(context: BrowserContext, page: Page, credentials: 
     /** Frames showing a URL the credentials don't cover. */
     const foreign = new Set<string>();
     const mark = (frameId: string, isForeign: boolean) => void (isForeign ? foreign.add(frameId) : foreign.delete(frameId));
-    // A new, blank or srcdoc frame belongs to the frame that made it.
+    // A new, blank or srcdoc frame belongs to the frame that made it. A foreign frame stays foreign on any URL that
+    // names no host (data:, blob:, about:), because it may have moved there itself.
     session.on('Page.frameAttached', ({ frameId, parentFrameId }) => mark(frameId, foreign.has(parentFrameId)));
     session.on('Page.frameNavigated', ({ frame }) => {
-        mark(frame.id, /^https?:/i.test(frame.url) ? !credentials.covers(frame.url) : frame.parentId !== undefined && foreign.has(frame.parentId));
+        mark(frame.id, /^https?:/i.test(frame.url)
+            ? !credentials.covers(frame.url)
+            : foreign.has(frame.id) || (frame.parentId !== undefined && foreign.has(frame.parentId)));
     });
     await session.send('Page.enable');
     session.on('Fetch.requestPaused', ({ requestId, request, frameId }) => {
@@ -163,7 +166,6 @@ export class Renderer {
             permissions: ['local-network-access'],
             serviceWorkers: 'block',
         };
-
     }
 
     static async launch(opts: RendererOptions): Promise<Renderer> {

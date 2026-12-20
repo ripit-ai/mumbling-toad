@@ -45,4 +45,9 @@ describe('prepareCredentials', () => {
         await expect(prepareCredentials({ auth: { headers }, startUrl: 'https://e.com/', listUrls: ['https://e.com/'], userAgent: 'bot', env: { S: 'x' } }))
             .rejects.toThrow('"hosts"');
     });
+    it('warns when the site\u2019s TLS certificate is not trusted, and still goes on', async () => {
+        site = await startFixtureSite({ '/': {} }, '127.0.0.1', {});
+        const run = (startUrl: string) => prepareCredentials({ auth: { headers }, startUrl, userAgent: 'bot', env: { S: 'x' } });
+        expect((await run(`${site.url}/`))?.warnings).toEqual([expect.stringMatching(/127\.0\.0\.1.*certificate isn't trusted.*NODE_EXTRA_CA_CERTS/)]);
+    });
 });

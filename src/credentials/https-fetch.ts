@@ -15,6 +15,8 @@ const DEFAULT_HEADERS = {
     'accept-encoding': 'gzip, deflate, br',
 };
 const DECODERS: Record<string, () => Transform> = { gzip: createGunzip, 'x-gzip': createGunzip, br: createBrotliDecompress, deflate: createInflate };
+/** What a Response accepts as its status text. */
+const STATUS_TEXT = /^[\t\x20-\x7e\x80-\xff]*$/;
 const NO_BODY = new Set([204, 205, 304]);
 
 export function httpsFetch(request: Request, opts: { certificate: LoadedCertificate; agent: Agent; signal?: AbortSignal }): Promise<Response> {
@@ -28,7 +30,15 @@ export function httpsFetch(request: Request, opts: { certificate: LoadedCertific
         const req = httpsRequest(request.url, {
             method: request.method, headers, agent: opts.agent, rejectUnauthorized: false, ...opts.certificate,
             ...(opts.signal ? { signal: opts.signal } : {}),
-        }, (res) => resolve(toResponse(res, request)));
+        }, (res) => {
+            // A throw here would be nobody's: it would end the whole app.
+            try {
+                resolve(toResponse(res, request));
+            } catch (err) {
+                res.destroy();
+                reject(err instanceof Error ? err : new Error(String(err)));
+            }
+        });
         req.on('error', reject);
         req.end();
     });
@@ -47,5 +57,5 @@ function toResponse(res: IncomingMessage, request: Request): Response {
         const source: Readable = decoder ? pipeline(res, decoder, () => {}) : res;
         body = Readable.toWeb(source) as ReadableStream<Uint8Array>;
     }
-    return new ResponseWithUrl(body, { status, statusText: res.statusMessage ?? '', headers, url: request.url });
+    return new ResponseWithUrl(body, { status, statusText: STATUS_TEXT.test(res.statusMessage ?? '') ? res.statusMessage! : '', headers, url: request.url });
 }

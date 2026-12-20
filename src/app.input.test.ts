@@ -8,7 +8,7 @@ import { App } from './app.js';
 import { DEFAULT_CRAWL_OPTIONS } from './constants.js';
 import { SqliteRequestManager } from './crawler/request-manager.js';
 import type { CrawlOptions } from './crawler/types.js';
-import { createSession } from './sessions/lifecycle.js';
+import { createListSession, createSession } from './sessions/lifecycle.js';
 import { Store } from './storage/store.js';
 import { tmpDir, tmpFile } from './storage/test-helpers.js';
 import { startFixtureSite, type FixtureSite } from './test-support/fixture-site.js';
@@ -873,6 +873,32 @@ describe('App with credentials', () => {
         expect(second.requests.length).toBeGreaterThan(0);
         for (const r of second.requests) expect(r.headers).not.toHaveProperty('x-secret');
         expect(store.sessions.get(id + 1)!.options.auth).toBeNull();
+    });
+
+    it('keeps a list\u2019s credentials from the next site', async () => {
+        const first = await locked();
+        const second = await locked(0, '127.0.0.2');
+        const forFirst = { ...auth, hosts: [first.url] };
+        start({ settings: settings(forFirst), launch: { kind: 'new' }, list: { urls: [`${first.url}/`], source: 'urls.txt', invalid: 0, duplicates: 0, overLimit: 0 } });
+        await finished(1);
+        await shows('q Back');
+        await press('q', `${second.url}/`, '\r');
+        await shows('Credentials for the last list are not used for 127.0.0.2');
+        await finished(2);
+        expect(second.requests.length).toBeGreaterThan(0);
+        for (const r of second.requests) expect(r.headers).not.toHaveProperty('x-secret');
+    });
+
+    it('keeps a stored list\u2019s credentials from its first URL\u2019s site', async () => {
+        const first = await locked();
+        const second = await locked(0, '127.0.0.2');
+        const { id } = createListSession(store, [`${second.url}/`, `${first.url}/`], 'urls.txt', { ...options, auth: { ...auth, hosts: [first.url] } });
+        start({ launch: { kind: 'open', id } });
+        await shows('[1] Pages');
+        await press('q', `${second.url}/`, '\r');
+        await finished(id + 1);
+        expect(second.requests.length).toBeGreaterThan(0);
+        for (const r of second.requests) expect(r.headers).not.toHaveProperty('x-secret');
     });
 
     it('resumes with the session\u2019s own credentials, and leaves it alone when they are refused', async () => {

@@ -185,6 +185,8 @@ if (plan.kind === 'new' && plan.list !== undefined) {
 	if (plan.list === '-' && !headless.headless) fail('--list - (stdin) needs --headless');
 	try {
 		const credentials = newOptions.auth ? resolveCredentials(newOptions.auth, null) : null;
+		// Reading a sitemap may already send them.
+		for (const line of credentials?.description ?? []) console.error(sanitizeForTerminal(line));
 		loadedList = await loadUrlList(plan.list, {
 			readStdin,
 			fetchSitemapUrls: (url) => fetchSitemapUrls(url, newOptions.userAgent, { credentials }),
@@ -298,7 +300,8 @@ async function headlessCredentials(onDescribe: (line: string) => void): Promise<
 	if (plan.kind === 'new') {
 		const listUrls = loadedList?.urls;
 		return prepareCredentials({
-			onDescribe, auth: newOptions.auth, startUrl: listUrls?.[0] ?? normalizeUrl(plan.url!), userAgent: newOptions.userAgent, ...(listUrls ? { listUrls } : {}),
+			// A list's were described before it was read.
+			...(listUrls ? {} : { onDescribe }), auth: newOptions.auth, startUrl: listUrls?.[0] ?? normalizeUrl(plan.url!), userAgent: newOptions.userAgent, ...(listUrls ? { listUrls } : {}),
 		});
 	}
 	if (plan.kind !== 'resume' && plan.kind !== 'restart') return null;

@@ -5,6 +5,13 @@ import type { AuthSetting } from './spec.js';
 /** The host a crawl's credentials belong to. */
 export const siteOf = (startUrl: string): string => normalizeHost(new URL(startUrl).hostname);
 
+/** Stands for a list crawl, which has no one site: no site a person types next is the one its credentials were for. */
+export const LIST_SITE = 'the last list';
+
+/** Where a stored session's credentials belong. */
+export const siteOfSession = (session: { mode: 'spider' | 'list'; startUrl: string }): string =>
+    session.mode === 'list' ? LIST_SITE : siteOf(session.startUrl);
+
 /**
  * The credentials the next crawl may use. `boundTo` is the site they belong to, null until the first crawl. A list
  * has no one site, so it keeps them only when they name their own hosts.

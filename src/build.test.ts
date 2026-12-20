@@ -177,6 +177,9 @@ describe('credentials from the command line', () => {
         expect([without.status, without.output]).toEqual([1, expect.stringContaining('"hosts"')]);
         const { output } = await run([...list, '--db', tmpFile(), '--auth', json('auth.json', { ...headers(SECRET), hosts: [site.url] })]);
         expect(output).toContain('finished: 1 page');
+        expect(output.match(/Credentials for /g)).toHaveLength(1);
+        const gone = await run(['--list', `${site.url}/gone.xml`, '--config', config(null), '--db', tmpFile(), '--auth', json('auth.json', { ...headers(SECRET), hosts: [site.url] })]);
+        expect([gone.status, gone.output]).toEqual([1, expect.stringContaining(`Credentials for ${site.url}`)]);
     }, 30_000);
 
     it('names a missing credentials file before anything is created', () => {

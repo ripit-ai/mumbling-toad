@@ -49,7 +49,7 @@ import { resolveUserPath, saveConfigFile, savePersonalConfig } from './config/fi
 import { personalConfigPath } from './config/paths.js';
 import { prepareCredentials } from './credentials/prepare.js';
 import type { Credentials } from './credentials/resolve.js';
-import { authForCrawl, siteOf } from './credentials/site.js';
+import { authForCrawl, LIST_SITE, siteOf, siteOfSession } from './credentials/site.js';
 import { readAuthFile, type AuthSetting } from './credentials/spec.js';
 import { BUILT_IN_SETTINGS, PERSONAL_SOURCE, sourceLabel, type Settings } from './config/settings.js';
 import type { Store } from './storage/store.js';
@@ -205,8 +205,8 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
   const [optionsOpen, setOptionsOpen] = useState(false);
   // The next crawl's credentials, once the site has accepted them. Kept out of state, which may be shown or logged.
   const credentialsRef = useRef<Credentials | null>(null);
-  /** The host the credentials in `options` belong to; null until a crawl uses them. */
-  const credentialSiteRef = useRef<string | null>(initial.options.auth && initial.sessionId !== undefined ? siteOf(initial.targetUrl!) : null);
+  /** Where the credentials in `options` belong (a host, or LIST_SITE); null until a crawl uses them. */
+  const credentialSiteRef = useRef<string | null>(initial.options.auth && initial.sessionId !== undefined ? siteOfSession(store.sessions.get(initial.sessionId)!) : null);
   const [checkDetails, setCheckDetails] = useState('');
   const checkRef = useRef<AbortController | null>(null);
   const [promptMessage, setPromptMessage] = useState<string | undefined>(undefined);
@@ -818,7 +818,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
   const adoptSessionOptions = (session: SessionRecord) => {
     setOptions(session.options);
     setBaseSettings({ options: session.options, source: sessionSource(session.id) });
-    credentialSiteRef.current = session.options.auth ? siteOf(session.startUrl) : null;
+    credentialSiteRef.current = session.options.auth ? siteOfSession(session) : null;
   };
 
   /**
@@ -885,7 +885,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
     }
     setPromptMessage(undefined);
     withCredentials({ auth, startUrl, userAgent: options.userAgent, ...(newList ? { listUrls: newList.urls } : {}) }, () => {
-      if (auth && !newList) credentialSiteRef.current = siteOf(startUrl);
+      if (auth) credentialSiteRef.current = newList ? (boundTo ?? LIST_SITE) : siteOf(startUrl);
       setTargetList(newList);
       setTargetUrl(startUrl);
       setStats(prev => ({ ...prev, startTime: Date.now(), endTime: 0 }));

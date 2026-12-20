@@ -1,6 +1,6 @@
 /** Credentials for one crawl, resolved and accepted by the site. Runs before a session is created or changed. */
 import { UsageError } from '../sessions/launch.js';
-import { checkAccess } from './check.js';
+import { checkAccess, untrustedReason } from './check.js';
 import { resolveCredentials, type Credentials } from './resolve.js';
 import { parseAuthSetting, type AuthSetting } from './spec.js';
 
@@ -28,6 +28,13 @@ export async function prepareCredentials(input: {
     if (url === null) {
         credentials.warnings.push('No listed URL is on a host the credentials name, so no listed page receives them');
         return credentials;
+    }
+    if (/^https:/i.test(url)) {
+        const reason = await untrustedReason(credentials, url, signal ? { signal } : {});
+        if (reason !== null) {
+            credentials.warnings.push(`${new URL(url).hostname}'s certificate isn't trusted (${reason}), so someone in between could read the credentials. ` +
+                'If it comes from your own authority, name that authority\u2019s certificate in NODE_EXTRA_CA_CERTS');
+        }
     }
     const refusal = await checkAccess(credentials, url, { userAgent, ...(signal ? { signal } : {}) });
     if (refusal !== null) throw new UsageError(refusal);

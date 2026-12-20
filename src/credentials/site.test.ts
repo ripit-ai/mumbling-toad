@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { authForCrawl, siteOf } from './site.js';
+import { authForCrawl, LIST_SITE, siteOf, siteOfSession } from './site.js';
 
 const auth = { headers: { A: 'a' } };
 describe('authForCrawl', () => {
@@ -12,6 +12,8 @@ describe('authForCrawl', () => {
         ['another host, even with hosts', 'a.com', 'https://b.com/', false, true, true],
         ['a list that names hosts', 'a.com', 'https://b.com/', true, true, false],
         ['a later list without hosts', 'a.com', 'https://a.com/', true, false, true],
+        ['a site after a list', LIST_SITE, 'https://a.com/', false, true, true],
+        ['another list after a list', LIST_SITE, 'https://a.com/', true, true, false],
         // Resolving them then says what is missing.
         ['a first list without hosts', null, 'https://a.com/', true, false, false],
     ])('%s', (_name, boundTo, startUrl, isList, hasHosts, dropped) => {
@@ -22,5 +24,9 @@ describe('authForCrawl', () => {
     });
     it('names a site by its host', () => {
         expect(siteOf('https://WWW.A.com.:8443/x')).toBe('www.a.com');
+    });
+    it('ties a list session to no site', () => {
+        expect(siteOfSession({ mode: 'list', startUrl: 'https://a.com/' })).toBe(LIST_SITE);
+        expect(siteOfSession({ mode: 'spider', startUrl: 'https://a.com/' })).toBe('a.com');
     });
 });
