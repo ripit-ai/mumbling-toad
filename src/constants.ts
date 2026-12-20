@@ -80,6 +80,7 @@ export const DEFAULT_CRAWL_OPTIONS: CrawlOptions = {
   exclude: [],
   customSearch: [],
   customExtraction: [],
+  auth: null,
   crawlScope: "subdomain",
 };
 

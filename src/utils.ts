@@ -2,7 +2,7 @@
  * URL normalization and validation utilities
  */
 
-export const CREDENTIALS_ERROR = "Credentials in URLs are not supported";
+export const CREDENTIALS_ERROR = "Credentials in URLs are not supported: use --auth <file>";
 
 export function normalizeUrl(input: string): string {
   let url = input.trim();
@@ -18,7 +18,7 @@ export function normalizeUrl(input: string): string {
   } catch {
     throw new Error("Invalid URL format");
   }
-  // Authentication isn't supported yet; credentials must not end up stored in the crawl database.
+  // Credentials must not end up stored in the crawl database: --auth and config files keep them apart.
   if (parsed.username || parsed.password) {
     throw new Error(CREDENTIALS_ERROR);
   }

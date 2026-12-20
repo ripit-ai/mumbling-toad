@@ -7,6 +7,8 @@
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { CredentialHttpClient } from '../credentials/http-client.js';
+import type { Credentials } from '../credentials/resolve.js';
 import {
   CheerioCrawler, ConcurrencySystem, Configuration, RequestThrottledError, SessionPool, log, type CheerioCrawlingContext,
 } from 'crawlee';
@@ -65,6 +67,8 @@ export interface EngineCallbacks {
   /** Progress of the post-crawl analyses run after a natural finish. */
   onAnalysisProgress?: (progress: AnalysisProgress) => void;
   debugLevel?: DebugLevel;
+  /** The session's credentials, ready to use: required when its options name any. */
+  credentials?: Credentials | null;
 }
 
 /** Test-only tuning of crawlee internals. */
@@ -284,6 +288,8 @@ export class CrawlEngine {
    */
   async start(mode: 'new' | 'resume'): Promise<void> {
     const { store, sessionId } = this;
+    // Crawling on without them would record a site of refusals.
+    if (this.options.auth && !this.callbacks.credentials) throw new Error('This session needs credentials, which were not loaded');
     store.sessions.acquireLock(sessionId);
     this.isRunning = true;
 
@@ -321,7 +327,9 @@ export class CrawlEngine {
     const { userAgent, viewport, blockAssets, renderWaitMs, screenshots } = this.options;
     let renderer: RendererLike;
     try {
-      renderer = await factory({ userAgent, viewport, blockAssets, renderWaitMs, screenshots });
+      renderer = await factory({
+        userAgent, viewport, blockAssets, renderWaitMs, screenshots, ...(this.callbacks.credentials ? { credentials: this.callbacks.credentials } : {}),
+      });
     } catch (err) {
       const error = err instanceof Error ? err : new Error(String(err));
       if (!this.isRunning) return false;
@@ -339,6 +347,12 @@ export class CrawlEngine {
     return true;
   }
 
+  /** The client that sends the crawl's requests; undefined for the default one. */
+  private baseClient(): IHttpClient | undefined {
+    const { credentials } = this.callbacks;
+    return this.tuning.innerHttpClient ?? (credentials ? new CredentialHttpClient(credentials) : undefined);
+  }
+
   /** Close the renderer once; later calls share the first close. */
   private closeRenderer(): Promise<void> {
     if (!this.renderer) return Promise.resolve();
@@ -349,6 +363,8 @@ export class CrawlEngine {
   /** Everything before `crawler.run()`: queue, stats, session row, buffer listeners, crawler, timers. */
   private async setUp(mode: 'new' | 'resume'): Promise<void> {
     const { store, sessionId } = this;
+    for (const line of this.callbacks.credentials?.description ?? []) this.callbacks.onLogMessage?.('INFO', line);
+    for (const line of this.callbacks.credentials?.warnings ?? []) this.callbacks.onLogMessage?.('WARNING', line);
     const alreadyFetched = mode === 'resume' ? store.pages.countFetched(sessionId) : 0;
     const rm = new SqliteRequestManager(store, sessionId, {
       maxFetches: Math.max(0, this.options.maxPages - alreadyFetched),
@@ -424,7 +440,7 @@ export class CrawlEngine {
       navigationTimeoutSecs: timeoutSecs,
       maxRequestRetries: this.maxRetries,
       // Redirects are not followed: every hop becomes a row. Non-HTML and error bodies are not downloaded.
-      httpClient: new ManualRedirectHttpClient(this.tuning.innerHttpClient, {
+      httpClient: new ManualRedirectHttpClient(this.baseClient(), {
         userAgent: this.options.userAgent,
         // robots.txt redirects stay inside the crawl scope, like every other request. A list crawl requests
         // pages on any host its chains reach, so their robots.txt redirects are followed wherever they go.
@@ -990,7 +1006,7 @@ export class CrawlEngine {
     const rm = this.requestManager;
     const release = rm.holdOpen();
     const signal = this.discoveryAbort.signal;
-    const client = this.tuning.innerHttpClient ?? new ImpitHttpClient();
+    const client = this.baseClient() ?? new ImpitHttpClient();
     const timeoutMs = (this.tuning.requestHandlerTimeoutSecs ?? 30) * 1000;
     // Sitemap files only need the scope's hosts: include/exclude patterns are for pages.
     const hostInScope = (url: string) => isInternal(url, this.scope);

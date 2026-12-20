@@ -26,6 +26,7 @@ Built with [Crawlee](https://crawlee.dev) (`CheerioCrawler`) for crawling and [I
 - [Issues](#issues)
 - [Exporting results](#exporting-results)
 - [Crawl options](#crawl-options)
+- [Sites that need credentials](#sites-that-need-credentials)
 - [Crawl scope](#crawl-scope)
 - [JavaScript rendering](#javascript-rendering)
 - [How the crawler behaves](#how-the-crawler-behaves)
@@ -87,6 +88,7 @@ The URL is normalized before crawling. `https://` is added if you leave out the 
 | `--db <path>` | Crawl database to use. See [Sessions and databases](#sessions-and-databases). |
 | `--list <source>` | Crawl only the URLs of a list, following no links: a file, `-` (stdin, with headless mode) or the URL of an XML sitemap. See [List mode](#list-mode). |
 | `--config <file.json>` | Crawl settings from a file, in place of your saved defaults. See [Settings files](#settings-files). |
+| `--auth <file.json>` | Credentials for a site that needs them. See [Sites that need credentials](#sites-that-need-credentials). |
 | `--sessions` | Print the sessions in the database and exit. |
 | `--resume <id>` | Continue a session. |
 | `--restart <id>` | Clear a session's data and crawl it again. |
@@ -476,6 +478,45 @@ A config file replaces your defaults instead of adding to them, so the same file
 
 Both are JSON files that you can also edit by hand; [Headless mode](#headless-mode) lists the names. Bad values are refused when saving. A file with an unknown key or a bad value stops the app with a message before anything is crawled.
 
+## Sites that need credentials
+
+The crawler can send HTTP headers, basic auth and a client certificate (mTLS), so it can crawl a staging site or one behind Cloudflare Access. All parts are optional and can be combined:
+
+```json
+{
+  "hosts": ["api.staging.example.com"],
+  "headers": { "CF-Access-Client-Id": "${CF_ID}", "CF-Access-Client-Secret": "${CF_SECRET}" },
+  "basicAuth": { "username": "audit", "password": "${STAGING_PASSWORD}" },
+  "clientCertificate": { "cert": "client.pem", "key": "client.key", "passphrase": "${KEY_PASSPHRASE}" }
+}
+```
+
+`${NAME}` is replaced by that environment variable when the crawl starts. A PFX certificate is written `{ "pfx": "client.p12", "passphrase": "..." }`. Paths are relative to the file they are in.
+
+Supply it in one of two ways, in the interface or headless:
+
+- **In a [config file](#settings-files)**, as the value of `"auth"`, or pointing to a file: `"auth": { "file": "staging-auth.json" }`. Use `${NAME}` references here. A secret written directly works, with a warning: it is stored in the crawl database and in config files you save. JSON exports hide it.
+- **In a credentials file**, with `--auth staging-auth.json`. Secrets can be written directly, and are never copied anywhere else. Keep other users from reading it (`chmod 600`).
+
+```bash
+# A site behind Cloudflare Access, with a service token
+export CF_ID=... CF_SECRET=...
+mumbling-toad https://staging.example.com --config staging.json
+
+# A site that requires a client certificate
+mumbling-toad https://internal.example.com --auth mtls.json --headless
+```
+
+- **Who receives them:** the start URL's host and its `www` twin, and the `hosts` you name. Other hosts never do, also after a redirect, with Domain scope or from a rendered page's scripts. `hosts` entries mean `https://`; write `http://localhost:8080` to allow plain HTTP. Ports must match. A list crawl has no one site, so it needs `hosts`, and its credentials aren't used for a site you crawl after it.
+- **Before the crawl** the app shows which credentials go where and from which variables, then asks the site once. If it answers 401 or 403, sends you to Cloudflare's login page or rejects the certificate, nothing is crawled and no session is created or changed. Check that line before using a config file or database from someone else: it can name any of your variables and any host. The log warns when the site's TLS certificate isn't trusted, because someone in between could then read the credentials; the crawl goes on. For a private certificate authority, set `NODE_EXTRA_CA_CERTS`.
+- **Cloudflare Access:** the policy for the service token needs the action **Service Auth**.
+- **Sessions** store the references and paths, not the secrets, and read them again on `--resume` and `--restart`. Add `--auth` to those to use another file.
+- **In the interface**, credentials stay with one site. Crawling another one from the URL prompt drops them, and a message says so. Options shows them under Requests, and `d` leaves them out of your defaults.
+
+Take care when crawling while logged in: the crawler follows every link, including ones that log out or delete something. Exclude them, for example with `"exclude": ["/logout", "/delete"]`.
+
+Limits: there is no form login, digest auth or proxy support. Crawls with a client certificate use Node's HTTPS client, which doesn't look like Chrome to bot protection. In rendered pages, a frame from another host gets no headers, but Chromium may present the client certificate for its requests to the covered host. This hasn't been tested against a real Cloudflare Access site yet, only against local servers that behave like one.
+
 ## Crawl scope
 
 The crawl scope decides which hosts the crawler may send a request to. Nothing outside it is ever requested: not pages, redirect hops, meta refresh targets or robots.txt. With [JavaScript rendering](#javascript-rendering) on, the browser's own asset requests (scripts, styles, API calls, images) may go to any host; scope governs only the pages the crawl queues and fetches. Links and redirects to hosts outside the scope are still recorded (as external links, or as the redirect's target on its row).
@@ -566,6 +607,7 @@ src/
 ├── cli.tsx               Parses flags, renders <App>
 ├── app.tsx               App state, key and mouse handling, wires the engine to the UI
 ├── analysis/             Post-crawl analyses: redirect chains, inlink counts
+├── credentials/          Credentials for protected sites: format, who receives them, sending and checking
 ├── config/               Settings files: parse and check, read and save, choose which apply
 ├── constants.ts          Defaults, table column definitions, minimum terminal width
 ├── crawler/

@@ -4,6 +4,7 @@
  */
 import { ISSUE_BY_ID } from '../analysis/issues/registry.js';
 import { CrawlEngine, type EngineTuning } from '../crawler/engine.js';
+import type { Credentials } from '../credentials/resolve.js';
 import type { CrawlStats } from '../crawler/types.js';
 import { exportChoice, exportCompare } from '../export/index.js';
 import { isCompleteBaseline, previousSession } from '../storage/compare.js';
@@ -32,6 +33,8 @@ export interface HeadlessJob {
     signal: AbortSignal;
     progressIntervalMs?: number;
     engineTuning?: EngineTuning;
+    /** Ready to use, when the session's options name any. */
+    credentials?: Credentials | null;
     /** Compare with this session after the crawl; `previous`: the latest earlier session of the same site or list. */
     compareWith?: number | 'previous' | null;
     /** Exit 2 when the comparison has new issues of type `issue` at this priority or above. */
@@ -140,6 +143,7 @@ async function crawl(job: HeadlessJob): Promise<number> {
     let latest: CrawlStats | null = null;
     let failed: Error | null = null;
     const engine = new CrawlEngine(store, sessionId, {
+        credentials: job.credentials ?? null,
         onPagesWritten: () => {},
         onStatsUpdate: (s) => {
             latest = s;

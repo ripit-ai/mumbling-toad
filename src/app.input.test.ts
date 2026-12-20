@@ -6,9 +6,12 @@ import { render } from 'ink';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './app.js';
 import { DEFAULT_CRAWL_OPTIONS } from './constants.js';
+import { SqliteRequestManager } from './crawler/request-manager.js';
+import type { CrawlOptions } from './crawler/types.js';
+import { createListSession, createSession } from './sessions/lifecycle.js';
 import { Store } from './storage/store.js';
 import { tmpDir, tmpFile } from './storage/test-helpers.js';
-import { startFixtureSite } from './test-support/fixture-site.js';
+import { startFixtureSite, type FixtureSite } from './test-support/fixture-site.js';
 import { makeNewPage, makeSession, seedPages } from './test-support/pages.js';
 
 /** A TTY-like stdout that keeps the last frame Ink wrote. */
@@ -626,7 +629,7 @@ describe('App list mode', () => {
     });
 
     it('starts from the settings it is given: shown in Options and stored with the session', async () => {
-        const settings = { options: { ...DEFAULT_CRAWL_OPTIONS, maxPages: 1234 }, source: 'client.json', fromFile: {} };
+        const settings = { options: { ...DEFAULT_CRAWL_OPTIONS, maxPages: 1234 }, source: 'client.json', fromFile: {}, authOverride: null };
         const prompt = renderApp({ settings });
         await tick();
         prompt.stdin.write('\x0f');
@@ -780,5 +783,166 @@ describe('App saving settings from Options', () => {
         await press('s', 'x'.repeat(300));
         await shows('Save to file');
         expect(rows()).toBeLessThanOrEqual(before);
+    });
+});
+
+describe('App with credentials', () => {
+    let store: Store;
+    let sites: FixtureSite[];
+    let stdout: FakeStdout;
+    let stdin: FakeStdin;
+    let app: ReturnType<typeof render>;
+    beforeEach(() => {
+        vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+        store = Store.open(':memory:');
+        sites = [];
+    });
+    afterEach(async () => {
+        app.unmount();
+        vi.restoreAllMocks();
+        store.close();
+        await Promise.all(sites.map((s) => s.close()));
+    });
+
+    const auth = { headers: { 'X-Secret': 's3' } };
+    const options = { ...DEFAULT_CRAWL_OPTIONS, requestDelayMs: 0, readSitemaps: false, respectRobotsTxt: false };
+    const settings = (value: CrawlOptions['auth']) => ({ options: { ...options, auth: value }, source: 'client.json', fromFile: {}, authOverride: null });
+    /** Answers 200 only with the secret. */
+    const locked = async (delayMs = 0, host?: string) => {
+        const site = await startFixtureSite({ '/': (req) => ({ status: req.headers['x-secret'] === 's3' ? 200 : 403, delayMs }) }, host);
+        sites.push(site);
+        return site;
+    };
+    const start = (props: Partial<React.ComponentProps<typeof App>>) => {
+        stdout = new FakeStdout();
+        stdin = new FakeStdin();
+        app = render(React.createElement(App, { store, launch: { kind: 'new' }, personalPath: tmpFile('config.json'), ...props }), {
+            stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream,
+            debug: true, exitOnCtrlC: false, patchConsole: false,
+        });
+    };
+    const until = async (cond: () => boolean) => {
+        for (let i = 0; i < 100 && !cond(); i++) await tick();
+        expect(cond(), stdout.lastFrame).toBe(true);
+    };
+    const shows = (text: string) => until(() => stdout.lastFrame.includes(text));
+    const press = async (...keys: string[]) => {
+        for (const key of keys) {
+            stdin.write(key);
+            await tick();
+        }
+    };
+    /** Back to the prompt, then to another site. Keys typed before the prompt shows would be lost. */
+    const leaveFor = async (url: string) => {
+        await press('q');
+        await shows('SEO Crawler Target');
+        await press(url, '\r');
+    };
+    const finished = (id: number) => until(() => store.sessions.get(id)?.status === 'finished');
+
+    it('checks access, then crawls with the credentials', async () => {
+        const site = await locked(300);
+        start({ settings: settings(auth), launch: { kind: 'new', url: `${site.url}/` } });
+        await shows('Checking access to 127.0.0.1');
+        await shows(`Credentials for ${site.url}: X-Secret`);
+        expect(store.sessions.list()).toEqual([]);
+        await finished(1);
+        expect(store.pages.getByUrl(1, `${site.url}/`)?.statusCode).toBe(200);
+    });
+
+    it('goes back to the prompt, with the URL, when access is refused', async () => {
+        const site = await locked();
+        start({ settings: settings({ headers: { 'X-Secret': 'wrong' } }), launch: { kind: 'new', url: `${site.url}/` } });
+        await shows('answered 403: check the credentials');
+        expect(stdout.lastFrame).toContain(`${site.url}/`);
+        expect(store.sessions.list()).toEqual([]);
+    });
+
+    it('stops checking on Escape', async () => {
+        const site = await locked(2000);
+        start({ settings: settings(auth), launch: { kind: 'new', url: `${site.url}/` } });
+        await shows('Checking access');
+        await press('\u001b');
+        await shows('SEO Crawler Target');
+        expect(store.sessions.list()).toEqual([]);
+    });
+
+    it('keeps a session\u2019s credentials from the next site', async () => {
+        const first = await locked();
+        const second = await locked(0, '127.0.0.2');
+        const { id } = createSession(store, `${first.url}/`, { ...options, auth });
+        start({ launch: { kind: 'open', id } });
+        await shows('[1] Pages');
+        await leaveFor(`${second.url}/`);
+        await shows('Credentials for 127.0.0.1 are not used for 127.0.0.2');
+        await finished(id + 1);
+        expect(second.requests.length).toBeGreaterThan(0);
+        for (const r of second.requests) expect(r.headers).not.toHaveProperty('x-secret');
+        expect(store.sessions.get(id + 1)!.options.auth).toBeNull();
+    });
+
+    it('keeps a list\u2019s credentials from the next site', async () => {
+        const first = await locked();
+        const second = await locked(0, '127.0.0.2');
+        const forFirst = { ...auth, hosts: [first.url] };
+        start({ settings: settings(forFirst), launch: { kind: 'new' }, list: { urls: [`${first.url}/`], source: 'urls.txt', invalid: 0, duplicates: 0, overLimit: 0 } });
+        await finished(1);
+        await shows('a Analyze');
+        await leaveFor(`${second.url}/`);
+        await shows('Credentials for the last list are not used for 127.0.0.2');
+        await finished(2);
+        expect(second.requests.length).toBeGreaterThan(0);
+        for (const r of second.requests) expect(r.headers).not.toHaveProperty('x-secret');
+    });
+
+    it('keeps a stored list\u2019s credentials from its first URL\u2019s site', async () => {
+        const first = await locked();
+        const second = await locked(0, '127.0.0.2');
+        const { id } = createListSession(store, [`${second.url}/`, `${first.url}/`], 'urls.txt', { ...options, auth: { ...auth, hosts: [first.url] } });
+        start({ launch: { kind: 'open', id } });
+        await shows('[1] Pages');
+        await leaveFor(`${second.url}/`);
+        await finished(id + 1);
+        expect(second.requests.length).toBeGreaterThan(0);
+        for (const r of second.requests) expect(r.headers).not.toHaveProperty('x-secret');
+    });
+
+    it('resumes with the session\u2019s own credentials, and leaves it alone when they are refused', async () => {
+        const site = await locked();
+        const good = createSession(store, `${site.url}/`, { ...options, auth });
+        const bad = createSession(store, `${site.url}/`, { ...options, auth: { headers: { 'X-Secret': 'wrong' } } });
+        for (const s of [good, bad]) {
+            const rm = new SqliteRequestManager(store, s.id);
+            await rm.addRequest({ url: `${site.url}/`, uniqueKey: `${site.url}/` });
+            rm.dispose();
+            store.sessions.update(s.id, { status: 'stopped' });
+        }
+        start({});
+        await tick();
+        // Newest first: the bad one, then the good one.
+        await press('\x13', 'r', '\u001b');
+        await shows('answered 403');
+        expect(store.sessions.get(bad.id)!.status).toBe('stopped');
+        await press('\u001b[B', 'r', '\u001b');
+        await finished(good.id);
+        expect(store.pages.getByUrl(good.id, `${site.url}/`)?.statusCode).toBe(200);
+    });
+
+    it('shows them in Options without a field, and leaves them out of the defaults', async () => {
+        const personalPath = tmpFile('config.json');
+        start({ settings: settings({ ...auth, basicAuth: { username: 'u', password: 'p' } }), personalPath });
+        stdout.columns = 80;
+        stdout.rows = 20;
+        stdout.emit('resize');
+        await press('\x0f', '\t', '\t');
+        await shows('Credentials: 1 header, basic auth');
+        expect(stdout.lastFrame.split('\n').length).toBeLessThanOrEqual(20);
+        await press('\u001b[A', 'd');
+        await shows('Saved as your defaults');
+        expect(readFileSync(personalPath, 'utf8')).not.toContain('auth"');
+        const path = tmpFile('client.json');
+        await press('s', path, '\r');
+        await shows('Saved to');
+        expect(JSON.parse(readFileSync(path, 'utf8')).auth.headers).toEqual(auth.headers);
     });
 });

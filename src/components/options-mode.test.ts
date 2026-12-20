@@ -8,8 +8,8 @@ import {
 } from './options-mode.js';
 
 describe('editableFields', () => {
-  it('edit mode allows every field', () => {
-    expect(editableFields('edit').sort()).toEqual(Object.keys(DEFAULT_CRAWL_OPTIONS).sort());
+  it('edit mode allows every field; credentials are set in a file', () => {
+    expect([...editableFields('edit'), 'auth'].sort()).toEqual(Object.keys(DEFAULT_CRAWL_OPTIONS).sort());
   });
 
   it('runtime-only mode allows max pages, concurrency and request delay', () => {

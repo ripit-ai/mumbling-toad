@@ -9,6 +9,7 @@ import { StatusBar, getHintsText, pauseToggleRefusal } from './components/status
 import { Table, type TableHandle } from './components/table.js';
 import { useRefreshVersion } from './components/refresh-version.js';
 import { Options, type OptionsSaving } from './components/options.js';
+import { Checking } from './components/checking.js';
 import { SessionsScreen } from './components/sessions-screen.js';
 import { maxPagesMessage, runtimeOverrides, type OptionsMode } from './components/options-mode.js';
 import { PageDetail } from './components/page-detail.js';
@@ -46,12 +47,16 @@ import { CrawlEngine } from './crawler/engine.js';
 import type { CrawlStats, PageData, CrawlOptions, OnStatsUpdate, OnCrawlComplete, OnCrawlError } from './crawler/types.js';
 import { resolveUserPath, saveConfigFile, savePersonalConfig } from './config/files.js';
 import { personalConfigPath } from './config/paths.js';
+import { prepareCredentials } from './credentials/prepare.js';
+import type { Credentials } from './credentials/resolve.js';
+import { authForCrawl, LIST_SITE, siteOf, siteOfSession } from './credentials/site.js';
+import { readAuthFile, type AuthSetting } from './credentials/spec.js';
 import { BUILT_IN_SETTINGS, PERSONAL_SOURCE, sourceLabel, type Settings } from './config/settings.js';
 import type { Store } from './storage/store.js';
 import type { SessionRecord } from './storage/sessions.js';
 import { rebuildStats } from './storage/stats.js';
 import type { LaunchPlan } from './sessions/launch.js';
-import { countPending, createListSession, createSession, prepareResume, prepareRestart, recoverFailedStart } from './sessions/lifecycle.js';
+import { countPending, createListSession, createSession, prepareResume, prepareRestart, recoverFailedStart, type RuntimeOverrides } from './sessions/lifecycle.js';
 import { describeUrlList, fetchSitemapUrls, loadUrlList, type LoadedList } from './sessions/url-list.js';
 import { normalizeUrl } from './utils.js';
 import {
@@ -87,7 +92,7 @@ interface AppProps {
   debugLevel?: DebugLevel;
 }
 
-type AppState = 'idle' | 'prompting' | 'preparing' | 'crawling' | 'finished';
+type AppState = 'idle' | 'prompting' | 'preparing' | 'checking' | 'crawling' | 'finished';
 
 /** An issue's title for the tab line's filter chain; an unknown id shows as itself. */
 const issueTitle = (id: string): string => ISSUE_BY_ID.get(id)?.title ?? id;
@@ -149,7 +154,7 @@ function initialFromLaunch(store: Store, launch: LaunchPlan, settings: Settings,
   if (launch.kind === 'new' || launch.kind === 'list' || launch.kind === 'delete') {
     const initialUrl = launch.kind === 'new' ? (list?.urls[0] ?? launch.url) : undefined;
     return {
-      state: (initialUrl ? 'crawling' : 'prompting') as AppState,
+      state: (!initialUrl ? 'prompting' : settings.options.auth ? 'checking' : 'crawling') as AppState,
       sessionId: undefined,
       targetUrl: initialUrl,
       options: settings.options,
@@ -198,6 +203,13 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
   // What `options` started as, and where that came from: Options shows it, and whether it was edited since.
   const [baseSettings, setBaseSettings] = useState<Pick<Settings, 'options' | 'source'>>({ options: initial.options, source: initial.source });
   const [optionsOpen, setOptionsOpen] = useState(false);
+  // The next crawl's credentials, once the site has accepted them. Kept out of state, which may be shown or logged.
+  const credentialsRef = useRef<Credentials | null>(null);
+  /** Where the credentials in `options` belong (a host, or LIST_SITE); null until a crawl uses them. */
+  const credentialSiteRef = useRef<string | null>(initial.options.auth && initial.sessionId !== undefined ? siteOfSession(store.sessions.get(initial.sessionId)!) : null);
+  const [checkDetails, setCheckDetails] = useState('');
+  const checkRef = useRef<AbortController | null>(null);
+  const [promptMessage, setPromptMessage] = useState<string | undefined>(undefined);
   const [promptValue, setPromptValue] = useState('');
   const [promptOptionsOpen, setPromptOptionsOpen] = useState(false);
   const [targetUrl, setTargetUrl] = useState<string | undefined>(initial.targetUrl);
@@ -357,6 +369,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
             }].slice(-100));
           },
           debugLevel,
+          credentials: credentialsRef.current,
         }
       );
 
@@ -456,7 +469,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
     };
   }, []);
 
-  const mouseActive = state !== 'prompting' && state !== 'preparing' && !optionsOpen && !promptOptionsOpen;
+  const mouseActive = state !== 'prompting' && state !== 'preparing' && state !== 'checking' && !optionsOpen && !promptOptionsOpen;
   useEffect(() => {
     if (mouseActive) {
       process.stdout.write('\x1b[?1003h\x1b[?1006h');
@@ -549,7 +562,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
        setMenu('custom-filter');
      }
      // While the search box or a menu is open, it owns the keyboard.
-   }, { isActive: state !== 'prompting' && state !== 'preparing' && !optionsOpen && !detailPage && !textInputOpen });
+   }, { isActive: state !== 'prompting' && state !== 'preparing' && state !== 'checking' && !optionsOpen && !detailPage && !textInputOpen });
 
   /** Show `message` in the status bar for 3 s. */
   const flash = (message: string) => {
@@ -805,7 +818,93 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
   const adoptSessionOptions = (session: SessionRecord) => {
     setOptions(session.options);
     setBaseSettings({ options: session.options, source: sessionSource(session.id) });
+    credentialSiteRef.current = session.options.auth ? siteOfSession(session) : null;
   };
+
+  /**
+   * Load the credentials and ask the site whether it accepts them, then go on; without any, go on at once.
+   * `onFail` gets no message when the person cancelled.
+   */
+  const withCredentials = (
+    crawl: { auth: AuthSetting | null; startUrl: string; listUrls?: Iterable<string>; userAgent: string },
+    onReady: () => void,
+    onFail: (message?: string) => void,
+  ) => {
+    credentialsRef.current = null;
+    if (!crawl.auth) {
+      onReady();
+      return;
+    }
+    const check = new AbortController();
+    checkRef.current = check;
+    setTargetUrl(crawl.startUrl);
+    setState('checking');
+    setCheckDetails('');
+    prepareCredentials({ ...crawl, signal: check.signal, onDescribe: setCheckDetails }).then(
+      (credentials) => {
+        checkRef.current = null;
+        if (check.signal.aborted) {
+          onFail();
+          return;
+        }
+        credentialsRef.current = credentials;
+        onReady();
+      },
+      (err: unknown) => {
+        checkRef.current = null;
+        onFail(check.signal.aborted ? undefined : err instanceof Error ? err.message : String(err));
+      },
+    );
+  };
+
+  /** Start a new crawl, with the credentials in the options if they are for this site. */
+  const startNew = (startUrl: string, newList?: LoadedList) => {
+    const refuse = (message?: string) => {
+      setTargetList(undefined);
+      setTargetUrl(undefined);
+      setPromptMessage(message);
+      setState('prompting');
+    };
+    let hasHosts: boolean;
+    try {
+      const spec = options.auth && 'file' in options.auth && newList ? readAuthFile(options.auth.file) : options.auth;
+      hasHosts = spec !== null && 'hosts' in spec && (spec.hosts?.length ?? 0) > 0;
+    } catch (err) {
+      refuse(err instanceof Error ? err.message : String(err));
+      return;
+    }
+    const boundTo = credentialSiteRef.current;
+    const { auth, dropped } = authForCrawl({ auth: options.auth, boundTo, startUrl, isList: newList !== undefined, hasHosts });
+    if (dropped) {
+      setOptions(prev => ({ ...prev, auth: null }));
+      credentialSiteRef.current = null;
+      const message = `Credentials for ${boundTo} are not used for ${newList ? 'this list' : siteOf(startUrl)}`;
+      setErrorMessage(message);
+      setTimeout(() => setErrorMessage(''), 10_000);
+      setConsoleMessages(prev => [...prev, { timestamp: Date.now(), level: 'warn', message } as ConsoleMessage].slice(-100));
+    }
+    setPromptMessage(undefined);
+    withCredentials({ auth, startUrl, userAgent: options.userAgent, ...(newList ? { listUrls: newList.urls } : {}) }, () => {
+      if (auth) credentialSiteRef.current = newList ? (boundTo ?? LIST_SITE) : siteOf(startUrl);
+      setTargetList(newList);
+      setTargetUrl(startUrl);
+      setStats(prev => ({ ...prev, startTime: Date.now(), endTime: 0 }));
+      setState('crawling');
+    }, refuse);
+  };
+
+  // A crawl from the command line that has credentials.
+  useEffect(() => {
+    if (initial.state !== 'checking' || !initial.targetUrl) return;
+    let url = initial.targetUrl;
+    try {
+      url = normalizeUrl(url);
+    } catch {
+      // The command line has validated it.
+    }
+    if (!list) setPromptValue(url);
+    startNew(url, list);
+  }, []);
 
   /** Saving from Options. Only before a crawl do the saved settings become the ones the next crawl starts from. */
   const optionsSaving = (mode: OptionsMode): OptionsSaving => ({
@@ -866,7 +965,8 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
       setState('prompting');
       return;
     }
-    const overrides = runtimeOverrides(session.options, edited);
+    const overrides: RuntimeOverrides = runtimeOverrides(session.options, edited);
+    if (from === 'launch' && settings.authOverride) overrides.auth = settings.authOverride;
     if (kind === 'resume' && store.pages.countFetched(id) >= (overrides.maxPages ?? session.options.maxPages)) {
       // Max Pages wasn't raised: nothing could be fetched, so just browse it.
       if (from === 'launch') {
@@ -879,6 +979,20 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
       openStored(id);
       return;
     }
+    const notStarted = (message: string | undefined) => {
+      if (from === 'sessions') {
+        setSessionsMessage(message ?? '');
+        setSessionsOpen(true);
+        setState('prompting');
+      } else {
+        openStored(id);
+        if (message !== undefined) onCrawlError(new Error(message));
+      }
+    };
+    withCredentials({
+      auth: overrides.auth ?? session.options.auth, startUrl: session.startUrl, userAgent: session.options.userAgent,
+      ...(session.mode === 'list' ? { listUrls: store.lists.urls(id) } : {}),
+    }, () => {
     try {
       const prepared = kind === 'resume' ? prepareResume(store, id, overrides) : prepareRestart(store, id, overrides, (warning) => console.warn(warning));
       setSessionId(prepared.id);
@@ -890,16 +1004,13 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
       setStartMode('resume');
       setState('crawling');
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      if (from === 'sessions') {
-        setSessionsMessage(message);
-        setSessionsOpen(true);
-        setState('prompting');
-      } else {
-        openStored(id);
-        onCrawlError(new Error(message));
-      }
+      notStarted(err instanceof Error ? err.message : String(err));
     }
+    }, (message) => {
+      // The command line took the lock before the Options step; no engine will release it.
+      if (from === 'launch') store.sessions.releaseLock(id);
+      notStarted(message);
+    });
   };
 
   /** A list file entered at the prompt: load it and start a list crawl, or say why not. */
@@ -914,21 +1025,14 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
       return err instanceof Error ? err.message : String(err);
     }
     if (loaded.urls.length === 0) return `No URLs in ${loaded.source}`;
-    setTargetList(loaded);
-    setTargetUrl(loaded.urls[0]);
-    setStats(prev => ({ ...prev, startTime: Date.now(), endTime: 0 }));
-    setState('crawling');
+    startNew(loaded.urls[0]!, loaded);
     return null;
   };
 
-  const handleUrlSubmit = (url: string) => {
-    setTargetUrl(url);
-    setStats(prev => ({ ...prev, startTime: Date.now(), endTime: 0 }));
-    setState('crawling');
-  };
+  const handleUrlSubmit = (url: string) => startNew(url);
 
   // After every hook: an early return above one would change the hook count when the width crosses MIN_WIDTH.
-  if (termWidth < MIN_WIDTH && state !== 'prompting' && state !== 'preparing') {
+  if (termWidth < MIN_WIDTH && state !== 'prompting' && state !== 'preparing' && state !== 'checking') {
     return (
       <Box padding={2}>
         <InkText color="yellow">
@@ -936,6 +1040,10 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
         </InkText>
       </Box>
     );
+  }
+
+  if (state === 'checking') {
+    return <Checking host={targetUrl ? siteOf(targetUrl) : ''} details={checkDetails} onCancel={() => checkRef.current?.abort()} />;
   }
 
   if (state === 'preparing' && pending) {
@@ -990,6 +1098,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
           initialValue={promptValue}
           isActive={!promptOptionsOpen}
           onValueChange={setPromptValue}
+          message={promptMessage}
         />
       </Box>
     );

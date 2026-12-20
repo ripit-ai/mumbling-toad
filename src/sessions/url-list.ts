@@ -2,6 +2,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { ImpitHttpClient } from '@crawlee/impit-client';
+import { CredentialHttpClient } from '../credentials/http-client.js';
+import type { Credentials } from '../credentials/resolve.js';
 import { fetchCapped } from '../crawler/http-client.js';
 import { DEFAULT_SITEMAP_LIMITS, discoverSitemaps } from '../crawler/sitemaps.js';
 import { resolveHttpUrl } from '../utils.js';
@@ -85,8 +87,9 @@ export async function loadUrlList(source: string, deps: ListDeps): Promise<Loade
  * The page URLs a sitemap lists, following the sitemaps an index lists (any host: the user named it), with the
  * sitemap limits. robots.txt is not read.
  */
-export async function fetchSitemapUrls(url: string, userAgent: string, timeoutMs = 30_000): Promise<string[]> {
-    const client = new ImpitHttpClient();
+export async function fetchSitemapUrls(url: string, userAgent: string, opts: { timeoutMs?: number; credentials?: Credentials | null } = {}): Promise<string[]> {
+    const { timeoutMs = 30_000, credentials } = opts;
+    const client = credentials ? new CredentialHttpClient(credentials) : new ImpitHttpClient();
     const urls: string[] = [];
     let failure: string | null = null;
     await discoverSitemaps({

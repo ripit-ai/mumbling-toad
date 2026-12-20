@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { DEFAULT_CRAWL_OPTIONS } from '../constants.js';
 import type { CrawlOptions } from '../crawler/types.js';
+import { parseAuthSetting } from '../credentials/spec.js';
 import { UsageError } from '../sessions/launch.js';
 import { parseConfig } from './parse.js';
 
@@ -25,7 +26,9 @@ export function readConfigFile(path: string): Partial<CrawlOptions> {
     } catch (err) {
         throw fileError(path, err);
     }
-    return parseConfig(json, path);
+    const options = parseConfig(json, path);
+    if (options.auth) options.auth = parseAuthSetting(options.auth, dirname(resolve(path)));
+    return options;
 }
 
 /** Save every setting, so the file means the same even if a built-in default changes later. */
@@ -35,11 +38,14 @@ export function saveConfigFile(path: string, options: CrawlOptions): void {
     replaceFile(path, json);
 }
 
-/** Save only the settings that differ from the built-in defaults, so later improvements to the others apply. */
+/**
+ * Save only the settings that differ from the built-in defaults, so later improvements to the others apply.
+ * Never credentials: they would follow the person to every site.
+ */
 export function savePersonalConfig(path: string, options: CrawlOptions): void {
     // Every setting is checked, not just those written.
     toJson(path, options);
-    const changed = Object.entries(options).filter(([key, value]) => !isDeepStrictEqual(value, DEFAULT_CRAWL_OPTIONS[key as keyof CrawlOptions]));
+    const changed = Object.entries(options).filter(([key, value]) => key !== 'auth' && !isDeepStrictEqual(value, DEFAULT_CRAWL_OPTIONS[key as keyof CrawlOptions]));
     const json = toJson(path, Object.fromEntries(changed));
     try {
         mkdirSync(dirname(path), { recursive: true });

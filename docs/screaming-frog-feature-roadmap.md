@@ -98,7 +98,7 @@ Dependencies matter more than individual scores. The link graph and an issues en
 | F33 | JSON configuration file (part 1 done: personal settings and config files; issue settings and export settings left) | JSON Config (v25) | 2 | S | — |
 | ~~F34~~ | ~~JavaScript rendering~~ (done) | ~~Rendering: JavaScript, JavaScript tab~~ | 3 | L | — |
 | F36 | Accessibility checks | Accessibility tab (axe) | 3 | L | F34 |
-| F37 | Authentication, custom headers, cookies | Authentication, HTTP Header config | 3 | M | — |
+| ~~F37~~ | ~~Authentication, custom headers, cookies~~ (done, except form login, digest and proxies) | ~~Authentication, HTTP Header config~~ | 3 | M | — |
 | F39 | Site structure view | Visualisations, crawl tree | 3 | M | F4 |
 | F40 | Spelling and grammar | Spelling & Grammar | 3 | M | — |
 
@@ -515,13 +515,13 @@ These turn MumblingToad from an ad-hoc crawler into something people can rely on
 
 **Effort:** L (S for the static subset).
 
-### F37. Authentication, custom headers and cookies
+### ~~F37. Authentication, custom headers and cookies~~ (done, except form login, digest and proxies)
 
 **Screaming Frog:** basic, digest and form-based authentication, custom HTTP headers, cookie storage, proxy configuration.
 
 **Why:** Needed for staging sites, which is where pre-launch audits happen.
 
-**How it fits:** Basic auth and custom headers go in a pre-navigation hook. Cookies through Crawlee's session pool. Form login needs a browser or a scripted login request. Keep credentials out of exported files and logs.
+**Done:** headers (Cloudflare Access service tokens and cookies included), basic auth and client certificates, from `--auth <file>` or `auth` in a config file, with `${NAME}` references to environment variables. One object decides who receives them, per request and redirect hop, in the HTTP client and in Chromium. Access is checked before anything is crawled, and sessions store references only. See `src/credentials/`.
 
 **Effort:** M.
 
@@ -580,7 +580,7 @@ _Result: a credible technical audit tool._
 ~~F25 disk storage~~, ~~F21 saved crawls and comparison~~, ~~F26 hreflang~~, ~~F27 structured data~~.
 
 **Phase 5: Heavy features, by demand**
-~~F34 JS rendering~~ (then F36 accessibility), F37 authentication, F39 site structure, F40 spelling and grammar.
+~~F34 JS rendering~~ (then F36 accessibility), ~~F37 authentication~~, F39 site structure, F40 spelling and grammar.
 
 ## 11. Architecture changes these features need
 

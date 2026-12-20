@@ -225,7 +225,7 @@ describe('credentials in URLs', () => {
 
   it('validateUrl reports the credentials error', () => {
     for (const url of cases) {
-      expect(validateUrl(url)).toEqual({ valid: false, error: 'Credentials in URLs are not supported' });
+      expect(validateUrl(url)).toEqual({ valid: false, error: 'Credentials in URLs are not supported: use --auth <file>' });
     }
   });
 });

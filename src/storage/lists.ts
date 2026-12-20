@@ -24,6 +24,11 @@ export class ListRepo {
         }
     }
 
+    /** Every URL in order, read in batches. */
+    *urls(sessionId: number): Generator<string> {
+        for (const batch of this.iterate(sessionId)) yield* batch;
+    }
+
     count(sessionId: number): number {
         return (this.db.prepare('SELECT COUNT(*) AS n FROM list_urls WHERE session_id = ?').get(sessionId) as { n: number }).n;
     }
