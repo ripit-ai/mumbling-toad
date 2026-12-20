@@ -378,4 +378,19 @@ export class PageRepo {
         // Sitemaps are read again on the next crawl.
         this.db.prepare('UPDATE sessions SET sitemaps_read_at = NULL WHERE id = ?').run(sessionId);
     }
+
+    /** What the accessibility checks found on each page that loaded, in crawl order, read in batches. */
+    *iterateAccessibility(sessionId: number, batchSize: number): Generator<{ url: string; result: AccessibilityResult }> {
+        const stmt = this.db.prepare(
+            `SELECT p.seq, u.url, p.accessibility_json FROM pages p JOIN urls u ON u.session_id = p.session_id AND u.id = p.url_id
+             WHERE p.session_id = ? AND p.seq > ? AND p.accessibility_json IS NOT NULL AND p.fetch_status = 'ok' ORDER BY p.seq LIMIT ?`,
+        );
+        let after = 0;
+        for (;;) {
+            const rows = stmt.all(sessionId, after, batchSize) as { seq: number; url: string; accessibility_json: string }[];
+            for (const r of rows) yield { url: r.url, result: JSON.parse(r.accessibility_json) as AccessibilityResult };
+            if (rows.length < batchSize) return;
+            after = rows[rows.length - 1]!.seq;
+        }
+    }
 }

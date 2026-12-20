@@ -54,7 +54,8 @@ const cli = meow(`
 	  --max-pages <n>        Max Pages for this run
 	  --export <list>        Exports after the crawl, comma-separated: pages,
 	                         issues, images, sitemaps, xml-sitemap, broken-links,
-	                         redirects, issues-summary, custom, compare
+	                         redirects, issues-summary, custom,
+	                         accessibility, compare
 	  --output-dir <dir>     Where exports go (default: the current directory)
 	  --fail-on <priority>   Exit 2 if a page has an issue at this priority or
 	                         above: high, medium or low

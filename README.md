@@ -29,6 +29,7 @@ Built with [Crawlee](https://crawlee.dev) (`CheerioCrawler`) for crawling and [I
 - [Sites that need credentials](#sites-that-need-credentials)
 - [Crawl scope](#crawl-scope)
 - [JavaScript rendering](#javascript-rendering)
+- [Accessibility](#accessibility)
 - [How the crawler behaves](#how-the-crawler-behaves)
 - [Debug logging](#debug-logging)
 - [Development](#development)
@@ -302,9 +303,9 @@ mumbling-toad https://example.com --headless --compare-with previous --fail-on-n
 
 - **What it runs**: a new crawl (a URL or `--list`), `--resume <id>`, `--restart <id>`, or, with `--open <id>`, only the exports and summary of a stored session.
 - **Output**: a progress line on stderr every 5 seconds (`pages 812 · queued 4,120 · errors 3 · 14/s`), plus the crawl's warnings and errors. At the end, a summary on stdout: the session and its page count, pages by status class, and issues of type *issue* by priority (counted per page), then one `Exported <path>` line per file.
-- **`--config <file.json>`**: crawl options as a JSON object with any of the Options screen's settings, by their names in the code (`maxPages`, `maxDepth`, `maxConcurrency`, `requestDelayMs`, `autoThrottle`, `respectRobotsTxt`, `respectMetaRobots`, `readSitemaps`, `crawlSitemapUrls`, `renderJs`, `blockAssets`, `renderWaitMs`, `screenshots`, `viewport`, `userAgent`, `robotsUserAgent`, `include`, `exclude`, `crawlScope`, `customSearch`, `customExtraction`). The sides of `viewport` must be 200–4000 px. Unknown keys and bad values are refused before anything is written. Options can save such a file (see [Settings files](#settings-files)). On `--resume` and `--restart` only `maxPages`, `maxConcurrency` and `requestDelayMs` apply, as in the interface.
+- **`--config <file.json>`**: crawl options as a JSON object with any of the Options screen's settings, by their names in the code (`maxPages`, `maxDepth`, `maxConcurrency`, `requestDelayMs`, `autoThrottle`, `respectRobotsTxt`, `respectMetaRobots`, `readSitemaps`, `crawlSitemapUrls`, `renderJs`, `blockAssets`, `renderWaitMs`, `screenshots`, `viewport`, `accessibility`, `userAgent`, `robotsUserAgent`, `include`, `exclude`, `crawlScope`, `customSearch`, `customExtraction`). The sides of `viewport` must be 200–4000 px. Unknown keys and bad values are refused before anything is written. Options can save such a file (see [Settings files](#settings-files)). On `--resume` and `--restart` only `maxPages`, `maxConcurrency` and `requestDelayMs` apply, as in the interface.
 - **`--max-pages <n>`**: Max Pages for this run, over the config file.
-- **`--export <list>`**: comma-separated, from `pages` (CSV and JSON), `issues`, `images`, `sitemaps`, `xml-sitemap`, `broken-links`, `redirects`, `issues-summary`, `custom`, `compare` (needs `--compare-with`). Written after the analysis, to `--output-dir` (default: the current directory, which must exist). The files are the ones the `E` menu writes.
+- **`--export <list>`**: comma-separated, from `pages` (CSV and JSON), `issues`, `images`, `sitemaps`, `xml-sitemap`, `broken-links`, `redirects`, `issues-summary`, `custom`, `accessibility`, `compare` (needs `--compare-with`). Written after the analysis, to `--output-dir` (default: the current directory, which must exist). The files are the ones the `E` menu writes.
 - **`--fail-on high|medium|low`**: exit 2 when a page has an issue of type *issue* at that priority or above.
 - **`--compare-with <id>|previous`**: after the summary, [compare](#comparing-crawls) the session with session `<id>`, or with `previous`, the latest earlier session of the same start URL (or list) that isn't running. Prints `Compared with session 12: 34 added · 5 removed · 120 changed · 40 new issues · 12 fixed`. With `previous` and no earlier session it says so on stderr and carries on. `--export compare` writes the comparison as `-compare.csv`.
 - **`--fail-on-new high|medium|low`** (with `--compare-with`): exit 2 when the comparison has new issues of type *issue* at that priority or above. With `--fail-on` too, either one is enough.
@@ -396,6 +397,7 @@ Page issues (a title that is too long, a missing canonical, a URL with uppercase
 | Hreflang | 8 | alternates that redirect, error or are noindex or canonicalised, missing return links (each judged only when the alternate was crawled; not in list mode), invalid codes (not ISO 639-1 / 3166-1 or `x-default`), missing self-reference, missing `x-default`, one code with several URLs (from `<link rel="alternate" hreflang>` and the `Link` header; internal alternates are crawled, and the page detail's Outlinks lists them as `hreflang`) |
 | Structured data | 3 | JSON-LD that doesn't parse, JSON-LD without `@type`, no structured data on an indexable page (the page detail lists the JSON-LD `@type` and Microdata types, and the pages CSV has them as `schemaTypes`; validating them against Schema.org or Google's rich results is left to Google's Rich Results Test) |
 | Performance | 2 | server takes over 1 second to start answering (2xx and 3xx responses), HTML over 2 MB uncompressed (Googlebot reads only the first 2 MB). Both are warnings, so a slow moment never fails `--fail-on` |
+| Accessibility | 88 | page language missing; links, buttons and form fields without a name; with axe-core also contrast, ARIA, landmarks, tables and more (see [Accessibility](#accessibility)) |
 
 Duplicate content compares a page's **content text**: the body text without `nav`, `footer`, scripts and styles, so a shared menu and footer don't make pages look alike. Exact duplicates share an MD5 hash of that text. Near duplicates are found with MinHash signatures of 3-word shingles (computed while crawling, so sessions crawled before this version have none). Both look only at indexable pages fetched OK.
 
@@ -420,7 +422,7 @@ example-com-20261215-093012-issues.md
 ```
 
 - `e` exports the current view. In Pages that is the rows matching the search, quick filters, drill-down and sort, as `.csv` and `.json`; the status bar names the file and the row count. In Issues it is `-issues.csv`, in Images `-images.csv`.
-- `E` opens a menu of whole-session exports, ignoring the filters: **Full pages CSV + JSON** (`.csv`, `.json`), **All issues CSV** (`-issues.csv`), **Images CSV** (`-images.csv`, one row per image URL: `url`, `status`, `content_type`, `size_bytes`, `redirect_url`, `pages`, `no_alt`, `alt`), **Sitemaps CSV** (`-sitemaps.csv`, one row per sitemap read: `url`, `status`, `fetch_status`, `urls`, `size_bytes`, `index`, `parent`, `over_limit`, `error`), **XML sitemap (indexable pages)** (`-sitemap.xml`, the indexable 200 HTML pages; past 50,000 URLs, `-sitemap-1.xml`, `-sitemap-2.xml`, ... and a `-sitemap-index.xml` that places them at the site's root), **Broken links CSV** (`-broken-links.csv`, internal links to 4xx/5xx pages with their source pages), **Redirect chains CSV** (`-redirects.csv`, from the last analysis) **Issues summary (Markdown)** (`-issues.md`, counts by category) and **Custom search and extraction CSV** (`-custom.csv`, one row per page with custom values: `url`, then one column per rule).
+- `E` opens a menu of whole-session exports, ignoring the filters: **Full pages CSV + JSON** (`.csv`, `.json`), **All issues CSV** (`-issues.csv`), **Images CSV** (`-images.csv`, one row per image URL: `url`, `status`, `content_type`, `size_bytes`, `redirect_url`, `pages`, `no_alt`, `alt`), **Sitemaps CSV** (`-sitemaps.csv`, one row per sitemap read: `url`, `status`, `fetch_status`, `urls`, `size_bytes`, `index`, `parent`, `over_limit`, `error`), **XML sitemap (indexable pages)** (`-sitemap.xml`, the indexable 200 HTML pages; past 50,000 URLs, `-sitemap-1.xml`, `-sitemap-2.xml`, ... and a `-sitemap-index.xml` that places them at the site's root), **Broken links CSV** (`-broken-links.csv`, internal links to 4xx/5xx pages with their source pages), **Redirect chains CSV** (`-redirects.csv`, from the last analysis), **Issues summary (Markdown)** (`-issues.md`, counts by category), **Custom search and extraction CSV** (`-custom.csv`, one row per page with custom values: `url`, then one column per rule) and **Accessibility CSV** (`-accessibility.csv`, one row per page and [accessibility](#accessibility) rule it breaks: `url`, `rule`, `impact`, `wcag`, `problem`, `elements`, `sample`, `engine`, `help`).
 
 - **CSV**: one row per page with `url`, `finalUrl`, `statusCode`, `title`, `isIndexable`, `indexabilityReasons` (joined with `; `), `metaDescription`, `h1`, `wordCount`, `responseTimeMs`, `contentType`, `canonical`, `fetchStatus`, `crawlDepth`, `redirectUrl`, `redirectType`, `outlinksCount`, `inlinksCount`, `uniqueInlinksCount`, `screenshot` (the absolute path of the page's [screenshot](#screenshots), empty when it has none), and the audit columns `h1Second`, `h2`, `titleCount`, `metaDescriptionCount`, `h1Count`, `h2Count`, `linkScore`, `inSitemap` (the number of sitemaps that list the page), `schemaTypes` (the page's structured data types, joined with `, `), `ttfbMs`, `htmlBytes` and `issues` (the page's issue ids joined with `;`). The inlink columns and `linkScore` are empty until the [analysis](#analysis) has run. Cells that start with `=`, `+`, `-` or `@` are escaped so spreadsheets don't run them as formulas.
 - **JSON**: `{ session, stats, pages }`, where `session` is the session's `id`, `startUrl`, `options`, `startedAt` and `endedAt`, `stats` is the same data the sidebar shows, and `pages` has every collected field. Each page carries `screenshotPath` (relative to the database's folder) and `screenshot` (absolute), both null without a screenshot.
@@ -449,6 +451,7 @@ The screen has four sections in a left sidebar: **Crawl**, **Scope**, **Requests
 | Wait for network idle (ms) | 5000 | Applied (Browser). 0–60000; 0 reads the page at `load`. |
 | Screenshots | Off | Applied (Browser). Off, Viewport or Full page. |
 | Window size | Medium desktop 1366×768 | Applied (Browser). ←/→ step through the presets; on Custom, Enter edits `WIDTHxHEIGHT` (200–4000 px each side). |
+| Accessibility checks (axe-core) | off | Applied (Browser). Run axe-core in every rendered page (see [Accessibility](#accessibility)). |
 | User-Agent | `MumblingToad SEO Crawler/1.0` | Applied to every request, robots.txt included. ←/→ cycles presets (MumblingToad, Googlebot Smartphone/Desktop, Bingbot, Chrome Desktop). |
 | robots.txt User-Agent | `MumblingToad` | Applied. The token matched against robots.txt groups; each preset sets its own. |
 | Include patterns (regex) | none | Applied. When any are set, only URLs matching one are crawled. |
@@ -559,6 +562,19 @@ A page that fails to render (an error or a timeout) is retried like a 5xx. If it
 
 Each open browser page uses roughly 100–300 MB of memory and a render takes several times as long as an HTTP fetch. Concurrency is your Concurrency Limit and isn't reduced for you, so lower it (the default 5 is about 0.5–1.5 GB) on a small machine.
 
+## Accessibility
+
+Two levels of checks, both reported as issues in the **Accessibility** category, in the page detail, in comparisons and in the Accessibility CSV:
+
+- **Every crawl** checks what the HTML alone can prove: a page without a language (`html-has-lang`), and links, buttons, form fields and select boxes without a name (`link-name`, `button-name`, `label`, `select-name`). Missing `alt` text is under Images. These checks don't see stylesheets, so an element that only CSS hides can be reported.
+- **With [JavaScript rendering](#javascript-rendering) and *Accessibility checks (axe-core)* on** (Options, Browser section, or `"accessibility": true`), [axe-core](https://github.com/dequelabs/axe-core) checks each rendered page for WCAG 2.0, 2.1 and 2.2 level A and AA and axe's best practices. Its result replaces the HTML checks for that page. Most pages take well under a second more; very large ones take longer. If it fails or takes over 30 seconds, the page keeps its HTML checks and the log says so.
+
+WCAG failures are issues, with high priority for axe's *critical* impact, medium for *serious* and low for the rest. Best practices are low priority opportunities. **`--fail-on` counts the WCAG failures**, the HTML checks included.
+
+Comparing a crawl that used axe-core with one that didn't reports only the rules both could check.
+
+Automated checks find only part of all accessibility problems, so a page without any isn't proven accessible. Content inside iframes, AAA rules, menus or dialogs that need a click, and what axe-core marks for manual review are not reported.
+
 ## How the crawler behaves
 
 - **Scope**: links are followed only on hosts inside the [crawl scope](#crawl-scope) (the start host and its www twin by default, or the whole registered domain) and only when they pass the include/exclude patterns. Hosts outside the scope are never contacted for pages. With [JavaScript rendering](#javascript-rendering) on, the browser's own asset requests (scripts, styles, API calls, images) may go to any host; scope governs only the pages the crawl queues and fetches.
@@ -612,6 +628,7 @@ src/
 ├── constants.ts          Defaults, table column definitions, minimum terminal width
 ├── crawler/
 │   ├── engine.ts         CrawlEngine: wraps CheerioCrawler, stats, pause/resume/abort
+│   ├── axe.ts            Runs axe-core in a rendered page
 │   ├── renderer.ts       Headless Chromium rendering (JavaScript rendering mode)
 │   ├── extractors/       Pull SEO fields, directives, links and images out of each page
 │   ├── tui-logger.ts     Routes Crawlee's logs into the UI console panel
