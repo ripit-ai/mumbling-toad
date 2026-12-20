@@ -359,7 +359,7 @@ Compared with #12: +34 added · −5 removed · 120 changed · issues +40 new / 
 
 ## Site structure
 
-Press `6` for the Structure view: the crawled URLs as folders, largest first, to see which part of a site is big or has the problems. Each row shows its share of the folder above, its URLs, how many are indexable, and its issues and warnings (a page with several counts once for each). Every crawled URL counts, including redirects, errors and URLs blocked by robots.txt.
+Press `6` for the Structure view: the crawled URLs as folders, largest first, to see which part of a site is big or has the problems. Each row shows its share of the folder above, its URLs, how many are indexable, and its issues and warnings (a page with several counts once for each). A narrow table leaves out the share, then the indexable count; `s` hides the sidebar for more room. Every crawled URL counts, including redirects, errors and URLs blocked by robots.txt.
 
 | Key | Action |
 | --- | --- |
@@ -369,7 +369,7 @@ Press `6` for the Structure view: the crawled URLs as folders, largest first, to
 | Space | open or close a folder |
 | Enter | on a folder, show its pages in the Pages view, where filters, sorting and `e` work on them (`x` clears the folder); on a page, its detail |
 
-A URL's folder is everything up to its last `/`, not counting the query string, so `/blog` is a page and `/blog/` a folder; the folder's own page is listed in it as `./`. A folder lists up to 500 entries, and Enter on the last line shows them all in Pages. During a crawl the counts refresh every 10 seconds.
+A URL's folder is everything up to its last `/`, not counting the query string, so `/blog` is a page and `/blog/` a folder; the folder's own page is listed in it as `./`. A folder lists up to 500 entries, and Enter on the last line shows them all in Pages. During a crawl the counts refresh every 10 seconds, less often when a crawl is so large that counting takes a while.
 
 The sidebar's **Crawl Depth** shows how many pages were fetched at each depth, with those past 10 together. It is left out while every page is at depth 0.
 

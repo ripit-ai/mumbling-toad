@@ -18,10 +18,19 @@ export type StructureRow =
 
 export type ReadFolder = (folder: string | null) => { entries: StructureEntry[]; total: number };
 
-/** The folders open at first: the origin, when there is only one. */
+/** An origin with this share of the URLs is the site; the others are where a redirect or two came from. */
+const MAIN_ORIGIN_SHARE = 0.9;
+
+/** The folders open at first: the origin, when there is only one that matters. */
 export function startOpen(origins: readonly StructureEntry[]): Set<string> {
-    return new Set(origins.length === 1 ? [origins[0]!.url] : []);
+    const all = origins.reduce((n, o) => n + o.urls, 0);
+    return new Set(origins.filter((o) => o.urls >= all * MAIN_ORIGIN_SHARE).map((o) => o.url));
 }
+
+const REFRESH_INTERVAL_MS = 10_000;
+
+/** How long to wait before reading again during a crawl, which stands still meanwhile: reading takes at most a twentieth of the time. */
+export const refreshInterval = (readMs: number): number => Math.max(REFRESH_INTERVAL_MS, 20 * readMs);
 
 /** The rows under the open folders. Only folders that show are read. */
 export function structureRows(read: ReadFolder, open: ReadonlySet<string>): StructureRow[] {

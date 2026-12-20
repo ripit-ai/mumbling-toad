@@ -11,8 +11,10 @@ export interface StructureMemory {
   open: ReadonlySet<string> | null;
   selected: { key: string | undefined; index: number };
   scroll: number;
+  /** What `read` gave, by folder, and how long that took altogether. */
+  cache: { read: ReadFolder; folders: Map<string | null, ReturnType<ReadFolder>>; ms: number } | null;
 }
-export const newStructureMemory = (): StructureMemory => ({ open: null, selected: { key: undefined, index: 0 }, scroll: 0 });
+export const newStructureMemory = (): StructureMemory => ({ open: null, selected: { key: undefined, index: 0 }, scroll: 0, cache: null });
 
 interface StructureViewProps {
   /** What a folder holds. A new function means the counts may have changed. */
@@ -44,15 +46,20 @@ export const StructureView: React.FC<StructureViewProps> = ({ read, memory, isFo
   const [selected, setSelected] = useState(memory.selected);
   const [scroll, setScroll] = useState(memory.scroll);
 
-  // Each folder is read once per version of the data.
+  // Each folder is read once per version of the data, also when another view showed in between.
   const cached = useMemo<ReadFolder>(() => {
-    const seen = new Map<string | null, ReturnType<ReadFolder>>();
+    if (memory.cache?.read !== read) memory.cache = { read, folders: new Map(), ms: 0 };
+    const { cache } = memory;
     return (folder) => {
-      let found = seen.get(folder);
-      if (!found) seen.set(folder, (found = read(folder)));
+      let found = cache.folders.get(folder);
+      if (!found) {
+        const started = performance.now();
+        cache.folders.set(folder, (found = read(folder)));
+        cache.ms += performance.now() - started;
+      }
       return found;
     };
-  }, [read]);
+  }, [read, memory]);
   const shownOpen = useMemo(() => open ?? startOpen(cached(null).entries), [open, cached]);
   const rows = useMemo(() => structureRows(cached, shownOpen), [cached, shownOpen]);
   // Settled with the first folders: a second origin found later must not close the first.

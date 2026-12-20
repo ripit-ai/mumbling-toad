@@ -1,4 +1,4 @@
-import type { SQLInputValue } from 'node:sqlite';
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 
 export type StatusClass = '2xx' | '3xx' | '4xx' | '5xx' | 'none';
 
@@ -95,11 +95,26 @@ export function prefixRange(prefix: string): [from: string, to: string] {
     return [prefix, prefix.endsWith('/') ? `${prefix.slice(0, -1)}0` : `${prefix}\u{10ffff}`];
 }
 
+/** A folder with over one in this many of the session's URLs is read in crawl order. */
+const LARGE_FOLDER_SHARE = 10;
+
+/**
+ * Whether a folder holds so much of a session that its URLs are better found by going through the session's pages:
+ * the index on addresses visits pages in address order, all over the database, which takes ten times as long.
+ */
+export function isLargeFolder(db: DatabaseSync, sessionId: number, folder: string): boolean {
+    const { last } = db.prepare('SELECT COALESCE(MAX(id), 0) AS last FROM urls WHERE session_id = ?').get(sessionId) as { last: number };
+    const enough = Math.floor(last / LARGE_FOLDER_SHARE) + 1;
+    const { n } = db.prepare('SELECT COUNT(*) AS n FROM (SELECT 1 FROM urls WHERE session_id = ? AND url >= ? AND url < ? LIMIT ?)')
+        .get(sessionId, ...prefixRange(folder), enough) as { n: number };
+    return n >= enough;
+}
+
 /**
  * The WHERE clause (without the keyword) and its bound parameters for a session's pages under `q`. Every
- * user-supplied value is a bound parameter; only fixed SQL fragments are concatenated.
+ * user-supplied value is a bound parameter; only fixed SQL fragments are concatenated. `largeFolder`: see isLargeFolder.
  */
-export function buildWhere(sessionId: number, q: PageQuery): { sql: string; params: SQLInputValue[] } {
+export function buildWhere(sessionId: number, q: PageQuery, largeFolder = false): { sql: string; params: SQLInputValue[] } {
     const parts = ['p.session_id = ?'];
     const params: SQLInputValue[] = [sessionId];
     if (q.statusClass !== undefined) {
@@ -130,7 +145,8 @@ export function buildWhere(sessionId: number, q: PageQuery): { sql: string; para
         params.push(sessionId, sessionId, q.imageUrl);
     }
     if (q.folder !== undefined) {
-        parts.push('u.url >= ? AND u.url < ?');
+        // The unary + keeps SQLite from using the index on addresses.
+        parts.push(largeFolder ? '+u.url >= ? AND +u.url < ?' : 'u.url >= ? AND u.url < ?');
         params.push(...prefixRange(q.folder));
     }
     return { sql: parts.join(' AND '), params };

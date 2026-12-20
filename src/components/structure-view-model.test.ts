@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StructureEntry } from '../storage/structure.js';
-import { formatStructureCells, shareBar, startOpen, structureFooter, structureRows, visibleColumns } from './structure-view-model.js';
+import { formatStructureCells, refreshInterval, shareBar, startOpen, structureFooter, structureRows, visibleColumns } from './structure-view-model.js';
 
 const entry = (url: string, urls = 1, over: Partial<StructureEntry> = {}): StructureEntry => {
     const name = url.replace(/\/$/, '').split('/').pop()! + (url.endsWith('/') ? '/' : '');
@@ -36,6 +36,17 @@ describe('structureRows', () => {
         expect([...startOpen(tree['']!.entries)]).toEqual([O]);
         expect([...startOpen([entry(O), entry('http://e.com/')])]).toEqual([]);
         expect([...startOpen([])]).toEqual([]);
+        // A start URL that redirects to another host leaves an origin with one URL.
+        expect([...startOpen([entry(O, 50), entry('http://e.com/')])]).toEqual([O]);
+        expect([...startOpen([entry(O, 50), entry('https://shop.e.com/', 40)])]).toEqual([]);
+    });
+});
+
+describe('refreshInterval', () => {
+    it('reads again every 10 seconds, less often when reading takes long', () => {
+        expect(refreshInterval(0)).toBe(10_000);
+        expect(refreshInterval(300)).toBe(10_000);
+        expect(refreshInterval(3_000)).toBe(60_000);
     });
 });
 

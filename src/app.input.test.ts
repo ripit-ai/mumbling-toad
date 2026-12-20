@@ -309,7 +309,7 @@ describe('App Issues view', () => {
             expect(stdout.lastFrame).toContain('No alt text');
             await press('\u001b[A');
             await press('\r');
-            expect(stdout.lastFrame).toContain('filter: Image https://e.com/logo.png');
+            expect(stdout.lastFrame).toContain('filter: Image https://e.com/logo.p');
             expect(stdout.lastFrame).toContain('Crawled Pages · 2 of 3 match');
             await press('x');
             expect(stdout.lastFrame).not.toContain('filter:');
@@ -1019,13 +1019,21 @@ describe('App Structure view', () => {
 
     it('shows a folder\u2019s pages on Enter, and comes back to the same place', async () => {
         await press(DOWN, RIGHT, '\r');
-        expect(screen()).toContain('filter: In https://e.com/blog/');
+        expect(screen()).toContain('filter: In /blog/');
         expect(screen()).toContain('3 of 6 match');
         await press('x', '6');
         expect(screen()).not.toContain('filter:');
         expect(screen()).toContain('▾ blog/');
         await press(UP, '\r');
         expect(screen()).toContain('6 of 6 match');
+    });
+
+    it('reads nothing again when it comes back to the same data', async () => {
+        await press(DOWN, RIGHT);
+        const read = vi.spyOn(store.structure, 'children');
+        await press('1', '6');
+        expect(screen()).toContain('▾ blog/');
+        expect(read).not.toHaveBeenCalled();
     });
 
     it('opens a page\u2019s detail on Enter', async () => {
@@ -1044,6 +1052,6 @@ describe('App Structure view', () => {
         expect(screen()).toMatch(/▾ shop\/ .* 5 /);
         expect(screen().indexOf('shop/')).toBeLessThan(screen().indexOf('blog/'));
         await press('\r');
-        expect(screen()).toContain('filter: In https://e.com/shop/');
+        expect(screen()).toContain('filter: In /shop/');
     });
 });

@@ -47,7 +47,8 @@ describe('view state', () => {
         expect(filterChain({ statusClass: '4xx', indexable: true, search: 'blog', issueId: 'response-4xx' }, () => '4xx client error'))
             .toEqual(['4xx', 'Indexable', '"blog"', '4xx client error']);
         expect(filterChain({ imageUrl: 'https://e.com/a.png' }, (id) => id)).toEqual(['Image https://e.com/a.png']);
-        expect(filterChain({ folder: 'https://e.com/blog/' }, (id) => id)).toEqual(['In https://e.com/blog/']);
+        expect(filterChain({ folder: 'https://e.com/blog/' }, (id) => id)).toEqual(['In /blog/']);
+        expect(filterChain({ folder: 'https://e.com/' }, (id) => id)).toEqual(['In https://e.com/']);
         expect(clearFilters({ folder: 'https://e.com/blog/', sort: 'url' })).toEqual({ sort: 'url' });
         expect(sortLabel({ sort: 'title', dir: 'desc' })).toBe('Title ↓');
         expect(sortLabel({})).toBeNull();

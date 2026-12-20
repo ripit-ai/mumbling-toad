@@ -6,7 +6,7 @@ import { Store } from '../storage/store.js';
 import { tmpDir } from '../storage/test-helpers.js';
 import { makeNewPage, makeSession } from '../test-support/pages.js';
 import { exportChoice } from './index.js';
-import { structureHtml } from './structure-html.js';
+import { structureHtml, structureTree, type StructureNode } from './structure-html.js';
 
 const B = 'https://e.com';
 const link = (toUrl: string, over: Partial<LinkInput> = {}): LinkInput => ({
@@ -87,6 +87,28 @@ describe('structure export', () => {
         add(`${B}/${'d/'.repeat(900)}x`);
         add(`${B}/${'d/'.repeat(900)}y`);
         expect(Math.max(...rows(html()).map((r) => r[0] as number))).toBeLessThan(40);
+    });
+
+    it('opens the main origin when a redirecting start URL leaves another', () => {
+        add('http://e.com/');
+        for (let i = 0; i < 20; i++) add(`${B}/p${i}`);
+        const $ = html();
+        expect($('.tree > details').toArray().map((d) => [$(d).find('.name').first().text(), $(d).attr('open') !== undefined])).toEqual([['https://e.com/', true], ['http://e.com/', false]]);
+    });
+
+    it('agrees with the Structure view at every level, whatever the limit', () => {
+        for (const path of ['', 'a/', 'a/b/c', 'a/b/d?q=/x/y', 'a?z/z', 'a-b/x', 'a//x', 'A/x', 'a/b', '%F0%9F%90%B8/x/y', 'z/1', 'z/2', 'z/3', 'z/4']) add(`${B}/${path}`);
+        add('https://e.com:8443/x');
+        for (const limit of [2, 50]) {
+            const tree = structureTree(store.structure.inOrder(sid), limit);
+            const compare = (folder: string | null, node: StructureNode) => {
+                const { entries, total } = store.structure.children(sid, folder, limit);
+                expect(node.children.map((c) => c.entry)).toEqual(entries);
+                expect(node.total).toBe(total);
+                for (const child of node.children) if (child.entry.isFolder) compare(child.entry.url, child);
+            };
+            compare(null, tree);
+        }
     });
 
     it('handles a session without pages', () => {

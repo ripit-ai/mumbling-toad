@@ -2,7 +2,7 @@ import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
 import type { FetchStatus, MixedContent, NewPage, PageData, RedirectType, SecurityHeaders, HreflangEntry, SocialTags, StoredDirectives, StructuredData, UncrawlableLinks, AccessibilityResult } from '../crawler/types.js';
 import { runPageChecks } from '../analysis/issues/registry.js';
 import { IssueRepo } from './issues.js';
-import { buildOrderBy, buildWhere, hasFilters, isDefaultQuery, type PageQuery } from './page-query.js';
+import { buildOrderBy, buildWhere, hasFilters, isDefaultQuery, isLargeFolder, type PageQuery } from './page-query.js';
 import type { UrlRepo } from './urls.js';
 
 type Row = Record<string, SQLInputValue>;
@@ -265,8 +265,12 @@ export class PageRepo {
         if (!hasFilters(query)) {
             return (this.db.prepare('SELECT COUNT(*) AS n FROM pages WHERE session_id = ?').get(sessionId) as { n: number }).n;
         }
-        const where = buildWhere(sessionId, query);
+        const where = this.where(sessionId, query);
         return (this.db.prepare(`SELECT COUNT(*) AS n ${FROM} WHERE ${where.sql}`).get(...where.params) as { n: number }).n;
+    }
+
+    private where(sessionId: number, query: PageQuery) {
+        return buildWhere(sessionId, query, query.folder !== undefined && isLargeFolder(this.db, sessionId, query.folder));
     }
 
     countFetched(sessionId: number): number {
@@ -292,7 +296,7 @@ export class PageRepo {
                 .map((r) => toPage(r as Row));
         }
         const orderBy = buildOrderBy(query);
-        const where = buildWhere(sessionId, query);
+        const where = this.where(sessionId, query);
         return this.db
             .prepare(`${SELECT} WHERE ${where.sql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`)
             .all(...where.params, limit, offset)
@@ -318,7 +322,7 @@ export class PageRepo {
     *iterate(sessionId: number, batchSize = 5000, query: PageQuery = {}): Generator<PageData> {
         if (!isDefaultQuery(query)) {
             const orderBy = buildOrderBy(query);
-            const where = buildWhere(sessionId, query);
+            const where = this.where(sessionId, query);
             const seqs = (
                 this.db.prepare(`SELECT p.seq ${FROM} WHERE ${where.sql} ORDER BY ${orderBy}`).all(...where.params) as {
                     seq: number;

@@ -25,13 +25,13 @@ Not goals: drawing graphs in the terminal, a force-directed graph in the web pag
 
 **Folders.** A URL belongs to the folder up to its last `/` before any `?`. `https://e.com/blog/post?x=a/b` is `post?x=a/b` in `blog/`. The top level is origins, such as `https://e.com/`. `/blog` (a page) and `/blog/` (a folder) are different things and both show. A folder's own page (`/blog/` itself) shows in it as `./`. Every row of the crawl counts: redirects, errors and URLs blocked by robots.txt too.
 
-**View.** `6` opens **Structure**. Columns: name (indented, `▸` closed, `▾` open), a bar with the share of the parent folder, URLs, Indexable, Issues, Warnings. Issues and Warnings count the hits of those types, so one page can count several times. Folders come first, largest first; then pages by address. The origins start open when there is just one.
+**View.** `6` opens **Structure**. Columns: name (indented, `▸` closed, `▾` open), a bar with the share of the parent folder, URLs, Indexable, Issues, Warnings. Issues and Warnings count the hits of those types, so one page can count several times. Folders come first, largest first; then pages by address. The origins start open when there is just one, or one has 90% of the URLs.
 
 - `↑ ↓ PgUp PgDn Home End`: move. `→`: open; on an open folder, go in. `←`: close, or go to the parent.
 - `Enter` on a folder: the Pages view filtered to that folder (like drilling into an issue). On a page: its detail. `Space` opens and closes.
 - A folder shows at most 500 entries, then `… 1,234 more`; Enter on that shows the folder in Pages.
 - The footer shows the full URL and the key hints.
-- While crawling, counts refresh every 10 seconds at most, like Compare; open folders and the selection stay.
+- While crawling, counts refresh every 10 seconds at most, less often when reading takes long; open folders and the selection stay.
 
 **Folder filter.** `PageQuery.folder` is a URL prefix. The filter chain shows it, `x` clears it, `e` exports it.
 

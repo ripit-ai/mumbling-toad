@@ -104,7 +104,11 @@ export function filterChain(q: PageQuery, issueTitle: (id: string) => string): s
     if (q.search !== undefined && q.search.trim() !== '') chain.push(`"${q.search}"`);
     if (q.issueId !== undefined) chain.push(issueTitle(q.issueId));
     if (q.imageUrl !== undefined) chain.push(`Image ${q.imageUrl}`);
-    if (q.folder !== undefined) chain.push(`In ${q.folder}`);
+    if (q.folder !== undefined) {
+        // A folder goes by its path, which is what there is room for; an origin by itself.
+        const path = q.folder.replace(/^[^/]*:\/\/[^/]*/, '');
+        chain.push(`In ${path === '/' ? q.folder : path}`);
+    }
     return chain;
 }
 

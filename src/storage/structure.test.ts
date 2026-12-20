@@ -43,6 +43,19 @@ describe('StructureRepo', () => {
         expect(names('https://e.com/%/')).toEqual(['x 1']);
     });
 
+    it('reads a folder the same way whether it holds most of the crawl or little of it', () => {
+        const other = makeSession(store, 'https://e.com/');
+        store.pages.upsert(other, makeNewPage('https://e.com/big/other'));
+        put(...Array.from({ length: 300 }, (_, i) => `https://e.com/big/${i % 3}/p${i}`), 'https://e.com/small/a', 'https://e.com/small/b', 'https://e.com/big?x', 'https://e.com/big0/x');
+        expect(names('https://e.com/big/')).toEqual(['0/ 100', '1/ 100', '2/ 100']);
+        expect(names('https://e.com/small/')).toEqual(['a 1', 'b 1']);
+        const inFolder = (folder: string, offset: number) => store.pages.window(id, offset, 2, { folder }).map((p) => p.url.slice('https://e.com'.length));
+        expect(inFolder('https://e.com/big/', 298)).toEqual(['/big/1/p298', '/big/2/p299']);
+        expect(inFolder('https://e.com/small/', 0)).toEqual(['/small/a', '/small/b']);
+        expect([store.pages.count(id, { folder: 'https://e.com/big/' }), store.pages.count(id, { folder: 'https://e.com/small/' })]).toEqual([300, 2]);
+        expect([...store.pages.iterate(id, 50, { folder: 'https://e.com/big/' })]).toHaveLength(300);
+    });
+
     it('counts indexable pages, issues and warnings', () => {
         const put2 = (url: string, over: Partial<NewPage>) => store.pages.upsert(id, makeNewPage(url, over));
         put2('https://e.com/blog/a', { title: '', titleCount: 0, ttfbMs: 5000 });

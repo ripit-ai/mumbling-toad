@@ -1,5 +1,6 @@
 /** The site structure as one web page to hand over: totals, depths and the folder tree. No scripts, no requests. */
-import type { StructureEntry } from '../storage/structure.js';
+import { startOpen } from '../components/structure-view-model.js';
+import type { StructureEntry, StructureUrl } from '../storage/structure.js';
 import { rebuildStats } from '../storage/stats.js';
 import type { Store } from '../storage/store.js';
 import { escapeXml } from './reports.js';
@@ -11,35 +12,81 @@ export interface StructureHtmlLimits {
   rows?: number;
 }
 
-/** Folders nested deeper than this are not opened: such paths come from broken relative links. */
+/** What folders nested deeper than this hold is counted but not listed: such paths come from broken relative links. */
 const MAX_NESTING = 30;
-/** More than any crawl has origins. */
-const ALL = 1_000_000_000;
 
-interface Folder {
-  entries: StructureEntry[];
-  /** Entries it holds that are not listed; null when it was not opened. */
-  more: number | null;
+export interface StructureNode {
+  entry: StructureEntry;
+  /** What it holds, as the Structure view orders it, up to the limit. */
+  children: StructureNode[];
+  /** How many entries it holds, listed or not. */
+  total: number;
 }
 
-/** Read the tree level by level, so that a limit cuts the deepest folders first. */
-function readTree(store: Store, sessionId: number, origins: StructureEntry[], perFolder: number, maxRows: number): Map<string, Folder> {
-  const folders = new Map<string, Folder>();
-  let rows = origins.length;
-  let level = origins;
-  for (let depth = 0; depth < MAX_NESTING && level.length > 0; depth++) {
-    const next: StructureEntry[] = [];
-    for (const folder of level) {
-      if (!folder.isFolder) continue;
-      if (rows >= maxRows) return folders;
-      const { entries, total } = store.structure.children(sessionId, folder.url, perFolder);
-      folders.set(folder.url, { entries, more: total - entries.length });
-      rows += entries.length;
-      next.push(...entries);
+const byPlace = (a: StructureNode, b: StructureNode) =>
+  Number(b.entry.isFolder) - Number(a.entry.isFolder) || b.entry.urls - a.entry.urls || (a.entry.name < b.entry.name ? -1 : 1);
+
+/**
+ * The folders of `urls`, which come by address, so that each folder is complete when the first URL outside it comes.
+ * One pass; only `perFolder` entries of a folder are kept.
+ */
+export function structureTree(urls: Iterable<StructureUrl>, perFolder: number): StructureNode {
+  const node = (url: string, name: string, isFolder: boolean): StructureNode => ({
+    entry: { url, name, isFolder, urls: 0, indexable: 0, issues: 0, warnings: 0 }, children: [], total: 0,
+  });
+  /** The folders the current URL is in, the root (every origin) first. */
+  const open = [node('', '', true)];
+  const trim = (folder: StructureNode) => {
+    folder.children.sort(byPlace);
+    folder.children.length = Math.min(folder.children.length, perFolder);
+  };
+  const addTo = (folder: StructureNode, child: StructureNode) => {
+    for (const key of ['urls', 'indexable', 'issues', 'warnings'] as const) folder.entry[key] += child.entry[key];
+    folder.total++;
+    if (open.length > MAX_NESTING) return;
+    folder.children.push(child);
+    if (folder.children.length >= 2 * perFolder + 100) trim(folder);
+  };
+  const close = () => {
+    const done = open.pop()!;
+    trim(done);
+    if (open.length > 0) addTo(open[open.length - 1]!, done);
+  };
+
+  for (const { url, ...counts } of urls) {
+    while (!url.startsWith(open[open.length - 1]!.entry.url)) close();
+    const query = url.indexOf('?');
+    const path = query < 0 ? url : url.slice(0, query);
+    let at = open[open.length - 1]!.entry.url.length;
+    for (;;) {
+      // An origin ends at the slash after its host.
+      const slash = path.indexOf('/', at === 0 ? path.indexOf('://') + 3 : at);
+      if (slash < 0) break;
+      open.push(node(url.slice(0, slash + 1), url.slice(at, slash + 1), true));
+      at = slash + 1;
     }
-    level = next;
+    const page = node(url, url.slice(at) || './', false);
+    Object.assign(page.entry, { urls: 1, ...counts });
+    addTo(open[open.length - 1]!, page);
   }
-  return folders;
+  while (open.length > 1) close();
+  trim(open[0]!);
+  return open[0]!;
+}
+
+/** The folders whose contents are listed: level by level, so that the limit on rows leaves out the deepest. */
+function listedFolders(root: StructureNode, maxRows: number): Set<StructureNode> {
+  const listed = new Set<StructureNode>();
+  let rows = root.children.length;
+  for (let level = root.children; level.length > 0; level = level.flatMap((n) => (listed.has(n) ? n.children : []))) {
+    for (const folder of level) {
+      if (!folder.entry.isFolder || folder.children.length === 0) continue;
+      if (rows >= maxRows) return listed;
+      listed.add(folder);
+      rows += folder.children.length;
+    }
+  }
+  return listed;
 }
 
 const count = (n: number) => n.toLocaleString('en-US');
@@ -57,18 +104,16 @@ function rowCells(entry: StructureEntry, name: string, siblings: number, isFolde
     `<span class="n">${count(entry.issues)}</span><span class="n">${count(entry.warnings)}</span>`;
 }
 
-function entryHtml(entry: StructureEntry, parentUrls: number, folders: Map<string, Folder>, depth: number, open: boolean): string {
+function entryHtml(node: StructureNode, parentUrls: number, listed: ReadonlySet<StructureNode>, depth: number, open: boolean): string {
+  const { entry, children, total } = node;
   const style = `style="--d:${depth}"`;
-  const folder = entry.isFolder ? folders.get(entry.url) : undefined;
+  const row = (shown: StructureEntry, name: string) => `<div class="row" ${style}>${rowCells(shown, name, parentUrls, shown.isFolder)}</div>\n`;
   // A folder that holds one page is shown as that page: `/product/123/` is an address, not a part of the site.
-  const only = folder?.more === 0 && folder.entries.length === 1 ? folder.entries[0]! : undefined;
-  if (only && !only.isFolder && depth > 0) {
-    const name = entry.name + (only.name === './' ? '' : only.name);
-    return `<div class="row" ${style}>${rowCells(only, name, parentUrls, false)}</div>\n`;
-  }
-  if (!entry.isFolder || (!folder && entry.urls === 1)) return `<div class="row" ${style}>${rowCells(entry, entry.name, parentUrls, entry.isFolder)}</div>\n`;
-  const inside = folder
-    ? folder.entries.map((e) => entryHtml(e, entry.urls, folders, depth + 1, false)).join('') + moreHtml(folder.more ?? 0, depth + 1)
+  const only = listed.has(node) && total === 1 && depth > 0 ? children[0]!.entry : undefined;
+  if (only && !only.isFolder) return row(only, entry.name + (only.name === './' ? '' : only.name));
+  if (!entry.isFolder || (!listed.has(node) && entry.urls === 1)) return row(entry, entry.name);
+  const inside = listed.has(node)
+    ? children.map((c) => entryHtml(c, entry.urls, listed, depth + 1, false)).join('') + moreHtml(total - children.length, depth + 1)
     : `<p class="more" style="--d:${depth + 1}">Contents not listed</p>\n`;
   return `<details${open ? ' open' : ''}><summary class="row" ${style}>${rowCells(entry, entry.name, parentUrls, true)}</summary>\n${inside}</details>\n`;
 }
@@ -100,11 +145,10 @@ a{color:inherit;text-decoration-color:var(--muted);text-underline-offset:.15em}
 
 export function structureHtml(store: Store, sessionId: number, { perFolder = 200, rows = 20_000 }: StructureHtmlLimits = {}): string {
   const session = store.sessions.get(sessionId)!;
-  const all = store.structure.children(sessionId, null, ALL).entries;
-  const sum = (of: (e: StructureEntry) => number) => all.reduce((n, e) => n + of(e), 0);
-  const urls = sum((e) => e.urls);
-  const origins = all.slice(0, perFolder);
-  const folders = readTree(store, sessionId, origins, perFolder, rows);
+  const root = structureTree(store.structure.inOrder(sessionId), perFolder);
+  const listed = listedFolders(root, rows);
+  const opened = startOpen(root.children.map((c) => c.entry));
+  const { urls, indexable, issues, warnings } = root.entry;
   const depths = Object.entries(rebuildStats(store, sessionId, 0).depths ?? {}).sort(([a], [b]) => parseInt(a, 10) - parseInt(b, 10));
   const deepest = Math.max(0, ...depths.map(([, n]) => n));
   const title = `Site structure of ${escapeXml(session.startUrl)}`;
@@ -121,7 +165,7 @@ export function structureHtml(store: Store, sessionId: number, { perFolder = 200
 <body>
 <h1>${title}</h1>
 <p class="sub">Crawled ${new Date(session.startedAt ?? session.updatedAt).toISOString().slice(0, 10)} with MumblingToad</p>
-<dl class="totals">${total('URLs', urls)}${total('Indexable', sum((e) => e.indexable))}${total('Issues', sum((e) => e.issues))}${total('Warnings', sum((e) => e.warnings))}</dl>
+<dl class="totals">${total('URLs', urls)}${total('Indexable', indexable)}${total('Issues', issues)}${total('Warnings', warnings)}</dl>
 <h2>Pages by crawl depth</h2>
 <p class="note">Depth is the number of links followed from the start page.</p>
 <table class="depths"><thead><tr><th scope="col">Depth</th><th scope="col"></th><th scope="col" class="n">Pages</th></tr></thead><tbody>
@@ -131,7 +175,7 @@ ${depths.map(([depth, n]) => `<tr title="Depth ${depth}: ${count(n)}"><th scope=
 <p class="note">Click a folder to open it. A page with several issues counts once for each.</p>
 <div class="scroll"><div class="tree">
 <div class="head row"><span>Address</span><span>Share of folder</span><span class="n">URLs</span><span class="n">Indexable</span><span class="n">Issues</span><span class="n">Warnings</span></div>
-${origins.map((e) => entryHtml(e, urls, folders, 0, origins.length === 1)).join('')}${moreHtml(all.length - origins.length, 0)}${all.length === 0 ? '<p class="more">No pages</p>\n' : ''}</div></div>
+${root.children.map((c) => entryHtml(c, urls, listed, 0, opened.has(c.entry.url))).join('')}${moreHtml(root.total - root.children.length, 0)}${root.total === 0 ? '<p class="more">No pages</p>\n' : ''}</div></div>
 </body>
 </html>
 `;
