@@ -66,6 +66,7 @@ import { normalizeUrl } from './utils.js';
 import {
   exportChoice,
   exportCompare,
+  exportStructure,
   exportCustom,
   exportImages,
   exportIssues,
@@ -615,6 +616,7 @@ export const App: React.FC<AppProps> = ({ store, launch, list, settings = BUILT_
       if (view === 'issues') return { path: exportIssues(store, id, domain), message: (name) => `Exported to ${name}` };
       if (view === 'images') return { path: exportImages(store, id, domain), message: (name) => `Exported to ${name}` };
       if (view === 'custom') return { path: exportCustom(store, id, domain), message: (name) => `Exported to ${name}` };
+      if (view === 'structure') return { path: exportStructure(store, id, domain), message: (name) => `Exported to ${name}` };
       if (view === 'compare' && baselineId !== null) {
         return { path: exportCompare(store, id, baselineId, domain), message: (name) => `Exported to ${name}` };
       }

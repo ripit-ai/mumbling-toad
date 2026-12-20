@@ -446,6 +446,22 @@ describe('App exports', () => {
             app.unmount();
         }
     });
+
+    it('e in the Structure view writes the structure page', async () => {
+        const id = makeSession(store);
+        seed(id);
+        const { stdout, app, press } = renderApp(id);
+        try {
+            await tick();
+            await press('6');
+            await press('e');
+            const [name] = readdirSync(dir);
+            expect(name).toMatch(/-structure\.html$/);
+            expect(stdout.lastFrame).toContain(`Exported to ${name}`);
+        } finally {
+            app.unmount();
+        }
+    });
 });
 
 describe('App terminal resize', () => {

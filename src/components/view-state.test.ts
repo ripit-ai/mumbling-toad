@@ -84,6 +84,8 @@ describe('view state', () => {
             'Issues summary (Markdown)',
             'Custom search and extraction CSV',
             'Accessibility CSV',
+            'Site structure (HTML)',
+            'Link graph (GraphML)',
         ]);
     });
 
