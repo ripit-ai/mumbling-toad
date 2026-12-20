@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { UsageError } from '../sessions/launch.js';
-import { parseConfig } from './config.js';
+import { parseConfig } from './parse.js';
 
 describe('parseConfig', () => {
     it('accepts any valid subset of the crawl options', () => {
         expect(parseConfig(JSON.stringify({
             maxPages: 500, maxDepth: 0, respectRobotsTxt: false, include: ['/blog/'], crawlScope: 'domain', screenshots: 'viewport',
             viewport: { preset: 'custom', width: 800, height: 600 }, userAgent: 'Bot/1.0',
-        }))).toEqual({
+        }), 'client.json')).toEqual({
             maxPages: 500, maxDepth: 0, respectRobotsTxt: false, include: ['/blog/'], crawlScope: 'domain', screenshots: 'viewport',
             viewport: { preset: 'custom', width: 800, height: 600 }, userAgent: 'Bot/1.0',
         });
-        expect(parseConfig('{}')).toEqual({});
-        expect(parseConfig('{"customSearch": ["GTM: contains gtm.js"], "customExtraction": ["Price: text .price"]}'))
+        expect(parseConfig('{}', 'client.json')).toEqual({});
+        expect(parseConfig('{"customSearch": ["GTM: contains gtm.js"], "customExtraction": ["Price: text .price"]}', 'client.json'))
             .toEqual({ customSearch: ['GTM: contains gtm.js'], customExtraction: ['Price: text .price'] });
     });
 
@@ -35,7 +35,21 @@ describe('parseConfig', () => {
         ['{"customExtraction": ["P: text .p", "Q: grab x"]}', /"customExtraction" entry 2: Use text, html, attr, count or regex/],
         ['{"customSearch": ["P: contains x"], "customExtraction": ["P: text .p"]}', /Two custom rules are named "P"/],
     ])('refuses %s', (json, message) => {
-        expect(() => parseConfig(json)).toThrow(UsageError);
-        expect(() => parseConfig(json)).toThrow(message);
+        expect(() => parseConfig(json, 'client.json')).toThrow(UsageError);
+        expect(() => parseConfig(json, 'client.json')).toThrow(message);
+    });
+
+    it('starts messages with the source', () => {
+        expect(() => parseConfig('{"maxPages": 0}', 'client.json')).toThrow('client.json: "maxPages" must be at least 1');
+    });
+
+    it('accepts a file that starts with a byte order mark', () => {
+        expect(parseConfig('\ufeff{"maxPages": 5}', 'client.json')).toEqual({ maxPages: 5 });
+    });
+
+    it('limits the window to 4000 px a side, as Options does', () => {
+        const viewport = (width: number) => JSON.stringify({ viewport: { preset: 'custom', width, height: 600 } });
+        expect(parseConfig(viewport(4000), 'client.json').viewport?.width).toBe(4000);
+        expect(() => parseConfig(viewport(4001), 'client.json')).toThrow(/"viewport"/);
     });
 });

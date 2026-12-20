@@ -10,7 +10,6 @@ export interface HeadlessFlags {
     export?: string;
     outputDir?: string;
     failOn?: string;
-    config?: string;
     maxPages?: string;
     compareWith?: string;
     failOnNew?: string;
@@ -33,7 +32,7 @@ export interface HeadlessSettings {
 const PRIORITIES = ['high', 'medium', 'low'];
 
 const HEADLESS_ONLY = [
-    ['export', '--export'], ['outputDir', '--output-dir'], ['failOn', '--fail-on'], ['config', '--config'], ['maxPages', '--max-pages'],
+    ['export', '--export'], ['outputDir', '--output-dir'], ['failOn', '--fail-on'], ['maxPages', '--max-pages'],
     ['compareWith', '--compare-with'], ['failOnNew', '--fail-on-new'],
 ] as const;
 

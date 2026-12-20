@@ -1,15 +1,32 @@
+import { basename } from 'node:path';
 import React, { useEffect, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { CrawlOptions } from '../crawler/types.js';
 import { cyclePreset } from '../crawler/user-agents.js';
 import { parseViewportSize, stepViewport, viewportLabel } from '../crawler/viewports.js';
-import { PatternListEditor } from './pattern-list-editor.js';
+import { PatternListEditor, typedText } from './pattern-list-editor.js';
+import { sanitizeForTerminal } from '../utils.js';
 import { useTerminalSize } from '../hooks/use-terminal-size.js';
 import { MAX_RULES, parseExtractionRule, parseSearchRule } from '../crawler/custom-rules.js';
 import {
   BROWSER_MEMORY_NOTE, OPTIONS_SECTIONS, crawlScopeLabel, displayOptionValue, fieldLocked, nextSection, parseRenderWait,
   renderJsLabel, screenshotLabel, stepScreenshots, toggleCrawlScope, userAgentLabel, type OptionsMode, type OptionsSection,
 } from './options-mode.js';
+
+export interface OptionsSaving {
+  /** Where the settings came from, e.g. `your defaults (edited)`. */
+  label: (current: CrawlOptions) => string;
+  /** Both saves throw an Error whose message is shown. */
+  saveDefaults: (options: CrawlOptions) => void;
+  /** 'exists': nothing written; ask, then call again with replace true. */
+  saveFile: (path: string, options: CrawlOptions, replace: boolean) => 'saved' | 'exists';
+}
+
+/** What the footer shows in place of the keys. A message stays until the next key. */
+type Footer =
+  | { kind: 'path'; path: string }
+  | { kind: 'replace'; path: string }
+  | { kind: 'message'; text: string; error: boolean };
 
 interface OptionsProps {
   options: CrawlOptions;
@@ -19,6 +36,8 @@ interface OptionsProps {
   mode?: OptionsMode;
   /** A line shown under the title, e.g. why the screen is open. */
   note?: string;
+  /** Shows where the settings came from, and adds the save keys. */
+  saving?: OptionsSaving;
 }
 
 type FieldType = 'number' | 'boolean' | 'text' | 'list' | 'scope' | 'screenshots' | 'viewport';
@@ -85,7 +104,7 @@ const SIZE_ERROR = 'Size must be WIDTHxHEIGHT, 200–4000 px each';
 /** Below this many terminal rows the fields are listed without blank lines between them. */
 const COMPACT_BELOW_ROWS = 26;
 
-export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mode = 'edit', note }) => {
+export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mode = 'edit', note, saving }) => {
   const [currentOptions, setCurrentOptions] = useState<CrawlOptions>({ ...options });
   // A short terminal drops the blank lines between fields, so a five-field section still fits in 20 rows.
   const compact = (useTerminalSize().rows || 24) < COMPACT_BELOW_ROWS;
@@ -95,6 +114,8 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
   const [editBuffer, setEditBuffer] = useState('');
   const [listField, setListField] = useState<ListField | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const [footer, setFooter] = useState<Footer | null>(null);
 
   const sectionKeys = OPTIONS_SECTIONS.find((s) => s.id === section)!.fields;
   const locked = (key: keyof CrawlOptions) => fieldLocked(key, mode, currentOptions);
@@ -154,8 +175,38 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
     }
   };
 
+  /** Run a save and show its result, or why it failed. */
+  const trySave = (save: () => Footer) => {
+    try {
+      setFooter(save());
+    } catch (err) {
+      setFooter({ kind: 'message', text: err instanceof Error ? err.message : String(err), error: true });
+    }
+  };
+
+  const saveToFile = (to: OptionsSaving, path: string, replace: boolean) => trySave(() =>
+    to.saveFile(path, currentOptions, replace) === 'exists'
+      ? { kind: 'replace', path }
+      : { kind: 'message', text: `Saved to ${path}`, error: false });
+
   useInput((input, key) => {
     if (!isActive || listField) return;
+
+    if (saving && footer?.kind === 'path') {
+      const path = footer.path.trim();
+      if (key.escape || (key.return && path === '')) setFooter(null);
+      else if (key.return) saveToFile(saving, path, false);
+      else if (key.backspace || key.delete) setFooter({ kind: 'path', path: footer.path.slice(0, -1) });
+      else setFooter({ kind: 'path', path: footer.path + typedText(input, key) });
+      return;
+    }
+    if (saving && footer?.kind === 'replace') {
+      if (input.toLowerCase() === 'y') saveToFile(saving, footer.path, true);
+      else setFooter(null);
+      return;
+    }
+    if (footer) setFooter(null);
+
     const fieldKey = sectionKeys[selectedIndex];
 
     if (isEditing) {
@@ -181,6 +232,13 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
 
     if (key.escape) {
       onClose(currentOptions);
+    } else if (saving && input === 's' && !key.ctrl && !key.meta) {
+      setFooter({ kind: 'path', path: '' });
+    } else if (saving && mode === 'edit' && input === 'd' && !key.ctrl && !key.meta) {
+      trySave(() => {
+        saving.saveDefaults(currentOptions);
+        return { kind: 'message', text: 'Saved as your defaults', error: false };
+      });
     } else if (key.tab) {
       setSection((prev) => nextSection(prev, key.shift ? -1 : 1));
       setSelectedIndex(0);
@@ -254,7 +312,10 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
       paddingY={1}
     >
       <Box marginBottom={1} justifyContent="center">
-        <Text bold color="green">Crawl Options</Text>
+        <Text wrap="truncate-end">
+          <Text bold color="green">Crawl Options</Text>
+          {saving && <Text color="gray"> · Settings: {sanitizeForTerminal(saving.label(currentOptions))}</Text>}
+        </Text>
       </Box>
       {mode === 'read-only' && (
         <Box marginBottom={1} justifyContent="center">
@@ -330,9 +391,22 @@ export const Options: React.FC<OptionsProps> = ({ options, onClose, isActive, mo
       </Box>
 
       <Box marginTop={2} borderStyle="single" borderColor="gray" paddingX={1}>
-        <Text color="gray">
-          Tab/Shift+Tab: section • ↑↓: field • Enter: edit/toggle • ←/→: change value • Esc: {mode === 'read-only' ? 'Close' : 'Close & Save'}
-        </Text>
+        {footer === null ? (
+          <Text color="gray">
+            Tab/Shift+Tab: section • ↑↓: field • Enter: edit/toggle • ←/→: change value
+            {saving && ' • s: save to file'}{saving && mode === 'edit' && ' • d: save as my defaults'}
+            {' • '}Esc: {mode === 'read-only' ? 'Close' : mode === 'edit' ? 'Close & keep' : 'Close & Save'}
+          </Text>
+        ) : footer.kind === 'path' ? (
+          <>
+            <Box flexShrink={0}><Text>Save to file: </Text></Box>
+            <Text color="cyan" wrap="truncate-start">{sanitizeForTerminal(footer.path)}_</Text>
+          </>
+        ) : footer.kind === 'replace' ? (
+          <Text color="yellow" wrap="truncate-middle">Replace {sanitizeForTerminal(basename(footer.path))}? y/N</Text>
+        ) : (
+          <Text color={footer.error ? 'red' : 'green'} wrap="truncate-middle">{sanitizeForTerminal(footer.text)}</Text>
+        )}
       </Box>
     </Box>
   );

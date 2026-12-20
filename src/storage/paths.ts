@@ -13,7 +13,7 @@ export interface DefaultDbPathOptions {
 }
 
 const DB_FILE = 'crawls.db';
-const APP_DIR = 'mumbling-toad';
+export const APP_DIR = 'mumbling-toad';
 
 export function defaultDbPath(opts: DefaultDbPathOptions = {}): string {
   const env = opts.env ?? process.env;

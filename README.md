@@ -86,12 +86,13 @@ The URL is normalized before crawling. `https://` is added if you leave out the 
 | `--debug`, `-d [level]` | Write a debug log to `./mumbling-toad-debug.log`. Levels: `debug`, `info`, `warning` (the default when no level is given), `error`. |
 | `--db <path>` | Crawl database to use. See [Sessions and databases](#sessions-and-databases). |
 | `--list <source>` | Crawl only the URLs of a list, following no links: a file, `-` (stdin, with headless mode) or the URL of an XML sitemap. See [List mode](#list-mode). |
+| `--config <file.json>` | Crawl settings from a file, in place of your saved defaults. See [Settings files](#settings-files). |
 | `--sessions` | Print the sessions in the database and exit. |
 | `--resume <id>` | Continue a session. |
 | `--restart <id>` | Clear a session's data and crawl it again. |
 | `--open <id>` | Browse a session read-only (and export it). |
 | `--delete-session <id>` | Delete a session (asks y/N unless `--yes`). |
-| `--headless` | Crawl without the interface. See [Headless mode](#headless-mode) for `--config`, `--max-pages`, `--export`, `--output-dir`, `--fail-on`, `--compare-with` and `--fail-on-new`. |
+| `--headless` | Crawl without the interface. See [Headless mode](#headless-mode) for `--max-pages`, `--export`, `--output-dir`, `--fail-on`, `--compare-with` and `--fail-on-new`. |
 | `--help` | Show help. |
 
 ### Sessions and databases
@@ -199,7 +200,9 @@ Sessions in use by another process show `(in use by <pid>)` and can't be resumed
 | ↑ / ↓ | Options: move between the section's fields |
 | Enter | Options: toggle an on/off option, start editing a value, or save the edit |
 | ← / → | Options: change the value. Cycles the User-Agent presets, Crawl scope, Screenshots and Window size; toggles on/off options |
-| Esc | Cancel an edit, or close the options screen (changes made so far are kept) |
+| `s` | Options: save all the settings to a file (asks for its path, and before replacing a file) |
+| `d` | Options, before a crawl: save the settings as your defaults |
+| Esc | Cancel an edit, or close the options screen (changes made so far are kept for the next crawl, but not written to a file) |
 
 ### Mouse
 
@@ -297,7 +300,7 @@ mumbling-toad https://example.com --headless --compare-with previous --fail-on-n
 
 - **What it runs**: a new crawl (a URL or `--list`), `--resume <id>`, `--restart <id>`, or, with `--open <id>`, only the exports and summary of a stored session.
 - **Output**: a progress line on stderr every 5 seconds (`pages 812 · queued 4,120 · errors 3 · 14/s`), plus the crawl's warnings and errors. At the end, a summary on stdout: the session and its page count, pages by status class, and issues of type *issue* by priority (counted per page), then one `Exported <path>` line per file.
-- **`--config <file.json>`**: crawl options as a JSON object with any of the Options screen's settings, by their names in the code (`maxPages`, `maxDepth`, `maxConcurrency`, `requestDelayMs`, `autoThrottle`, `respectRobotsTxt`, `respectMetaRobots`, `readSitemaps`, `crawlSitemapUrls`, `renderJs`, `blockAssets`, `renderWaitMs`, `screenshots`, `viewport`, `userAgent`, `robotsUserAgent`, `include`, `exclude`, `crawlScope`, `customSearch`, `customExtraction`). Unknown keys and bad values are refused before anything is written. On `--resume` and `--restart` only `maxPages`, `maxConcurrency` and `requestDelayMs` apply, as in the interface.
+- **`--config <file.json>`**: crawl options as a JSON object with any of the Options screen's settings, by their names in the code (`maxPages`, `maxDepth`, `maxConcurrency`, `requestDelayMs`, `autoThrottle`, `respectRobotsTxt`, `respectMetaRobots`, `readSitemaps`, `crawlSitemapUrls`, `renderJs`, `blockAssets`, `renderWaitMs`, `screenshots`, `viewport`, `userAgent`, `robotsUserAgent`, `include`, `exclude`, `crawlScope`, `customSearch`, `customExtraction`). The sides of `viewport` must be 200–4000 px. Unknown keys and bad values are refused before anything is written. Options can save such a file (see [Settings files](#settings-files)). On `--resume` and `--restart` only `maxPages`, `maxConcurrency` and `requestDelayMs` apply, as in the interface.
 - **`--max-pages <n>`**: Max Pages for this run, over the config file.
 - **`--export <list>`**: comma-separated, from `pages` (CSV and JSON), `issues`, `images`, `sitemaps`, `xml-sitemap`, `broken-links`, `redirects`, `issues-summary`, `custom`, `compare` (needs `--compare-with`). Written after the analysis, to `--output-dir` (default: the current directory, which must exist). The files are the ones the `E` menu writes.
 - **`--fail-on high|medium|low`**: exit 2 when a page has an issue of type *issue* at that priority or above.
@@ -452,6 +455,27 @@ The screen has four sections in a left sidebar: **Crawl**, **Scope**, **Requests
 
 Patterns are case-insensitive regular expressions matched against the full URL; they never apply to the start URL (include patterns don't apply to its redirect chain either). An invalid pattern is rejected with its error when you enter it, as is one longer than 500 characters or a 51st pattern in a list. Patterns are not run on URLs longer than 2,048 characters: such a URL fails any include pattern and counts as excluded when any exclude pattern is set. On resume, scope options (crawl scope, depth, robots.txt, both User-Agents, patterns) stay as they were.
 
+### Settings files
+
+Options shows where its settings came from, such as `Settings: your defaults`, with `(edited)` once you change one. A new crawl starts from:
+
+| Run | Settings |
+| --- | --- |
+| Interface | built-in defaults + your defaults |
+| Interface with `--config` | built-in defaults + the file |
+| Headless | built-in defaults |
+| Headless with `--config` | built-in defaults + the file |
+
+A config file replaces your defaults instead of adding to them, so the same file gives the same settings on any machine. After you view or resume a session, the next crawl from the URL prompt starts from that session's settings.
+
+- **Your defaults:** press `d` in Options before a crawl. Only the settings that differ from the built-in defaults are saved. Delete the file to go back to the built-in defaults. It is kept at:
+  - Linux: `$XDG_CONFIG_HOME/mumbling-toad/config.json`, or `~/.config/mumbling-toad/config.json`
+  - macOS: `~/Library/Application Support/mumbling-toad/config.json`
+  - Windows: `%APPDATA%\mumbling-toad\config.json`
+- **A config file:** press `s` in Options, also while viewing a session, and give a path (relative to the current folder; `~/` works). Every setting is saved. Load it with `--config <file.json>`, in the interface or [headless](#headless-mode). Only headless mode accepts `--config` with `--resume`, `--restart` or `--open`, because a stored session keeps its own settings.
+
+Both are JSON files that you can also edit by hand; [Headless mode](#headless-mode) lists the names. Bad values are refused when saving. A file with an unknown key or a bad value stops the app with a message before anything is crawled.
+
 ## Crawl scope
 
 The crawl scope decides which hosts the crawler may send a request to. Nothing outside it is ever requested: not pages, redirect hops, meta refresh targets or robots.txt. With [JavaScript rendering](#javascript-rendering) on, the browser's own asset requests (scripts, styles, API calls, images) may go to any host; scope governs only the pages the crawl queues and fetches. Links and redirects to hosts outside the scope are still recorded (as external links, or as the redirect's target on its row).
@@ -542,6 +566,7 @@ src/
 ├── cli.tsx               Parses flags, renders <App>
 ├── app.tsx               App state, key and mouse handling, wires the engine to the UI
 ├── analysis/             Post-crawl analyses: redirect chains, inlink counts
+├── config/               Settings files: parse and check, read and save, choose which apply
 ├── constants.ts          Defaults, table column definitions, minimum terminal width
 ├── crawler/
 │   ├── engine.ts         CrawlEngine: wraps CheerioCrawler, stats, pause/resume/abort
