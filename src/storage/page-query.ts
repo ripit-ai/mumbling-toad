@@ -15,6 +15,8 @@ export interface PageQuery {
     issueId?: string;
     /** Only pages that show this image (an <img> of it). */
     imageUrl?: string;
+    /** Only URLs that start with this: a folder of the Structure view. */
+    folder?: string;
     sort?: SortKey;
     dir?: 'asc' | 'desc';
 }
@@ -72,7 +74,8 @@ export function hasFilters(q: PageQuery): boolean {
         q.indexable !== undefined ||
         q.html !== undefined ||
         q.issueId !== undefined ||
-        q.imageUrl !== undefined
+        q.imageUrl !== undefined ||
+        q.folder !== undefined
     );
 }
 
@@ -84,6 +87,12 @@ export function isDefaultQuery(q: PageQuery): boolean {
 /** Escapes LIKE's wildcards (`%`, `_`) and its escape character (`\`) so `s` matches literally under `ESCAPE '\'`. */
 export function escapeLike(s: string): string {
     return s.replace(/[\\%_]/g, '\\$&');
+}
+
+/** The range of strings that start with `prefix`: `[from, to)` in SQLite's byte order. Unlike LIKE, case counts and an index helps. */
+export function prefixRange(prefix: string): [from: string, to: string] {
+    // '0' is the character after '/'.
+    return [prefix, prefix.endsWith('/') ? `${prefix.slice(0, -1)}0` : `${prefix}\u{10ffff}`];
 }
 
 /**
@@ -119,6 +128,10 @@ export function buildWhere(sessionId: number, q: PageQuery): { sql: string; para
                           WHERE session_id = ? AND image_url_id = (SELECT id FROM urls WHERE session_id = ? AND url = ?))`,
         );
         params.push(sessionId, sessionId, q.imageUrl);
+    }
+    if (q.folder !== undefined) {
+        parts.push('u.url >= ? AND u.url < ?');
+        params.push(...prefixRange(q.folder));
     }
     return { sql: parts.join(' AND '), params };
 }
