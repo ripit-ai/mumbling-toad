@@ -8,6 +8,7 @@
  * If the engine is never started after a successful prepare, the caller must call
  * `store.sessions.releaseLock(id)` (a lock left by an exited process is reconciled as stale anyway).
  */
+import { createRequire } from 'node:module';
 import { SqliteRequestManager } from '../crawler/request-manager.js';
 import { seedBatches } from '../crawler/seeds.js';
 import type { CrawlOptions } from '../crawler/types.js';
@@ -16,8 +17,8 @@ import { removeSessionScreenshots } from '../storage/paths.js';
 import type { SessionRecord } from '../storage/sessions.js';
 import type { Store } from '../storage/store.js';
 
-/** crawlee version recorded on new sessions. */
-export const CRAWLEE_VERSION = '4.0.0';
+/** The installed crawlee's version, recorded on new sessions. */
+export const CRAWLEE_VERSION = (createRequire(import.meta.url)('crawlee/package.json') as { version: string }).version;
 
 /** The only options that may change when a session is resumed; scope options stay locked. */
 export type RuntimeOverrides = Partial<Pick<CrawlOptions, 'maxPages' | 'maxConcurrency' | 'requestDelayMs' | 'auth'>>;

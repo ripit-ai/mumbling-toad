@@ -647,7 +647,7 @@ pnpm lint         # ESLint over .ts/.tsx files
 pnpm exec tsc --noEmit   # Type-check
 ```
 
-Tests sit next to the code they cover (`*.test.ts`). They cover SEO extraction, URL handling, exports, scrollbar math, mouse parsing, console capture and debug logging. The crawl engine itself has no unit tests. To check crawling end to end, point the app at a small local site, for example one served by `python3 -m http.server`.
+Tests sit next to the code they cover (`*.test.ts`). They cover SEO extraction, URL handling, exports, scrollbar math, mouse parsing, console capture and debug logging. The crawl engine is tested by crawling small local sites (`src/crawler/engine*.test.ts`). To check crawling end to end, point the app at a small local site, for example one served by `python3 -m http.server`.
 
 ### Dependency policy
 
@@ -666,6 +666,10 @@ src/
 ├── constants.ts          Defaults, table column definitions, minimum terminal width
 ├── crawler/
 │   ├── engine.ts         CrawlEngine: wraps CheerioCrawler, stats, pause/resume/abort
+│   ├── page-rows.ts      Builds the stored row for each way a request can end
+│   ├── page-edges.ts     Builds a page's link edges
+│   ├── live-stats.ts     Statistics kept while a crawl runs
+│   ├── sitemap-discovery.ts  Reads the site's XML sitemaps beside the crawl
 │   ├── axe.ts            Runs axe-core in a rendered page
 │   ├── renderer.ts       Headless Chromium rendering (JavaScript rendering mode)
 │   ├── extractors/       Pull SEO fields, directives, links and images out of each page

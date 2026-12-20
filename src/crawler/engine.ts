@@ -17,7 +17,6 @@ import { Throttle, type ThrottleChange } from './throttle.js';
 import { load as loadHtml } from 'cheerio/slim';
 import { createTuiLogger, debugLevelToCrawlee } from './tui-logger.js';
 import {
-  NO_AUDIT_FIELDS,
   type OnStatsUpdate, type OnCrawlComplete, type OnCrawlError, type CrawlOptions, type CrawlStats, type NewPage,
   type RedirectType,
   SpellingResult,
@@ -28,15 +27,17 @@ import { compileRules, type CompiledRules } from './custom-rules.js';
 import { runCustomRules } from './custom-extract.js';
 import { extractLinks } from './extractors/links.js';
 import { extractImages } from './extractors/images.js';
-import { deriveIndexability } from './indexability.js';
-import { parseDirectives, parseRobotsDirectives } from './robots-directives.js';
+import { countPage, emptyStats, statsAt } from './live-stats.js';
+import { htmlPageEdges, redirectEdge, type PageRedirect } from './page-edges.js';
+import { blockedByRobotsPage, failedPage, fieldlessPage, htmlPage, imageBase, type RowBase } from './page-rows.js';
+import { parseRobotsDirectives } from './robots-directives.js';
 import { SqliteRequestManager } from './request-manager.js';
-import { DEFAULT_SITEMAP_LIMITS, discoverSitemaps } from './sitemaps.js';
+import { startSitemapDiscovery } from './sitemap-discovery.js';
 import { ImpitHttpClient } from '@crawlee/impit-client';
 import { createScope, isInternal, passesPatterns, redirectFollow, type Scope } from './scope.js';
 import { listHosts, seedBatches } from './seeds.js';
 import {
-  fetchCapped, fetchMetrics, ManualRedirectHttpClient, ORIGINAL_CONTENT_TYPE_HEADER, originalContentType, type IHttpClient,
+  fetchMetrics, ManualRedirectHttpClient, ORIGINAL_CONTENT_TYPE_HEADER, originalContentType, type IHttpClient,
 } from './http-client.js';
 import {
   CONTEXT_CLOSE_TIMEOUT_MS,
@@ -50,11 +51,11 @@ import {
   type RendererOptions,
 } from './renderer.js';
 import { decideResponse, MAX_RETRY_AFTER_MS } from './handle-response.js';
-import { canonicalizeUrl, normalizeUrl, resolveHttpUrl } from '../utils.js';
+import { canonicalizeUrl, resolveHttpUrl } from '../utils.js';
 import { HEARTBEAT_INTERVAL_MS } from '../storage/sessions.js';
 import { SpellingChecker } from '../spelling/checker.js';
 import { defaultDictionaryFolder } from '../storage/paths.js';
-import { depthKey, rebuildStats } from '../storage/stats.js';
+import { rebuildStats } from '../storage/stats.js';
 import { screenshotFile } from '../storage/paths.js';
 import type { Store } from '../storage/store.js';
 import type { LinkInput } from '../storage/links.js';
@@ -110,10 +111,6 @@ const CRASHED_TWICE_MESSAGE = 'Chromium crashed twice; the crawl was stopped';
 type Context = CheerioCrawlingContext;
 /** What became of a page's render: its result, or why the raw HTML is recorded instead. */
 type RenderOutcome = { result: RenderResult } | { failure: string };
-/** The row fields every handler path shares. */
-type RowBase = Pick<NewPage, 'url' | 'finalUrl' | 'statusCode' | 'errorMessage' | 'responseTimeMs' | 'ttfbMs' | 'htmlBytes' | 'crawlDepth' |
-  'redirectUrl' | 'redirectType' | 'outlinksCount' | 'crawledAt' | 'contentType'>;
-
 /** What the HTTP client measured for this response; without it, the time since the request delay ended. */
 function responseTimes(request: Context['request'], response: Response): Pick<NewPage, 'responseTimeMs' | 'ttfbMs' | 'htmlBytes'> {
   const metrics = fetchMetrics(response);
@@ -131,25 +128,6 @@ function hostOf(url: string): string {
   } catch {
     return '';
   }
-}
-
-function emptyStats(): CrawlStats {
-  return {
-    pagesCrawled: 0,
-    pagesInQueue: 0,
-    errors: 0,
-    blockedByRobots: 0,
-    startTime: 0,
-    endTime: 0,
-    uniqueUrlsFound: 0,
-    indexableCount: 0,
-    nonIndexableCount: 0,
-    statusCodes: {},
-    contentTypes: {},
-    depths: {},
-    totalResponseTimeMs: 0,
-    pausedDurationMs: 0,
-  };
 }
 
 /** True for a request queued for an <img> (see queueImages), or the redirect target of one. */
@@ -500,10 +478,10 @@ export class CrawlEngine {
         // A queued request skipped before its fetch (the start URL) gives its fetch-budget slot back.
         if (request.id) this.requestManager?.releaseFetch(request.id);
         if (isImageRequest(request)) {
-          this.recordImage({ ...this.imageBase(request.url), fetchStatus: 'blocked-robots' });
+          this.recordImage({ ...imageBase(request.url), fetchStatus: 'blocked-robots' });
           return;
         }
-        this.recordPage(this.blockedByRobotsPage(request.url));
+        this.recordPage(blockedByRobotsPage(request.url));
       },
 
       preNavigationHooks: [
@@ -533,51 +511,11 @@ export class CrawlEngine {
       failedRequestHandler: async ({ request }, error) => {
         const errorMessage = error.message;
         if (isImageRequest(request)) {
-          this.recordImage({ ...this.imageBase(request.url), fetchStatus: 'network-error', errorMessage });
+          this.recordImage({ ...imageBase(request.url), fetchStatus: 'network-error', errorMessage });
           if (this.isRunning) this.callbacks.onCrawlError(error, request.url);
           return;
         }
-        const url = canonicalizeUrl(request.url);
-        const finalUrl = canonicalizeUrl(request.loadedUrl || request.url);
-        const base = {
-          url,
-          finalUrl,
-          responseTimeMs: 0,
-          ttfbMs: null,
-          htmlBytes: null,
-          crawlDepth: request.crawlDepth ?? 0,
-          redirectUrl: null,
-          redirectType: null,
-          outlinksCount: null,
-          crawledAt: Date.now(),
-        };
-
-        const { reasons } = deriveIndexability({
-          fields: { canonical: '', metaRobots: '', xRobotsTag: '' },
-      robotsToken: this.options.robotsUserAgent,
-          statusCode: null,
-          fetchStatus: 'network-error',
-          finalUrl,
-        });
-        this.recordPage({
-          ...base,
-          statusCode: null,
-          fetchStatus: 'network-error',
-          errorMessage,
-          contentType: '',
-          title: '',
-          metaDescription: '',
-          h1: '',
-          wordCount: 0,
-          canonical: '',
-          metaRobots: '',
-          xRobotsTag: '',
-          isIndexable: false,
-          indexabilityReasons: reasons,
-          screenshotPath: null,
-          custom: null,
-          ...NO_AUDIT_FIELDS,
-        });
+        this.recordPage(failedPage(request, errorMessage, this.options.robotsUserAgent));
         if (this.isRunning) this.callbacks.onCrawlError(error, request.url);
       },
     });
@@ -795,7 +733,7 @@ export class CrawlEngine {
 
   /** The request handler (spec 5.7): one row per response, redirect hops and error responses included. */
   private async handleResponse(context: Context): Promise<void> {
-    const { request, response, $ } = context;
+    const { request, response } = context;
     const decision = decideResponse({
       status: response.status,
       headers: response.headers,
@@ -840,121 +778,105 @@ export class CrawlEngine {
       contentType: originalContentType(response),
     };
 
+    const token = this.options.robotsUserAgent;
     switch (decision.kind) {
       case 'redirect': {
         const type = String(decision.status);
         const target = decision.target;
-        // Decide (and adopt a scope host) first, so the edge's isInternal reflects the adoption.
         const follow = target ? this.admitRedirect(context, target) : false;
-        this.recordPage(this.fieldlessPage({
+        this.recordPage(fieldlessPage({
           ...base,
           redirectUrl: target,
           redirectType: REDIRECT_TYPES.has(type) ? (type as RedirectType) : null,
           errorMessage: decision.error ?? null,
-        }, 'redirect'), target ? [this.redirectEdge(target, 'redirect', 0)] : []);
+        }, 'redirect', token), target ? [redirectEdge(target, 'redirect', 0, this.scope)] : []);
         if (follow) await this.queueRedirect(context, target!);
         return;
       }
       case 'error-row':
-        this.recordPage(this.fieldlessPage(base, 'http-error'));
+        this.recordPage(fieldlessPage(base, 'http-error', token));
         return;
       case 'non-html':
         // Only a 2xx non-HTML row records its X-Robots-Tag and directives.
-        this.recordPage(this.fieldlessPage(base, 'non-html', decision.status >= 200 && decision.status < 300 ? response.headers : undefined));
+        this.recordPage(fieldlessPage(base, 'non-html', token, decision.status >= 200 && decision.status < 300 ? response.headers : undefined));
         return;
-      case 'html': {
-        let rendered: RenderResult | null = null;
-        let renderFailure: string | null = null;
-        if (this.renderer) {
-          const outcome = await this.renderPage(context);
-          if ('result' in outcome) rendered = outcome.result;
-          else renderFailure = outcome.failure;
-        }
-        const page$ = rendered ? loadHtml(rendered.html) : $;
-        const ctx = { $: page$, response, url: request.url, finalUrl: url, robotsToken: this.options.robotsUserAgent };
-        const { metaRefreshUrl, ...fields } = runExtractors(ctx);
-        if (rendered?.accessibility) fields.accessibility = rendered.accessibility;
-        if (rendered?.accessibilityError) {
-          this.callbacks.onLogMessage?.('WARNING', `accessibility check failed for ${request.url} (HTML checks only): ${rendered.accessibilityError}`);
-        }
-        if (decision.status < 300) fields.spelling = this.checkSpelling(page$, fields.title, fields.metaDescription);
-        const extracted = extractLinks(ctx);
-        const images = extractImages(ctx);
-        // As every other redirect target: http(s) only, credentials dropped (null when unusable).
-        const scriptRedirect = rendered?.clientRedirect ? resolveHttpUrl(rendered.clientRedirect, url) : null;
-        // A meta refresh in the DOM wins over a navigation the page's script attempted.
-        const redirect: { url: string; type: 'meta-refresh' | 'javascript' } | null = metaRefreshUrl
-          ? { url: metaRefreshUrl, type: 'meta-refresh' }
-          : scriptRedirect
-            ? { url: scriptRedirect, type: 'javascript' }
-            : null;
-        // A failed render is 'render-error' whatever the status: a 4xx/5xx page whose render failed keeps its
-        // real statusCode but is counted as a render error, not an HTTP error (spec: Failures).
-        const fetchStatus = renderFailure !== null ? 'render-error' : decision.status >= 400 ? 'http-error' : 'ok';
-        const { isIndexable, reasons } = deriveIndexability({
-          fields, statusCode: decision.status, fetchStatus, finalUrl: url, robotsToken: this.options.robotsUserAgent,
-        });
-        const follow = redirect ? this.admitRedirect(context, redirect.url) : false;
-        const edges: LinkInput[] = extracted.map(({ url: toUrl, ...l }) => ({ ...l, toUrl, isInternal: isInternal(toUrl, this.scope) }));
-        const { canonicalHeader } = fields;
-        if (canonicalHeader && !edges.some((e) => e.type === 'canonical' && e.toUrl === canonicalHeader)) {
-          edges.push({
-            toUrl: canonicalHeader, type: 'canonical', anchor: '', rel: 'canonical', nofollow: false,
-            isInternal: isInternal(canonicalHeader, this.scope), position: edges.length,
-          });
-        }
-        // Hreflang alternates are edges too (code as anchor, html/header as rel): the analysis joins on them.
-        for (const h of fields.hreflang ?? []) {
-          edges.push({ toUrl: h.url, type: 'hreflang', anchor: h.code, rel: h.source, nofollow: false, isInternal: isInternal(h.url, this.scope), position: edges.length });
-        }
-        if (redirect) {
-          edges.push(this.redirectEdge(redirect.url, redirect.type === 'javascript' ? 'javascript-redirect' : 'meta-refresh', edges.length));
-        }
-        const hyperlinks = extracted.filter((l) => l.type === 'hyperlink');
-        if (renderFailure !== null) {
-          this.callbacks.onLogMessage?.('WARNING', `render failed for ${request.url}: ${renderFailure}`);
-        }
-        const screenshotPath = rendered ? await this.saveScreenshot(url, rendered) : null;
-        // Stopped while the screenshot was written: record nothing (see renderPage).
-        if (!this.isRunning) await this.putBackStopped(request, 'stopped while saving the screenshot');
-        this.recordPage({
-          ...base,
-          ...NO_AUDIT_FIELDS,
-          ...fields,
-          ...(redirect ? { redirectUrl: redirect.url, redirectType: redirect.type } : {}),
-          ...(renderFailure !== null ? { errorMessage: `render failed: ${renderFailure}` } : {}),
-          outlinksCount: hyperlinks.length,
-          fetchStatus,
-          isIndexable,
-          indexabilityReasons: reasons,
-          screenshotPath,
-          custom: this.customRules
-            ? runCustomRules(this.customRules, page$, rendered ? rendered.html : String(context.body ?? ''), (name, err) => {
-              if (this.failedRules.has(name)) return;
-              this.failedRules.add(name);
-              this.callbacks.onLogMessage?.('WARNING', `custom rule "${name}" failed on ${url}: ${err instanceof Error ? err.message : String(err)}`);
-            })
-            : null,
-        }, edges, images);
-        if (follow) await this.queueRedirect(context, redirect!.url);
-        await this.queueImages(request, images);
-        // Only internal, pattern-passing URLs reach crawlee, which checks robots.txt before the transform:
-        // an external host is never contacted, not even for its robots.txt. With Respect meta robots on, a
-        // nofollow page queues none of its links and a nofollow/sponsored/ugc link is not queued (both are
-        // still recorded as edges above); redirects, meta refreshes and script redirects are followed anyway.
-        // Canonical targets (HTML and Link header) are queued whatever Respect meta robots says.
-        // Hreflang alternates are queued the same way: their checks need them crawled.
-        const canonicalTargets = edges.filter((e) => (e.type === 'canonical' || e.type === 'hreflang') && e.toUrl !== url).map((e) => e.toUrl);
-        const urls = this.listMode ? [] : [...new Set(
-          [...this.followableLinks(hyperlinks, fields, request).map((l) => l.url), ...canonicalTargets].filter((u) => this.inScope(u)),
-        )];
-        if (urls.length > 0) {
-          await context.addRequests(urls, {
-            transformRequestFunction: (r) => ({ ...r, uniqueKey: canonicalizeUrl(r.url) }),
-          });
-        }
-        return;
-      }
+      case 'html':
+        await this.handleHtml(context, { ...base, statusCode: decision.status });
+    }
+  }
+
+  /** Record an HTML response (rendered first, with rendering on) and queue what it links to. */
+  private async handleHtml(context: Context, base: RowBase & { statusCode: number }): Promise<void> {
+    const { request, response, $ } = context;
+    const { url } = base;
+    let rendered: RenderResult | null = null;
+    let renderFailure: string | null = null;
+    if (this.renderer) {
+      const outcome = await this.renderPage(context);
+      if ('result' in outcome) rendered = outcome.result;
+      else renderFailure = outcome.failure;
+    }
+    const page$ = rendered ? loadHtml(rendered.html) : $;
+    const ctx = { $: page$, response, url: request.url, finalUrl: url, robotsToken: this.options.robotsUserAgent };
+    const { metaRefreshUrl, ...fields } = runExtractors(ctx);
+    if (rendered?.accessibility) fields.accessibility = rendered.accessibility;
+    if (rendered?.accessibilityError) {
+      this.callbacks.onLogMessage?.('WARNING', `accessibility check failed for ${request.url} (HTML checks only): ${rendered.accessibilityError}`);
+    }
+    if (base.statusCode < 300) fields.spelling = this.checkSpelling(page$, fields.title, fields.metaDescription);
+    const extracted = extractLinks(ctx);
+    const images = extractImages(ctx);
+    // As every other redirect target: http(s) only, credentials dropped (null when unusable).
+    const scriptRedirect = rendered?.clientRedirect ? resolveHttpUrl(rendered.clientRedirect, url) : null;
+    // A meta refresh in the DOM wins over a navigation the page's script attempted.
+    const redirect: PageRedirect | null = metaRefreshUrl
+      ? { url: metaRefreshUrl, type: 'meta-refresh' }
+      : scriptRedirect
+        ? { url: scriptRedirect, type: 'javascript' }
+        : null;
+    const follow = redirect ? this.admitRedirect(context, redirect.url) : false;
+    const edges = htmlPageEdges({
+      links: extracted, canonicalHeader: fields.canonicalHeader, hreflang: fields.hreflang, redirect, scope: this.scope,
+    });
+    const hyperlinks = extracted.filter((l) => l.type === 'hyperlink');
+    if (renderFailure !== null) {
+      this.callbacks.onLogMessage?.('WARNING', `render failed for ${request.url}: ${renderFailure}`);
+    }
+    const screenshotPath = rendered ? await this.saveScreenshot(url, rendered) : null;
+    // Stopped while the screenshot was written: record nothing (see renderPage).
+    if (!this.isRunning) await this.putBackStopped(request, 'stopped while saving the screenshot');
+    this.recordPage(htmlPage({
+      base,
+      fields,
+      redirect,
+      renderFailure,
+      outlinksCount: hyperlinks.length,
+      screenshotPath,
+      custom: this.customRules
+        ? runCustomRules(this.customRules, page$, rendered ? rendered.html : String(context.body ?? ''), (name, err) => {
+          if (this.failedRules.has(name)) return;
+          this.failedRules.add(name);
+          this.callbacks.onLogMessage?.('WARNING', `custom rule "${name}" failed on ${url}: ${err instanceof Error ? err.message : String(err)}`);
+        })
+        : null,
+      robotsToken: this.options.robotsUserAgent,
+    }), edges, images);
+    if (follow) await this.queueRedirect(context, redirect!.url);
+    await this.queueImages(request, images);
+    // Only internal, pattern-passing URLs reach crawlee, which checks robots.txt before the transform:
+    // an external host is never contacted, not even for its robots.txt. With Respect meta robots on, a
+    // nofollow page queues none of its links and a nofollow/sponsored/ugc link is not queued (both are
+    // still recorded as edges above); redirects, meta refreshes and script redirects are followed anyway.
+    // Canonical targets (HTML and Link header) are queued whatever Respect meta robots says.
+    // Hreflang alternates are queued the same way: their checks need them crawled.
+    const canonicalTargets = edges.filter((e) => (e.type === 'canonical' || e.type === 'hreflang') && e.toUrl !== url).map((e) => e.toUrl);
+    const urls = this.listMode ? [] : [...new Set(
+      [...this.followableLinks(hyperlinks, fields, request).map((l) => l.url), ...canonicalTargets].filter((u) => this.inScope(u)),
+    )];
+    if (urls.length > 0) {
+      await context.addRequests(urls, {
+        transformRequestFunction: (r) => ({ ...r, uniqueKey: canonicalizeUrl(r.url) }),
+      });
     }
   }
 
@@ -1031,60 +953,23 @@ export class CrawlEngine {
     }
   }
 
-  /**
-   * Read the site's XML sitemaps beside the crawl (Read XML sitemaps on, and not already read for this
-   * session): each sitemap and the URLs it lists are recorded, and with Crawl sitemap URLs on (and Max Depth
-   * ≥ 1) the in-scope ones are queued as deferred requests at depth 1, behind the link frontier. The queue
-   * is held open until discovery ends, so the crawl does not finish first. Never fails the crawl.
-   */
+  /** Read the site's XML sitemaps beside the crawl: Read XML sitemaps on, and not already read for this session. */
   private startSitemapDiscovery(): void {
-    const { store, sessionId, options } = this;
-    if (this.listMode || !options.readSitemaps || store.sessions.get(sessionId)?.sitemapsReadAt || !this.requestManager) return;
-    const rm = this.requestManager;
-    const release = rm.holdOpen();
-    const signal = this.discoveryAbort.signal;
-    const client = this.baseClient() ?? new ImpitHttpClient();
-    const timeoutMs = (this.tuning.requestHandlerTimeoutSecs ?? 30) * 1000;
-    // Sitemap files only need the scope's hosts: include/exclude patterns are for pages.
-    const hostInScope = (url: string) => isInternal(url, this.scope);
-    const live = () => this.isRunning && !signal.aborted;
-    const crawlUrls = options.crawlSitemapUrls && options.maxDepth >= 1;
-    void (async () => {
-      try {
-        const result = await discoverSitemaps({
-          startUrl: normalizeUrl(this.startUrl),
-          fetch: async (url) => {
-            while (this._isPaused && live()) await new Promise((r) => setTimeout(r, 100));
-            return fetchCapped(client, url, {
-              allow: hostInScope, userAgent: options.userAgent, maxBytes: DEFAULT_SITEMAP_LIMITS.maxBytes, timeoutMs, signal,
-            });
-          },
-          inScope: hostInScope,
-          onSitemap: (r) => {
-            if (live()) store.buffer.enqueue(() => store.sitemaps.upsert(sessionId, r));
-          },
-          onUrls: async (sitemapUrl, urls) => {
-            if (!live()) return;
-            store.buffer.enqueue(() => store.sitemaps.addUrls(sessionId, sitemapUrl, urls));
-            if (!crawlUrls) return;
-            const queued = urls.filter((u) => this.inScope(u));
-            if (queued.length === 0) return;
-            await rm.addRequestsBatched(queued.map((url) => ({
-              url, uniqueKey: canonicalizeUrl(url), crawlDepth: 1, userData: { sitemap: true },
-            })));
-          },
-          signal,
-        });
-        if (!live()) return;
-        store.buffer.enqueue(() => store.sessions.update(sessionId, { sitemapsReadAt: Date.now() }));
-        const noun = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-        this.callbacks.onLogMessage?.('INFO', `Read ${noun(result.sitemaps, 'sitemap')} (${noun(result.urls, 'URL')})`);
-      } catch (err) {
-        if (live()) this.callbacks.onLogMessage?.('WARNING', `Could not read the XML sitemaps: ${err instanceof Error ? err.message : String(err)}`);
-      } finally {
-        release();
-      }
-    })();
+    const { store, sessionId, options, requestManager } = this;
+    if (this.listMode || !options.readSitemaps || store.sessions.get(sessionId)?.sitemapsReadAt || !requestManager) return;
+    startSitemapDiscovery({
+      store, sessionId, options,
+      startUrl: this.startUrl,
+      queue: requestManager,
+      client: this.baseClient() ?? new ImpitHttpClient(),
+      timeoutMs: (this.tuning.requestHandlerTimeoutSecs ?? 30) * 1000,
+      signal: this.discoveryAbort.signal,
+      isRunning: () => this.isRunning,
+      isPaused: () => this._isPaused,
+      hostInScope: (url) => isInternal(url, this.scope),
+      pageInScope: (url) => this.inScope(url),
+      log: (level, message) => this.callbacks.onLogMessage?.(level, message),
+    });
   }
 
   private inScope(url: string): boolean {
@@ -1101,11 +986,6 @@ export class CrawlEngine {
     if (context.request.userData.listChain === true) return true;
     const startChain = context.request.userData.startChain === true;
     return redirectFollow(target, this.scope, { startChain }) === 'follow';
-  }
-
-  /** The one edge of a redirect or meta refresh row, to its target. */
-  private redirectEdge(target: string, type: 'redirect' | 'meta-refresh' | 'javascript-redirect', position: number): LinkInput {
-    return { toUrl: target, type, anchor: '', rel: '', nofollow: false, isInternal: isInternal(target, this.scope), position };
   }
 
   /**
@@ -1152,7 +1032,7 @@ export class CrawlEngine {
   /** Record the response to an image request (or an image-typed response): redirect target followed, nothing parsed. */
   private async handleImageResponse(context: Context, decision: ReturnType<typeof decideResponse>): Promise<void> {
     const { request, response } = context;
-    const base = this.imageBase(request.url);
+    const base = imageBase(request.url);
     const declared = Number.parseInt(response.headers.get('content-length') ?? '', 10);
     const fetched: ImageResource = {
       ...base,
@@ -1170,21 +1050,6 @@ export class CrawlEngine {
       return;
     }
     this.recordImage(fetched);
-  }
-
-  /** An image row's fields before its response is known. */
-  private imageBase(rawUrl: string): ImageResource {
-    return {
-      url: canonicalizeUrl(rawUrl),
-      statusCode: null,
-      fetchStatus: 'network-error',
-      errorMessage: null,
-      contentType: '',
-      sizeBytes: null,
-      responseTimeMs: 0,
-      redirectUrl: null,
-      crawledAt: Date.now(),
-    };
   }
 
   /** Buffer an image row. Images are not pages: no page row, no page stats; the views still refresh. */
@@ -1242,72 +1107,6 @@ export class CrawlEngine {
   }
 
   /**
-   * A row with no extracted fields: redirects, error responses not parsed, non-HTML. `headers`, given for
-   * 2xx non-HTML rows only, supplies the X-Robots-Tag and its directives; other rows get none.
-   */
-  private fieldlessPage(base: RowBase, fetchStatus: 'redirect' | 'http-error' | 'non-html', headers?: Headers): NewPage {
-    const token = this.options.robotsUserAgent;
-    const xRobotsTag = headers ? (headers.get('x-robots-tag') || '').toLowerCase() : '';
-    const { reasons } = deriveIndexability({
-      fields: { canonical: '', metaRobots: '', xRobotsTag },
-      robotsToken: token,
-      statusCode: base.statusCode,
-      fetchStatus,
-      finalUrl: base.finalUrl,
-    });
-    return {
-      ...base,
-      fetchStatus,
-      title: '',
-      metaDescription: '',
-      h1: '',
-      wordCount: 0,
-      canonical: '',
-      metaRobots: '',
-      xRobotsTag,
-      isIndexable: reasons.length === 0,
-      indexabilityReasons: reasons,
-      screenshotPath: null,
-      custom: null,
-      ...NO_AUDIT_FIELDS,
-      ...(headers ? { directives: parseDirectives({ metaRobots: '', xRobotsTag, token }) } : {}),
-    };
-  }
-
-  /** The row of a URL that robots.txt disallowed: never requested, so no status and an unknown depth. */
-  private blockedByRobotsPage(rawUrl: string): NewPage {
-    const url = canonicalizeUrl(rawUrl);
-    return {
-      url,
-      finalUrl: url,
-      statusCode: null,
-      fetchStatus: 'blocked-robots',
-      errorMessage: null,
-      contentType: '',
-      responseTimeMs: 0,
-      ttfbMs: null,
-      htmlBytes: null,
-      crawlDepth: -1,
-      title: '',
-      metaDescription: '',
-      h1: '',
-      wordCount: 0,
-      canonical: '',
-      metaRobots: '',
-      xRobotsTag: '',
-      isIndexable: false,
-      indexabilityReasons: ['blocked by robots.txt'],
-      screenshotPath: null,
-      custom: null,
-      redirectUrl: null,
-      redirectType: null,
-      outlinksCount: null,
-      crawledAt: Date.now(),
-      ...NO_AUDIT_FIELDS,
-    };
-  }
-
-  /**
    * Buffer the page row (one op) and update the live counters. A fetched row's outgoing edges are
    * replaced in the same op (none given = none kept), so row and edges commit or roll back together.
    */
@@ -1336,37 +1135,12 @@ export class CrawlEngine {
       if (inserted) this.uncommittedPages++;
     });
 
-    const s = this.stats;
-    s.pagesCrawled++;
-    if (page.fetchStatus === 'http-error' || page.fetchStatus === 'network-error' || page.fetchStatus === 'render-error') s.errors++;
-    if (page.isIndexable) s.indexableCount++;
-    else s.nonIndexableCount++;
-    if (page.fetchStatus !== 'network-error') s.totalResponseTimeMs += page.responseTimeMs;
-    if (page.statusCode !== null) {
-      const statusCategory = `${Math.floor(page.statusCode / 100)}xx`;
-      s.statusCodes[statusCategory] = (s.statusCodes[statusCategory] || 0) + 1;
-    }
-    if (page.contentType) {
-      const mimeType = page.contentType.split(';')[0]!.trim().toLowerCase();
-      s.contentTypes[mimeType] = (s.contentTypes[mimeType] || 0) + 1;
-    }
-    const depth = depthKey(page.crawlDepth);
-    s.depths = { ...s.depths, [depth]: (s.depths?.[depth] ?? 0) + 1 };
+    countPage(this.stats, page);
   }
 
-  /**
-   * The stats as of now. A pause in progress counts as paused time, and while paused the clock is shown
-   * stopped at this snapshot: with the pause counted up to the same moment, the elapsed time it gives is
-   * the one the pause began at, so the UI's own clock cannot run on between snapshots.
-   */
+  /** The stats as of now (see statsAt). */
   private currentStats(): CrawlStats {
-    const now = Date.now();
-    const activePausedMs = this.pausedAt > 0 ? now - this.pausedAt : 0;
-    return {
-      ...this.stats,
-      pausedDurationMs: this.stats.pausedDurationMs + activePausedMs,
-      ...(this.pausedAt > 0 && !this.stats.endTime ? { endTime: now } : {}),
-    };
+    return statsAt(this.stats, this.pausedAt, Date.now());
   }
 
   private emitStats(): void {

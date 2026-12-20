@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { screenshotFile, screenshotsRoot } from '../storage/paths.js';
 import { SessionLockedError } from '../storage/sessions.js';
 import { Store } from '../storage/store.js';
@@ -45,6 +45,11 @@ describe('session lifecycle', () => {
     });
     afterEach(() => {
         store.close();
+    });
+
+    it('records the version of crawlee that is installed', () => {
+        const installed = JSON.parse(readFileSync(join(import.meta.dirname, '../../node_modules/crawlee/package.json'), 'utf8')) as { version: string };
+        expect(createSession(store, 'https://e.com/', DEFAULT_CRAWL_OPTIONS).crawleeVersion).toBe(installed.version);
     });
 
     it('createSession stores the start URL and options as a running session', () => {

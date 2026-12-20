@@ -588,24 +588,21 @@ _Result: a credible technical audit tool._
 
 ## 11. Architecture changes these features need
 
+The data model and engine structure below are in place.
+
 ### Data model
 
-`PageData` (`src/crawler/types.ts`) is one flat record per URL. The features above need:
-
-- **Pages** with more fields (all headings, directives, hashes, sizes, depth, flags such as `inSitemap`, custom extraction values), and a list of indexability reasons instead of one.
-- **Edges** as a separate collection: `{ from, to, type, anchor, alt, rel, position }`.
-- **Issues** as a separate collection: `{ issueId, url, details }`, with definitions kept as data.
-- **Crawl metadata**: start URL, options used, start and end times, Crawlee version. Needed for saved crawls and comparison.
+- **Pages** (`pages` table, `PageData` in `src/crawler/types.ts`) hold the audit fields, directives, content hashes, sizes, depth, custom values and a list of indexability reasons. Sitemap membership is in `sitemap_urls`. Not every heading is kept: only the first two H1s, the first H2, the H1 and H2 counts, and the first heading's level.
+- **Edges** (`links` table): from, to, type, anchor, rel and position (the link's order on the page). There is no separate `alt`: an image link's alt text is its anchor when the link has no text.
+- **Issues** (`page_issues` table): issue, URL and detail, with the definitions in `src/analysis/issues/`.
+- **Crawl metadata** (`sessions` table): start URL, options, start and end times, app and Crawlee versions.
 
 ### Engine structure
 
-`src/crawler/engine.ts` mixes crawling, extraction and stats. As the feature count grows:
-
-- **Extractors** become small modules that each read the Cheerio object and response and return fields (titles, headings, directives, links, images, social, structured data, custom).
-- **Checks** become per-page and cross-page issue definitions under `src/analysis/`.
-- **The engine** only orchestrates: fetch, run extractors, store, enqueue.
-
-This keeps each piece unit-testable. Today the engine itself has no tests.
+- **Extractors** (`src/crawler/extractors/`) are small modules that each read the parsed page and response and return fields.
+- **Checks** are per-page and cross-page issue definitions under `src/analysis/`.
+- **Row and edge building** (`page-rows.ts`, `page-edges.ts`), **live statistics** (`live-stats.ts`) and **sitemap discovery** (`sitemap-discovery.ts`) are modules of their own in `src/crawler/`.
+- **The engine** (`src/crawler/engine.ts`) runs the crawl: its lifecycle (start, pause, stop, session lock), fetching and rendering, storing results, and what to queue next. Its tests crawl small local sites.
 
 ### Memory and scale
 
