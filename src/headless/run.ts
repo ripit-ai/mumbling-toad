@@ -9,6 +9,7 @@ import { exportChoice, exportCompare } from '../export/index.js';
 import { isCompleteBaseline, previousSession } from '../storage/compare.js';
 import type { HeadlessExport } from './flags.js';
 import type { Store } from '../storage/store.js';
+import { sanitizeForTerminal } from '../utils.js';
 
 export type FailOn = 'high' | 'medium' | 'low';
 
@@ -79,7 +80,7 @@ function summaryLines(store: Store, sessionId: number): string[] {
         .prepare("SELECT COUNT(*) AS left FROM queue WHERE session_id = ? AND state != 'handled' AND is_resource = 0")
         .get(sessionId) as { left: number };
     return [
-        `Session ${sessionId} ${session.status}: ${n(row['pages'])} page${row['pages'] === 1 ? '' : 's'}`,
+        `Session ${sessionId} ${sanitizeForTerminal(String(session.status))}: ${n(row['pages'])} page${row['pages'] === 1 ? '' : 's'}`,
         `Status: 2xx ${n(row['s2'])} · 3xx ${n(row['s3'])} · 4xx ${n(row['s4'])} · 5xx ${n(row['s5'])} · no response ${n(row['none'])}`,
         `Issues: high ${n(issues.high)} · medium ${n(issues.medium)} · low ${n(issues.low)}`,
         ...(session.status === 'finished' && left > 0

@@ -131,4 +131,20 @@ describe('formatProgress', () => {
         expect(formatProgress({ pages: 1812, queued: 4120, errors: 3, perSecond: 14.4 })).toBe('pages 1,812 · queued 4,120 · errors 3 · 14/s');
         expect(formatProgress({ pages: 1, queued: 0, errors: 0, perSecond: 1, throttled: true })).toBe('pages 1 · queued 0 · errors 0 · 1/s · throttled');
     });
+
+    it('strips control characters from a stored status: the database may come from someone else', async () => {
+        const store = Store.open(tmpFile());
+        try {
+            const sid = makeSession(store);
+            store.db.prepare('UPDATE sessions SET status = ? WHERE id = ?').run('done\u001b]0;pwned\u0007', sid);
+            const out: string[] = [];
+            await runHeadless({
+                store, sessionId: sid, mode: 'export-only', exports: [], outputDir: '.', failOn: null,
+                stdout: (l) => out.push(l), stderr: () => {}, signal: new AbortController().signal,
+            });
+            expect(out[0]).toBe(`Session ${sid} done\ufffd]0;pwned\ufffd: 0 pages`);
+        } finally {
+            store.close();
+        }
+    });
 });
